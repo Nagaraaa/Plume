@@ -1,0 +1,551 @@
+const { chromium } = require("playwright"),
+  fs = require("fs"),
+  path = require("path"),
+  assert = require("node:assert/strict")
+const scale = Number(process.env.PLUME_QA_SCALE || 1)
+assert([1, 1.25, 1.5].includes(scale))
+const out = path.join(__dirname, "output/playwright", scale === 1 ? "" : "dpi" + Math.round(100 * scale))
+fs.mkdirSync(out, { recursive: true })
+;(async () => {
+  const b = await chromium.launch({ headless: true })
+  try {
+    const p = await b.newPage({
+      deviceScaleFactor: scale,
+      viewport: { width: 1216, height: 780 },
+      locale: "fr-FR",
+    })
+    assert.equal(await p.evaluate(() => window.devicePixelRatio), scale)
+    const errors = []
+    p.on("pageerror", (e) => errors.push(String(e)))
+    p.setDefaultTimeout(4000)
+    await p.route("http://plume.test/**", (r) => {
+      let name = new URL(r.request().url()).pathname
+      if (name === "/") name = "/index.html"
+      const f = path.join(__dirname, "../dist", name)
+      return fs.existsSync(f) ? r.fulfill({ path: f }) : r.abort()
+    })
+    await p.addInitScript(() => {
+      const apps = [
+        "Atlas Studio",
+        "Boreal Notes",
+        "Cadence Audio",
+        "Cobalt Agenda",
+        "Dune Browser",
+        "Éditeur Pixel",
+        "Fjord",
+        "Flux Video Editor",
+        "Halo Desktop",
+        "Iris Capture",
+        "Kite",
+        "Lumen",
+        "Mistral Photo",
+        "Nexa Drive",
+        "Onyx",
+        "Papier",
+        "Quartz",
+        "Radar",
+        "Sable",
+        "Tempo",
+        "Vega",
+        "Watt",
+        "Zéphyr",
+        "Un programme avec un nom exceptionnellement long pour la largeur de la fenêtre x86",
+      ].map((name, i) => ({
+        name,
+        id: "app" + i,
+        kind: i % 4 === 2 ? "Store" : i % 3 ? "EXE" : "MSI",
+        publisher: [
+          "Atlas Labs",
+          "Boreal",
+          "Studio Cadence",
+          "Atelier Cobalt",
+          "Dune Software",
+          "Atelier Pixel",
+          "Fjord",
+          "Flux Studio",
+          "Halo",
+          "Iris",
+        ][i % 10],
+        version: [2, 1, 3, 1, 12, 4, 6, 6, 8, 7][i % 10] + "." + i + ".0",
+        location: "C:\\Program Files\\" + name,
+        scope: "PC",
+        when: "2026-" + String(11 - (i % 10)).padStart(2, "0") + "-0" + (1 + (i % 8)),
+        bytes: i === 6 ? 0 : [326, 65, 1120, 13, 342, 112, 0, 2302, 331, 88][i % 10] * 1048576,
+        protected: i === 5,
+        repairable: i === 0,
+        icon: "",
+        key: "HKLM\\Software\\Demo\\" + name,
+        uninstall: "C:\\Program Files\\" + name + "\\unins.exe",
+      }))
+      const hits = [
+        {
+          id: "1",
+          name: "Atlas Studio",
+          path: "C:\\Profil\\AppData\\Roaming\\Atlas Studio",
+          movable: true,
+          category: "Dossier",
+          bytes: 14512977,
+          note: "Nom exact · peut contenir des données personnelles",
+        },
+        {
+          id: "2",
+          name: "Atlas Studio",
+          path: "HKCU\\Software\\Atlas Studio",
+          movable: false,
+          category: "Registre",
+          note: "2 valeurs · lecture seule",
+          bytes: 0,
+        },
+      ]
+      // Synthetic app icons stand in for native PE and Store resources. QA only.
+      const icons = {}
+      const palettes = [
+        ["#3768de", "#a5dcff"],
+        ["#8b4ac6", "#efd3ff"],
+        ["#24252f", "#ffa84c"],
+        ["#10785a", "#a7fce1"],
+        ["#d35c2e", "#ffe484"],
+        ["#e95f82", "#ffcfcf"],
+        ["#17569c", "#87eee2"],
+        ["#64246e", "#ffa1db"],
+      ]
+      const glyphs = [
+        "M6 36 23 7l19 29H32L23 22 15 36Z",
+        "M12 9h23v30H12z M16 15v2h15v-2z M16 21v2h12v-2z M16 27v2h9v-2z",
+        "M6 20h4v11H6z M14 13h4v23h-4z M22 7h4v34h-4z M30 12h4v23h-4z M38 20h4v11h-4z",
+        "M8 28h8v10H8z M20 20h8v18h-8z M32 9h8v29h-8z",
+        "M24 7a17 17 0 1 1-17 17A20 20 0 0 0 24 7 M22 17a8 8 0 1 0 10 10Z",
+        "M8 8h13v13H8z M26 8h13v13H26z M8 26h13v13H8z M27 26h12v13H27z",
+        "M5 35 17 14l6 10 7-14 14 25Z",
+        "M10 10h19v28H10z M32 19l9-6v22l-9-6Z",
+      ]
+      for (let i = 0; i < apps.length; i++) {
+        const [bg, ink] = palettes[i % 8]
+        const img =
+          '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><rect x="1" y="1" width="46" height="46" rx="' +
+          (i % 3 === 1 ? 20 : 11) +
+          '" fill="' +
+          bg +
+          '"/><path fill-rule="evenodd" d="' +
+          glyphs[(i + Math.floor(i / 8) * 3) % 8] +
+          '" fill="' +
+          ink +
+          '"/></svg>'
+        icons[apps[i].id] = "data:image/svg+xml;base64," + btoa(img)
+      }
+      window.calls = []
+      let saved = []
+      window.__TAURI_INTERNALS__ = {
+        metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
+        invoke: async (cmd, opt) => {
+          window.calls.push({ cmd, opt })
+          if (cmd === "uninstall") {
+            if (window.simulate === "success" && opt.id === "app1") {
+              window.removedId = opt.id
+              return { gone: true, restart: false }
+            }
+            if (window.simulate === "pending")
+              return new Promise((resolve) => {
+                window.finishMock = () => resolve({ gone: true, restart: false })
+              })
+            if (window.simulate === "restart") return { gone: true, restart: true }
+            if (window.simulate === "cancel") throw new Error("Operation cancelled by user")
+            if (window.simulate === "present") return { gone: false, restart: false }
+            throw new Error("Unexpected uninstall")
+          }
+          if (cmd === "export_list") return "Rapport enregistré."
+          if (cmd === "diagnostic_mode") return false
+          if (cmd === "startup_files") return []
+          if (cmd === "inspect_install") return { bytes: 54525952, partial: false }
+          if (cmd === "checkpoint") throw new Error("Point refusé pour le test")
+          if (cmd === "change_files") {
+            if (opt.restore) saved = []
+            else
+              saved = hits
+                .filter((it) => opt.ids.includes(it.id))
+                .map((it) => ({ ...it, date: "14/12/2026 10:30" }))
+            return { done: opt.ids, errors: [] }
+          }
+          if (cmd === "inventory_list")
+            return apps.filter((a) => a.id !== window.removedId && (a.kind === "Store") === opt.store)
+          if (cmd === "rendered") return
+          if (cmd === "icons") return icons
+          if (cmd === "scan" && opt.query === "SlowMock")
+            return new Promise((_, reject) => {
+              window.cancelMock = () => reject("Analyse annulée.")
+            })
+          if (cmd === "cancel_scan") return window.cancelMock()
+          if (cmd === "scan" && opt.query === "StudioPlume") {
+            return [
+              { ...hits[1], path: "HKCU\\Software\\Classes\\StudioPlume.pdf" },
+              {
+                ...hits[0],
+                category: "Copie du désinstalleur",
+                path: "C:\\Temp\\StudioPlume-unins.exe",
+              },
+              ...Array.from({ length: 40 }, (_, i) => ({
+                ...hits[1],
+                id: "shared" + i,
+                movable: i === 0, // A contradictory flag must never enable a shared value.
+                path: "HKCU\\Software\\Classes\\.ext" + i + "\\OpenWithProgids → StudioPlume.ext" + i,
+                category: "Valeur de registre",
+                note: "Association partagée · lecture seule",
+              })),
+            ]
+          }
+          if (cmd === "scan" && window.removedId && opt.id === window.removedId) {
+            if (opt.mode === "standard") return []
+            return [
+              {
+                ...hits[0],
+                name: "Boreal Notes",
+                path: "C:\\Profil\\AppData\\Local\\Programs\\Boreal Notes",
+                movable: opt.mode === "force",
+                note:
+                  opt.mode === "force" ? "Programme de la session" : "Programme local · lecture seule",
+              },
+              {
+                ...hits[1],
+                name: "Boreal Notes",
+                path: "HKCU\\Software\\Classes\\BorealNotes.txt",
+                note: "Association de fichiers · lecture seule",
+              },
+              {
+                ...hits[1],
+                id: "3",
+                name: "Boreal Notes",
+                category: "Valeur de registre",
+                path: "HKCU\\Software\\Classes\\.txt\\OpenWithProgids → BorealNotes.txt",
+                note: "Association partagée · lecture seule",
+              },
+            ]
+          }
+          if (cmd === "scan") return hits
+          if (cmd === "vault") return saved
+          if (cmd === "history") return []
+          if (cmd === "startup_list")
+            return [
+              {
+                id: "1",
+                name: "Boreal Notes",
+                command: "C:\\Program Files\\Boreal Notes\\boreal.exe",
+                scope: "Session",
+                parked: false,
+                blocked: false,
+                writable: true,
+              },
+            ]
+          if (cmd === "identify") return { path: apps[0].location, ids: ["app0"] }
+          throw new Error("unexpected command " + cmd)
+        },
+      }
+    })
+    await p.goto("http://plume.test/")
+    const btn = (name) => p.getByRole("button", { name, exact: true })
+    const issues = []
+    let checked = 0
+    async function audit(key) {
+      if (!(await p.evaluate(() => !!window.axe)))
+        await p.addScriptTag({ path: require.resolve("axe-core/axe.min.js") })
+      const results = await p.evaluate(async () => {
+        const v = await window.axe.run(document, {
+          runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"] },
+        })
+        return v.violations.map((o) => [
+          o.id,
+          o.nodes.length,
+          o.nodes[0].target,
+          o.nodes[0].failureSummary,
+        ])
+      })
+      checked++
+      if (results.length) issues.push([key, results])
+    }
+    const snap = async (label) => {
+      if (await p.locator(".toast").count()) await p.locator(".toast").click()
+      await p.waitForTimeout(220)
+      await audit(label)
+      await p.screenshot({ path: path.join(out, label + ".png") })
+    }
+    const check = async () => {
+      const bad = await p.evaluate(() =>
+        Array.from(document.querySelectorAll("main, .grid, .row, .sheet, .browser, .item, .inspector"))
+          .filter((el) => el.clientWidth + 3 < el.scrollWidth)
+          .map((e) => [e.className, e.scrollWidth, e.clientWidth]),
+      )
+      assert.deepEqual(bad, [])
+    }
+    await btn("Détails de Atlas Studio").waitFor()
+    await check()
+    await snap("applications")
+    await btn("Exporter la liste").click()
+    await btn("Texte (.txt)").click()
+    assert.equal(
+      await p.evaluate(() => window.calls.find((c) => c.cmd === "export_list").opt.format),
+      "txt",
+    )
+    await btn("Détails de Atlas Studio").focus()
+    await p.keyboard.press("ArrowDown")
+    assert(await btn("Détails de Boreal Notes").evaluate((e) => e === document.activeElement))
+    await p.keyboard.press("Space")
+    const box = p.getByRole("checkbox", { name: "Sélectionner Boreal Notes" })
+    assert(await box.isChecked())
+    await p.keyboard.press("Space")
+    assert(!(await box.isChecked()))
+    await p.keyboard.press("Enter")
+    await btn("Fermer les détails").click()
+    await btn("Détails de Atlas Studio").click({ button: "right" })
+    await p.getByRole("menuitem", { name: "Afficher les détails" }).click()
+    await btn("Fermer les détails").click()
+    await btn("Vue mosaïque").click()
+    await check()
+    await snap("mosaique")
+    await btn("Vue liste").click()
+    await btn("Détails de Atlas Studio").click()
+    await check()
+    await btn("Mesurer").click()
+    await p.getByText("52 Mo", { exact: true }).waitFor()
+    await snap("detail")
+    await btn("Désinstaller").click()
+    await p.waitForTimeout(200)
+    await audit("confirmation")
+    await p.getByRole("checkbox", { name: "Créer un point de restauration" }).click()
+    await btn("Continuer").click()
+    await p.getByText("Aucune désinstallation lancée.").waitFor()
+    assert.equal(await p.evaluate(() => window.calls.some((x) => x.cmd === "uninstall")), false)
+    await p.getByRole("dialog").getByRole("button", { name: "Fermer", exact: true }).last().click()
+    await btn("Désinstaller").click()
+    await btn("Annuler").click()
+    await btn("Rechercher les résidus").click()
+    await p.getByText("Nom exact · peut contenir des données personnelles").waitFor()
+    assert(await btn("Mettre en quarantaine").isDisabled())
+    await snap("residus")
+    await btn("Exporter la liste").click()
+    await btn("Page web (.html)").click()
+    const htmlRequest = await p.evaluate(
+      () => window.calls.find((c) => c.cmd === "export_list" && c.opt.format === "html").opt,
+    )
+    assert.equal(htmlRequest.source, "results")
+    assert.equal(htmlRequest.ids.length, 2)
+    await btn("Exclure ce chemin").click()
+    assert.equal(await p.getByRole("checkbox").count(), 0)
+    await btn("Retirer l’exclusion").click()
+    await p.getByRole("checkbox").last().click()
+    assert(await btn("Mettre en quarantaine").isEnabled())
+    await btn("Mettre en quarantaine").click()
+    await btn("Quarantaine").click()
+    await p.getByRole("checkbox").first().click()
+    assert(await btn("Restaurer").isEnabled())
+    await btn("Restaurer").click()
+    await p.getByText("Quarantaine vide").waitFor()
+    await btn("Nettoyage").click()
+    await btn("Retour").click()
+    await snap("nettoyage")
+    await btn("Types de fichiers").click()
+    await p.getByRole("checkbox", { name: ".bak" }).uncheck()
+    await p.waitForTimeout(200)
+    await audit("extensions")
+    await p.getByLabel("Ancienneté minimale").selectOption("90")
+    await btn("Analyser").click()
+    await btn("Réanalyser · F5").click()
+    const retriedTemp = await p.evaluate(() =>
+      window.calls.filter((c) => c.cmd === "scan" && c.opt.days === 90).map((c) => c.opt),
+    )
+    assert.equal(retriedTemp.length, 2)
+    assert.deepEqual(retriedTemp[0], retriedTemp[1])
+    assert.equal(await p.getByLabel("Mode de recherche").count(), 0)
+    await btn("Retour").click()
+    for (const text of [
+      "Caches des navigateurs",
+      "Documents récents Windows",
+      "Documents récents Office",
+    ]) {
+      await p.locator("button.cleanLine").filter({ hasText: text }).click()
+      await btn("Retour").click()
+    }
+    await p.getByLabel("Nom de l’application").fill("SlowMock")
+    await btn("Rechercher").click()
+    await btn("Annuler").waitFor()
+    await p.keyboard.press("Escape")
+    await p.getByText("Analyse annulée.").waitFor()
+    await p.getByLabel("Nom de l’application").fill("StudioPlume")
+    await p.getByLabel("Mode de recherche").selectOption("force")
+    await btn("Rechercher").click()
+    await p.locator(".warningLine").waitFor()
+    const sharedValues = p.locator(".results details")
+    assert.equal(await sharedValues.locator("summary").count(), 1)
+    assert.equal(await sharedValues.evaluate((el) => el.open), false)
+    await btn("Registre").click()
+    assert.equal(await sharedValues.evaluate((el) => el.open), true)
+    assert.equal(await sharedValues.getByRole("button").count(), 40)
+    assert.equal(await sharedValues.getByRole("button", { name: "Copier le chemin" }).count(), 40)
+    assert.equal(await p.getByRole("checkbox").count(), 0)
+    assert.equal(await btn("Sauvegarder la clé en .reg").count(), 1)
+    assert.equal(await btn("Afficher dans l’Explorateur").count(), 0)
+    await check()
+    await p.getByLabel("Filtrer par chemin").fill("StudioPlume.ext17")
+    assert.equal(await p.locator(".results .file").count(), 1)
+    assert.equal(await btn("Sauvegarder la clé en .reg").count(), 0)
+    assert.equal(await btn("Afficher dans l’Explorateur").count(), 0)
+    await btn("Effacer").click()
+    await btn("Fichiers").click()
+    assert.equal(await p.locator(".results .file").count(), 1)
+    assert.equal(await btn("Afficher dans l’Explorateur").count(), 1)
+    assert.equal(await p.locator(".results .file > .lucide-file-text").count(), 1)
+    const requests = await p.evaluate(() =>
+      window.calls.filter((x) => x.cmd === "scan").map((x) => x.opt),
+    )
+    assert(requests.some((r) => r.days === 90 && r.types.length === 5 && !r.types.includes("bak")))
+    assert(requests.some((r) => r.query === "StudioPlume" && r.mode === "force"))
+    for (const source of ["browsers", "office", "recent"])
+      assert(requests.some((r) => r.source === source))
+    await btn("Applications").click()
+    await btn("Fermer les détails").click()
+    await p.keyboard.press("Control+f")
+    await p.keyboard.type("editeur")
+    assert.equal(await p.locator(".entry").count(), 1)
+    await btn("Effacer").click()
+    await btn("Microsoft Store").click()
+    assert.equal(await p.locator(".entry").count(), 6)
+    await btn("Toutes").click()
+    await btn("Taille").click()
+    await btn("Colonnes").click()
+    await btn("Vue compacte").click()
+    await p.keyboard.press("Escape")
+    await btn("Thème clair").click()
+    await p.setViewportSize({ width: 930, height: 620 })
+    await check()
+    await snap("compact")
+    await btn("Détails de Atlas Studio").click()
+    await check()
+    await snap("small")
+    assert.equal(
+      await p
+        .locator(".grid.entry")
+        .first()
+        .evaluate((e) => e.offsetHeight),
+      42,
+    )
+    await btn("Vue mosaïque").click()
+    await check()
+    await btn("Vue liste").click()
+    await btn("Fermer les détails").click()
+    await p.getByRole("checkbox").nth(1).click()
+    await p.getByRole("checkbox").nth(2).click()
+    await btn("Désinstaller").click()
+    await btn("Annuler").click()
+    for (const scenario of ["pending", "restart", "cancel", "present"]) {
+      if (scenario !== "pending") {
+        await p.getByRole("checkbox").nth(1).click()
+        await p.getByRole("checkbox").nth(2).click()
+      }
+      await p.evaluate((s) => {
+        window.simulate = s
+        window.calls = []
+      }, scenario)
+      await btn("Désinstaller").click()
+      await btn("Continuer").click()
+      if (scenario === "pending") {
+        await btn("Arrêter après celle-ci").click()
+        await p.evaluate(() => window.finishMock())
+      }
+      const result = p.getByRole("dialog", { name: "Résultat" })
+      await result.getByText("Une désinstallation non lancée.").waitFor()
+      if (scenario === "restart") await result.getByText(/Redémarrage demandé/).waitFor()
+      assert.equal(await p.evaluate(() => window.calls.filter((x) => x.cmd === "uninstall").length), 1)
+      await result.getByRole("button", { name: "Fermer", exact: true }).last().click()
+    }
+    await btn("Identifier une application").click()
+    await btn("Choisir un fichier .exe").click()
+    await btn("Tout afficher").click()
+    for (const n of [
+      "Démarrage",
+      "Nettoyage",
+      "Quarantaine",
+      "Historique",
+      "Outils Windows",
+      "Réglages",
+    ]) {
+      await btn(n).click()
+      await p.waitForTimeout(170)
+      await audit(n)
+      await check()
+    }
+    await btn("Gérer").click()
+    await p.getByLabel("Chemin à exclure").fill("C:\\Profil\\AppData\\Roaming\\Atlas Studio\\Projets")
+    await btn("Ajouter").click()
+    await p.waitForTimeout(200)
+    await audit("exclusions")
+    await btn("Fermer").click()
+    await btn("Applications").click()
+    await p.reload()
+    await btn("Détails de Atlas Studio").waitFor()
+    assert.equal(await p.locator("#shell.light.dense").count(), 1)
+    await btn("Détails de Atlas Studio").click()
+    await btn("Rechercher les résidus").click()
+    await btn("Gérer les exclusions").waitFor()
+    assert.equal(await p.getByRole("checkbox").count(), 0)
+    await btn("Gérer les exclusions").click()
+    await btn("Retirer l’exclusion").click()
+    await btn("Fermer").click()
+    assert.equal(await p.getByRole("checkbox").count(), 2)
+    await btn("Applications").click()
+    await btn("Détails de Boreal Notes").click()
+    await p.evaluate(() => {
+      window.calls = []
+      window.simulate = "success"
+    })
+    await btn("Désinstaller").click()
+    await btn("Continuer").click()
+    const removed = p.getByRole("status").filter({ hasText: "Entrée retirée de Windows" })
+    await removed.waitFor()
+    await p.getByText("Aucune correspondance").waitFor()
+    const mode = p.getByLabel("Mode de recherche")
+    assert.equal(await mode.inputValue(), "standard")
+    await check()
+    await mode.selectOption("deep")
+    await p.getByText("Programme local · lecture seule").waitFor()
+    await check()
+    assert.equal(await p.getByRole("checkbox").count(), 0)
+    await mode.selectOption("force")
+    await p.locator(".warningLine").waitFor()
+    await p.getByText("Association partagée · lecture seule", { exact: true }).waitFor()
+    await p.getByRole("checkbox").last().click()
+    assert(await btn("Mettre en quarantaine").isEnabled())
+    await p.keyboard.press("F5")
+    await p.waitForFunction(() => window.calls.filter((x) => x.cmd === "scan").length === 4)
+    assert(await btn("Mettre en quarantaine").isDisabled())
+    await removed.waitFor()
+    await check()
+    await snap("apres-retrait")
+    await mode.selectOption("standard")
+    await p.getByText("Aucune correspondance").waitFor()
+    const successCalls = await p.evaluate(() => window.calls)
+    const scans = successCalls.filter((x) => x.cmd === "scan").map((x) => x.opt)
+    assert.deepEqual(
+      scans.map((x) => x.mode),
+      ["standard", "deep", "force", "force", "standard"],
+    )
+    assert(scans.every((x) => x.id === "app1" && x.query === null && x.source === null))
+    assert.equal(successCalls.filter((x) => x.cmd === "uninstall").length, 1)
+    assert(!successCalls.some((x) => x.cmd === "change_files"))
+    await btn("Applications").click()
+    assert.equal(await btn("Détails de Boreal Notes").count(), 0)
+    await btn("Détails de Cadence Audio").click()
+    await btn("Rechercher les résidus").click()
+    await mode.waitFor()
+    assert.equal(await mode.locator("option[value=force]").count(), 0)
+    assert.equal(await removed.count(), 0)
+    assert.deepEqual(errors, [])
+    console.log("Scale " + scale + ", axe-core, " + checked + " audits", JSON.stringify(issues))
+    assert.equal(issues.length, 0)
+    console.log(
+      "OK · Single EXE uninstall, rescan, switch modes after removal, Store restrictions, exports, exclusion rules, temp types, batch stop and restart, keyboard, scan cancellation, grid/list, checkpoint failure blocks uninstall, move/restore, web caches, Windows & Office shortcuts, force mode, 90-day filter. 2 themes, 2 sizes, 7 pages, details, sort, filter, single & batch cancel, protected items, exclusions/scan, identify. No JavaScript errors.",
+    )
+  } finally {
+    await b.close()
+  }
+})().catch((e) => {
+  console.error(e)
+  process.exitCode = 1
+})

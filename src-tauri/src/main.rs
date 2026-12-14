@@ -1,0 +1,590 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod actions;
+mod associations;
+mod cleanup;
+mod inventory;
+mod maintenance;
+mod native;
+mod registry;
+mod reports;
+mod scope;
+mod startup;
+mod trace;
+use cleanup::Item;
+use inventory::App;
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    sync::{LazyLock, Mutex},
+};
+
+type Res<T> = Result<T, String>;
+static APPS: LazyLock<Mutex<HashMap<String, App>>> = LazyLock::new(Default::default);
+struct Removal {
+    app: App,
+    snapshot: Option<trace::Snapshot>,
+}
+static REMOVED: LazyLock<Mutex<HashMap<String, Removal>>> = LazyLock::new(Default::default);
+static SCANNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static CANCEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+use std::sync::atomic::Ordering;
+fn cancelled() -> bool {
+    SCANNING.load(Ordering::Acquire) && CANCEL.load(Ordering::Acquire)
+}
+#[tauri::command]
+fn cancel_scan() {
+    if SCANNING.load(Ordering::Acquire) {
+        CANCEL.store(true, Ordering::Release)
+    }
+}
+struct ScanGuard;
+impl Drop for ScanGuard {
+    fn drop(&mut self) {
+        SCANNING.store(false, Ordering::Release)
+    }
+}
+static SCAN: Mutex<Vec<Item>> = Mutex::new(Vec::new());
+static ACTION: Mutex<()> = Mutex::new(());
+fn data() -> Res<PathBuf> {
+    let d = cleanup::envpath("LOCALAPPDATA").join("Plume-Data");
+    if !native::local(&d) {
+        return Err("Profil Windows indisponible.".into());
+    }
+    fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+    if !cleanup::plain(&d) {
+        return Err("Dossier de données redirigé.".into());
+    }
+    Ok(d)
+}
+fn stamp() -> String {
+    format!(
+        "{}-{}",
+        chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default(),
+        std::process::id()
+    )
+}
+fn log(name: &str, action: &str) {
+    if let Ok(d) = data() {
+        let path = d.join("activite.jsonl");
+        if path.exists() && !cleanup::plain(&path) {
+            return;
+        }
+        if let Ok(mut f) = fs::OpenOptions::new().append(true).create(true).open(path) {
+            let _ = writeln!(
+                f,
+                "{}",
+                json!({"date":chrono::Local::now().format("%d/%m/%Y %H:%M").to_string(),"name":name,"action":action})
+            );
+        }
+    }
+}
+fn app(id: &str) -> Res<App> {
+    APPS.lock()
+        .unwrap()
+        .get(id)
+        .cloned()
+        .ok_or("Actualisez la liste des applications.".into())
+}
+fn operation() -> Res<std::sync::MutexGuard<'static, ()>> {
+    ACTION
+        .try_lock()
+        .map_err(|_| "Une opération est déjà en cours.".into())
+}
+#[tauri::command]
+async fn inventory_list(store: bool) -> Res<Vec<App>> {
+    let apps = if store {
+        inventory::store()?
+    } else {
+        inventory::desktop()
+    };
+    let mut m = APPS.lock().unwrap();
+    m.retain(|_, a| (a.kind == "Store") != store);
+    for a in &apps {
+        m.insert(a.id.clone(), a.clone());
+    }
+    Ok(apps)
+}
+#[tauri::command]
+async fn icons(ids: Vec<String>) -> HashMap<String, String> {
+    ids.into_iter()
+        .take(40)
+        .filter_map(|id| native::app_icon(&app(&id).ok()?).map(|s| (id, s)))
+        .collect()
+}
+#[tauri::command]
+async fn tool(id: String) -> Res<()> {
+    actions::tools(&id)
+}
+#[tauri::command]
+async fn open_app(id: String) -> Res<()> {
+    let item = app(&id)?;
+    let dir = item.folder().ok_or("Dossier inaccessible.")?;
+    native::shell(&dir.display().to_string(), "", false).map(|_| ())
+}
+#[tauri::command]
+async fn identify(file: bool, pointer: Option<bool>) -> Res<Value> {
+    let exe = if file {
+        let Some(p) = rfd::FileDialog::new()
+            .add_filter("Application", &["exe"])
+            .pick_file()
+        else {
+            return Ok(Value::Null);
+        };
+        p.display().to_string()
+    } else {
+        native::foreground(pointer.unwrap_or(false))
+            .ok_or("Aucune fenêtre identifiable. Sélectionnez une autre fenêtre.")?
+    };
+    let exe_lower = exe.to_lowercase();
+    let mut matches: Vec<(usize, String)> = APPS
+        .lock()
+        .unwrap()
+        .values()
+        .filter_map(|a| {
+            let folder = a.location.trim_end_matches('\\').to_lowercase();
+            let same = a
+                .icon
+                .split(',')
+                .next()
+                .unwrap_or("")
+                .trim_matches('"')
+                .eq_ignore_ascii_case(&exe);
+            let hit = folder.len() > 4
+                && Path::new(&folder).components().count() >= 3
+                && Path::new(&exe_lower).starts_with(&folder);
+            if same || hit {
+                Some((if same { usize::MAX } else { folder.len() }, a.id.clone()))
+            } else {
+                None
+            }
+        })
+        .collect();
+    matches.sort_by_key(|x| std::cmp::Reverse(x.0));
+    Ok(json!({"path":exe,"ids":matches.into_iter().map(|x|x.1).collect::<Vec<_>>()}))
+}
+#[tauri::command]
+async fn uninstall(id: String) -> Res<Value> {
+    let _guard = operation()?;
+    let item = app(&id)?;
+    let current = if item.kind == "Store" {
+        inventory::store()?
+    } else {
+        inventory::desktop()
+    };
+    let fresh = current
+        .into_iter()
+        .find(|a| a.id == id)
+        .ok_or("Application introuvable. Actualisez la liste.")?;
+    if item.uninstall != fresh.uninstall
+        || item.name != fresh.name
+        || item.version != fresh.version
+        || item.publisher != fresh.publisher
+        || item.location != fresh.location
+    {
+        return Err("L’application a changé. Actualisez la liste.".into());
+    }
+    let (exe, args) = fresh.plan()?;
+    let question=format!("Désinstaller « {} » ?\n\n{} {}\n\nLe programme et certaines de ses données peuvent être supprimés. La quarantaine de Plume ne couvre pas cette opération.",fresh.name,exe,args);
+    if !actions::confirm("Plume · Désinstallation", &question) {
+        return Err("Désinstallation annulée.".into());
+    }
+    run_uninstaller(fresh)
+}
+
+// The caller holds ACTION, has refreshed the catalogue and obtained native confirmation.
+fn run_uninstaller(fresh: App) -> Res<Value> {
+    let (exe, _) = fresh.plan()?;
+    let snapshot = if fresh.kind == "EXE" {
+        trace::Snapshot::capture(Path::new(&exe))
+    } else {
+        None
+    };
+    REMOVED.lock().unwrap().remove(&fresh.id);
+    log(&fresh.name, "Désinstallation demandée");
+    let status = inventory::launch(&fresh)
+        .inspect_err(|_| log(&fresh.name, "Désinstallation interrompue"))?;
+    let gone = inventory::wait_removed(&fresh)
+        .inspect_err(|_| log(&fresh.name, "Vérification impossible"))?;
+    if gone {
+        REMOVED.lock().unwrap().insert(
+            fresh.id.clone(),
+            Removal {
+                app: fresh.clone(),
+                snapshot,
+            },
+        );
+    }
+    log(
+        &fresh.name,
+        if gone {
+            "Entrée retirée de Windows"
+        } else {
+            "Entrée toujours présente"
+        },
+    );
+    let restart = status == inventory::Outcome::RestartRequested;
+    if restart {
+        log(&fresh.name, "Redémarrage demandé");
+    }
+    Ok(json!({"gone":gone,"restart":restart}))
+}
+
+#[tauri::command]
+async fn scan(
+    id: Option<String>,
+    query: Option<String>,
+    mode: Option<String>,
+    source: Option<String>,
+    days: Option<u64>,
+    types: Option<Vec<String>>,
+) -> Res<Vec<Item>> {
+    let _guard = operation()?;
+    CANCEL.store(false, Ordering::Release);
+    SCANNING.store(true, Ordering::Release);
+    let _scan = ScanGuard;
+    let level = mode.as_deref().unwrap_or("standard");
+    if !matches!(level, "standard" | "deep" | "force") {
+        return Err("Niveau inconnu.".into());
+    }
+    let mut result = if let Some(source) = source {
+        crate::scope::browse(&source)?
+    } else if id.is_some() || query.is_some() {
+        let manual = id.is_none();
+        let a = match id {
+            Some(key) => app(&key).or_else(|_| {
+                REMOVED
+                    .lock()
+                    .unwrap()
+                    .get(&key)
+                    .map(|r| r.app.clone())
+                    .ok_or("Rechargez la liste.")
+            })?,
+            None => App {
+                name: query.unwrap_or_default().trim().to_owned(),
+                ..App::default()
+            },
+        };
+        let mut out = cleanup::leftovers(&a, manual, level != "standard")?;
+        crate::scope::extend(&mut out, &a, level);
+        if level != "standard" && a.kind != "Store" {
+            associations::extend(&mut out, &a);
+        }
+        if level == "force" && !manual {
+            registry::include_orphan(&mut out, &a);
+        }
+        let removed = !manual
+            && a.kind != "Store"
+            && REMOVED
+                .lock()
+                .unwrap()
+                .get(&a.id)
+                .is_some_and(|r| r.app.name == a.name && r.app.version == a.version);
+        let current = inventory::desktop();
+        let other = current.iter().filter(|b| b.id != a.id).collect::<Vec<_>>();
+        scope::protect_shared(&mut out, &other);
+        if removed
+            && !current
+                .iter()
+                .any(|b| b.id == a.id || b.name.eq_ignore_ascii_case(&a.name))
+        {
+            registry::enable(&mut out, &a);
+            if level != "standard" {
+                if let Some(snapshot) = REMOVED
+                    .lock()
+                    .unwrap()
+                    .get(&a.id)
+                    .and_then(|r| r.snapshot.as_ref())
+                {
+                    snapshot.extend(&mut out)
+                }
+            }
+        }
+        out
+    } else {
+        cleanup::temps(days.unwrap_or(7), types.as_deref())?
+    };
+    if cancelled() {
+        return Err("Analyse annulée.".into());
+    }
+    let seq = stamp();
+    for (i, row) in result.iter_mut().enumerate() {
+        row.id = format!("{seq}-{i}");
+    }
+    *SCAN.lock().unwrap() = result.clone();
+    Ok(result)
+}
+#[tauri::command]
+async fn reveal(id: String) -> Res<()> {
+    let it = SCAN
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|it| it.id == id)
+        .cloned()
+        .ok_or("Relancez la recherche.")?;
+    actions::reveal(Path::new(&it.path))
+}
+#[tauri::command]
+async fn backup_key(id: String) -> Res<String> {
+    let it = SCAN
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|it| it.id == id)
+        .cloned()
+        .ok_or("Relancez la recherche.")?;
+    cleanup::export_key(&it)
+}
+#[tauri::command]
+async fn vault() -> Res<Vec<Item>> {
+    cleanup::saved()
+}
+#[tauri::command]
+async fn change_files(ids: Vec<String>, restore: bool, recycle: Option<bool>) -> Res<Value> {
+    let _guard = operation()?;
+    let bin = recycle.unwrap_or(false);
+    if bin && !restore {
+        return Err("Action incorrecte.".into());
+    }
+    let pool = if restore {
+        cleanup::saved()?
+    } else {
+        SCAN.lock().unwrap().clone()
+    };
+    let ids_len = ids.len();
+    let ids: std::collections::HashSet<_> = ids.into_iter().collect();
+    if ids.len() != ids_len {
+        return Err("Sélection en double.".into());
+    }
+    let chosen: Vec<_> = pool
+        .iter()
+        .filter(|x| ids.contains(&x.id) && x.movable)
+        .collect();
+    if chosen.is_empty() || chosen.len() != ids.len() {
+        return Err("Sélection périmée. Relancez la recherche.".into());
+    }
+    let any_keys = chosen.iter().any(|it| it.category == "Registre");
+    let desc = chosen
+        .iter()
+        .take(6)
+        .map(|x| x.path.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    if bin
+        && pool
+            .iter()
+            .any(|x| ids.contains(&x.id) && x.category == "Registre")
+    {
+        return Err("Les clés peuvent uniquement être restaurées.".into());
+    }
+    let detail = if bin {
+        "Envoyer la sélection à la Corbeille ? La restauration dans Plume ne sera plus possible. Si Windows annonce une suppression définitive, annulez pour conserver ces données."
+    } else if any_keys && !restore {
+        "Les clés admissibles seront renommées. Les entrées sans désinstalleur seront masquées. Les fichiers cochés seront déplacés, ce qui peut réinitialiser des réglages. Fermez les applications concernées."
+    } else if restore {
+        "Les éléments reprendront leur emplacement d’origine."
+    } else {
+        "Fermez les applications concernées. Déplacer leurs données peut réinitialiser leurs réglages. L’espace reste occupé."
+    };
+    let msg = format!(
+        "{detail}\n\n{desc}{}",
+        if chosen.len() > 6 {
+            format!(
+                "\n… et {} autre{}",
+                chosen.len() - 6,
+                if chosen.len() > 7 { "s" } else { "" }
+            )
+        } else {
+            String::new()
+        }
+    );
+    let action = if bin {
+        "Corbeille"
+    } else if restore {
+        "Restaurer"
+    } else {
+        "Mettre en quarantaine"
+    };
+    if !actions::confirm(
+        &format!(
+            "Plume · {action} · {} élément{}",
+            chosen.len(),
+            if chosen.len() > 1 { "s" } else { "" }
+        ),
+        &msg,
+    ) {
+        return Err("Opération annulée.".into());
+    }
+    let mut done = vec![];
+    let mut errors = vec![];
+    for it in chosen {
+        match if bin {
+            cleanup::recycle(it)
+        } else if restore {
+            cleanup::restore(it)
+        } else {
+            cleanup::hold(it)
+        } {
+            Ok(()) => {
+                log(
+                    &it.name,
+                    if bin {
+                        "Retrait de la quarantaine"
+                    } else if restore {
+                        "Restauration"
+                    } else {
+                        "Mise en quarantaine"
+                    },
+                );
+                done.push(it.id.clone());
+            }
+            Err(e) => errors.push(format!("{} · {e}", it.name)),
+        }
+    }
+    if !restore {
+        let stale: std::collections::HashSet<_> = done.iter().collect();
+        SCAN.lock().unwrap().retain(|it| !stale.contains(&it.id));
+    }
+    Ok(json!({"done":done,"errors":errors}))
+}
+#[tauri::command]
+async fn history() -> Res<Vec<Value>> {
+    let path = data()?.join("activite.jsonl");
+    if !path.exists() {
+        return Ok(vec![]);
+    }
+    if !cleanup::plain(&path) {
+        return Err("Journal inaccessible.".into());
+    }
+    let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    Ok(text
+        .lines()
+        .rev()
+        .take(500)
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect())
+}
+#[tauri::command]
+async fn startup_list() -> Vec<startup::Entry> {
+    startup::list()
+}
+#[tauri::command]
+async fn startup_toggle(id: String, command: String) -> Res<()> {
+    let _guard = operation()?;
+    let it = startup::list()
+        .into_iter()
+        .find(|x| x.id == id && x.command == command)
+        .ok_or("Actualisez la liste.")?;
+    let verb = if it.parked { "Réactiver" } else { "Suspendre" };
+    if !actions::confirm(
+        "Plume · Démarrage",
+        &format!(
+            "{verb} « {} » à l’ouverture de session ?\n\n{}",
+            it.name, it.command
+        ),
+    ) {
+        return Err("Opération annulée.".into());
+    }
+    startup::toggle(&it)?;
+    log(
+        &it.name,
+        if it.parked {
+            "Démarrage réactivé"
+        } else {
+            "Démarrage suspendu"
+        },
+    );
+    Ok(())
+}
+#[tauri::command]
+fn diagnostic_mode() -> bool {
+    diagnostic()
+}
+fn diagnostic() -> bool {
+    std::env::args_os()
+        .nth(1)
+        .is_some_and(|s| s == "--diagnostic")
+}
+#[tauri::command]
+fn rendered(app: tauri::AppHandle, rows: usize, complete: bool) {
+    if diagnostic() {
+        app.exit(if rows == 0 {
+            3
+        } else if !complete {
+            4
+        } else {
+            0
+        });
+    }
+}
+fn main() {
+    use tauri::Manager;
+    tauri::Builder::default()
+        .setup(|app| {
+            if diagnostic() {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(32));
+                    handle.exit(5);
+                });
+            } else if let Some(window) = app.get_webview_window("main") {
+                window.show()?
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            rendered,
+            cancel_scan,
+            diagnostic_mode,
+            maintenance::checkpoint,
+            maintenance::repair,
+            maintenance::inspect_install,
+            maintenance::pick_folder,
+            maintenance::export_application,
+            maintenance::startup_files,
+            inventory_list,
+            icons,
+            reports::export_list,
+            tool,
+            open_app,
+            identify,
+            uninstall,
+            scan,
+            reveal,
+            backup_key,
+            vault,
+            change_files,
+            history,
+            startup_list,
+            startup_toggle
+        ])
+        .run(tauri::generate_context!())
+        .expect("Démarrage de Plume impossible");
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    #[ignore = "Reads installed apps, startup items and temporary files on a live Windows profile"]
+    fn live_readonly() {
+        let apps = crate::inventory::desktop();
+        let count = apps.iter().filter_map(crate::native::app_icon).count();
+        let store = crate::inventory::store().expect("Windows Store");
+        let store_icons = store.iter().filter_map(crate::native::app_icon).count();
+        println!("Store icons={store_icons}");
+        let starts = crate::startup::list();
+        let temps = crate::cleanup::temps(7, None).unwrap();
+        println!(
+            "Inventory={} icons={} store={} startup={} temps={}",
+            apps.len(),
+            count,
+            store.len(),
+            starts.len(),
+            temps.len()
+        );
+        assert!(!apps.is_empty());
+    }
+}

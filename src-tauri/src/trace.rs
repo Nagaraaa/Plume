@@ -1,0 +1,195 @@
+//! Match only newly created, byte-identical copies of a vendor uninstaller in Temp.
+//! No persistent inventory of unrelated programs or temporary files.
+use crate::cleanup::{self, Item};
+use sha2::{Digest, Sha256};
+use std::collections::HashSet;
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+pub const CATEGORY: &str = "Copie du désinstalleur";
+const MAX: u64 = 128 * 1024 * 1024;
+const MAX_CANDIDATES: usize = 1024;
+
+pub struct Snapshot {
+    root: PathBuf,
+    size: u64,
+    hash: String,
+    existing: HashSet<String>,
+}
+fn candidate(root: &Path, path: &Path) -> Option<String> {
+    if path.parent() != Some(root) || !path.extension()?.eq_ignore_ascii_case("exe") {
+        return None;
+    }
+    let name = path.file_name()?.to_str()?.to_lowercase();
+    name.contains("unins").then_some(name)
+}
+// The top level of TEMP may have tens of thousands of unrelated entries.
+// Never silently treat an incomplete baseline as an empty one.
+fn baseline(
+    root: &Path,
+    entries: impl Iterator<Item = std::io::Result<PathBuf>>,
+) -> Option<HashSet<String>> {
+    let mut existing = HashSet::new();
+    for entry in entries {
+        if let Some(name) = candidate(root, &entry.ok()?) {
+            existing.insert(name);
+            if existing.len() > MAX_CANDIDATES {
+                return None;
+            }
+        }
+    }
+    Some(existing)
+}
+fn hash_file(path: &Path, size: u64) -> Option<String> {
+    if !(1..=MAX).contains(&size) || !cleanup::plain(path) {
+        return None;
+    }
+    let mut file = fs::File::open(path).ok()?.take(size + 1);
+    let mut hash = Sha256::new();
+    let mut chunk = [0u8; 65536];
+    let mut read = 0;
+    loop {
+        if crate::cancelled() {
+            return None;
+        }
+        let n = file.read(&mut chunk).ok()?;
+        if n == 0 {
+            break;
+        }
+        read += n as u64;
+        hash.update(&chunk[..n]);
+    }
+    (read == size).then(|| {
+        use std::fmt::Write as _;
+        let mut digest = String::with_capacity(64);
+        for b in hash.finalize() {
+            write!(&mut digest, "{b:02x}").expect("write string");
+        }
+        digest
+    })
+}
+impl Snapshot {
+    pub fn capture(exe: &Path) -> Option<Self> {
+        Self::at(exe, std::env::temp_dir())
+    }
+    fn at(exe: &Path, root: PathBuf) -> Option<Self> {
+        if !cleanup::plain(&root)
+            || !cleanup::plain(exe)
+            || !exe.is_file()
+            || !exe.extension()?.eq_ignore_ascii_case("exe")
+        {
+            return None;
+        }
+        let size = exe.metadata().ok()?.len();
+        let hash = hash_file(exe, size)?;
+        let existing = baseline(
+            &root,
+            fs::read_dir(&root)
+                .ok()?
+                .map(|entry| entry.map(|e| e.path())),
+        )?;
+        Some(Self {
+            root,
+            size,
+            hash,
+            existing,
+        })
+    }
+    pub fn extend(&self, out: &mut Vec<Item>) {
+        if !cleanup::plain(&self.root) {
+            return;
+        }
+        let Ok(entries) = fs::read_dir(&self.root) else {
+            return;
+        };
+        let mut budget = 8;
+        for entry in entries.flatten() {
+            if crate::cancelled() || budget == 0 {
+                break;
+            }
+            let p = entry.path();
+            let Some(name) = candidate(&self.root, &p) else {
+                continue;
+            };
+            if self.existing.contains(&name)
+                || !entry
+                    .metadata()
+                    .is_ok_and(|m| m.is_file() && m.len() == self.size)
+            {
+                continue;
+            }
+            budget -= 1;
+            if hash_file(&p, self.size).as_ref() != Some(&self.hash) {
+                continue;
+            }
+            if let Some(mut item) = cleanup::inspect(
+                p,
+                CATEGORY,
+                "Copie temporaire créée pendant la désinstallation · SHA-256 identique",
+                true,
+            ) {
+                if item.bytes != self.size
+                    || out.iter().any(|v| v.path.eq_ignore_ascii_case(&item.path))
+                {
+                    continue;
+                }
+                item.digest = self.hash.clone();
+                out.push(item);
+            }
+        }
+    }
+}
+pub fn verify(it: &Item, content: &Path) -> bool {
+    it.category == CATEGORY
+        && candidate(&std::env::temp_dir(), Path::new(&it.path)).is_some()
+        && it.digest.len() == 64
+        && hash_file(content, it.bytes).as_ref() == Some(&it.digest)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn unrelated_files_do_not_consume_the_candidate_budget() {
+        let root = Path::new(r"C:\Temp");
+        let files = (0..20000)
+            .map(|i| Ok(root.join(format!("noise-{i}.tmp"))))
+            .chain(std::iter::once(Ok(root.join("Prior-Uninstaller.exe"))));
+        let set = baseline(root, files).unwrap();
+        assert_eq!(set.len(), 1);
+        assert!(set.contains("prior-uninstaller.exe"));
+        let overflow = (0..=MAX_CANDIDATES).map(|i| Ok(root.join(format!("Uninstall{i}.exe"))));
+        assert!(baseline(root, overflow).is_none());
+        let err = std::io::ErrorKind::PermissionDenied.into();
+        assert!(baseline(root, std::iter::once(Err(err))).is_none());
+    }
+    #[test]
+    fn only_a_new_identical_temp_executable_qualifies() {
+        let dir = std::env::current_dir()
+            .unwrap()
+            .join("target")
+            .join("qa")
+            .join(crate::stamp());
+        let root = dir.join("tmp");
+        fs::create_dir_all(&root).unwrap();
+        let src = dir.join("Demo.exe");
+        fs::write(&src, b"fixture data").unwrap();
+        fs::copy(&src, root.join("older-uninstaller.exe")).unwrap();
+        let trace = Snapshot::at(&src, root.clone()).unwrap();
+        fs::write(root.join("Other-uninstall.exe"), b"fixture fake").unwrap();
+        fs::copy(&src, root.join("unins.dat")).unwrap();
+        fs::copy(&src, root.join("independent.exe")).unwrap();
+        let new_file = root.join("App-Uninstaller.exe");
+        fs::copy(&src, &new_file).unwrap();
+        let mut hits = vec![];
+        trace.extend(&mut hits);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].name, "App-Uninstaller.exe");
+        assert_eq!(hits[0].digest.len(), 64);
+        assert!(!verify(&hits[0], &new_file)); // fixture outside the real TEMP
+        fs::write(new_file, b"fixture fake").unwrap();
+        let mut second = vec![];
+        trace.extend(&mut second);
+        assert!(second.is_empty());
+    }
+}

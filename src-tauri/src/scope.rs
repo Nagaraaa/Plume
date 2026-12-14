@@ -1,0 +1,398 @@
+//! Fixed, per-user cleanup scopes. The WebView can choose a category, never an arbitrary path.
+use crate::{
+    cleanup::{self, envpath, inspect, plain, Item},
+    Res,
+};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const ENGINES: &[(&str, &str)] = &[
+    ("Chrome", r"Google\Chrome\User Data"),
+    ("Edge", r"Microsoft\Edge\User Data"),
+    ("Brave", r"BraveSoftware\Brave-Browser\User Data"),
+    ("Vivaldi", r"Vivaldi\User Data"),
+    ("Chromium", r"Chromium\User Data"),
+];
+const CACHE: &str = "Cache web";
+fn chromium_profile(s: &str) -> bool {
+    s == "Default"
+        || s.strip_prefix("Profile ")
+            .is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()))
+}
+fn cache_destinations() -> Vec<(String, PathBuf)> {
+    let mut list = vec![];
+    let base = envpath("LOCALAPPDATA");
+    for &(vendor, root) in ENGINES {
+        let dir = base.join(root);
+        if !plain(&dir) {
+            continue;
+        }
+        if let Ok(entries) = fs::read_dir(dir) {
+            for profile in entries.flatten().take(200) {
+                let label = profile.file_name().to_string_lossy().to_string();
+                if !chromium_profile(&label) || !plain(&profile.path()) {
+                    continue;
+                }
+                let name = format!("{vendor} · {label}");
+                list.push((name.clone(), profile.path().join("Cache")));
+                list.push((name, profile.path().join("Code Cache")));
+            }
+        }
+    }
+    let moz = base.join(r"Mozilla\Firefox\Profiles");
+    if plain(&moz) {
+        if let Ok(entries) = fs::read_dir(moz) {
+            for profile in entries.flatten().take(100) {
+                if plain(&profile.path()) && profile.path().is_dir() {
+                    list.push(("Firefox".to_string(), profile.path().join("cache2")));
+                }
+            }
+        }
+    }
+    for name in ["Opera Stable", "Opera GX Stable"] {
+        list.push((
+            name.to_string(),
+            base.join("Opera Software").join(name).join("Cache"),
+        ));
+    }
+    list
+}
+fn recent(office: bool) -> PathBuf {
+    envpath("APPDATA").join(if office {
+        r"Microsoft\Office\Recent"
+    } else {
+        r"Microsoft\Windows\Recent"
+    })
+}
+fn shortcut(p: &Path) -> bool {
+    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
+        && p.file_name()
+            .is_some_and(|s| !s.to_string_lossy().contains(':'))
+}
+pub fn is_program_folder(p: &Path) -> bool {
+    let root = envpath("LOCALAPPDATA").join("Programs");
+    p.parent() == Some(root.as_path())
+        && p.file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(cleanup::allowed_name)
+}
+pub fn permitted(path: &Path, category: &str, directory: bool) -> bool {
+    if path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return false;
+    }
+    match category {
+        CACHE => directory && cache_destinations().into_iter().any(|(_, p)| p == path),
+        "Récents Windows" | "Récents Office" => {
+            !directory
+                && shortcut(path)
+                && path.parent() == Some(recent(category == "Récents Office").as_path())
+        }
+        "Programme local" => directory && is_program_folder(path),
+        "Raccourci" => {
+            !directory
+                && shortcut(path)
+                && path.parent()
+                    == Some(
+                        envpath("APPDATA")
+                            .join(r"Microsoft\Windows\Start Menu\Programs")
+                            .as_path(),
+                    )
+        }
+        _ => false,
+    }
+}
+pub fn browse(scope: &str) -> Res<Vec<Item>> {
+    let mut out = vec![];
+    match scope {
+        "browsers" => {
+            for (browser, path) in cache_destinations() {
+                if !plain(&path) || !path.is_dir() {
+                    continue;
+                }
+                if let Some(mut item) = inspect(
+                    path,
+                    CACHE,
+                    "Fermez le navigateur avant le déplacement",
+                    true,
+                ) {
+                    if item.bytes == 0 && !item.partial {
+                        continue;
+                    }
+                    item.note = format!("{browser} · fermez le navigateur");
+                    out.push(item)
+                }
+            }
+        }
+        "office" | "recent" => {
+            let office = scope == "office";
+            let root = recent(office);
+            if !root.exists() {
+                return Ok(out);
+            }
+            if !plain(&root) {
+                return Err("Le dossier des raccourcis est redirigé.".into());
+            }
+            for e in fs::read_dir(root).map_err(|e| e.to_string())?.flatten() {
+                let p = e.path();
+                if !shortcut(&p) || !p.is_file() {
+                    continue;
+                }
+                if let Some(v) = inspect(
+                    p,
+                    if office {
+                        "Récents Office"
+                    } else {
+                        "Récents Windows"
+                    },
+                    "Raccourci uniquement · document conservé",
+                    true,
+                ) {
+                    out.push(v)
+                }
+            }
+        }
+        _ => return Err("Catégorie inconnue.".into()),
+    }
+    out.sort_by_key(|i| std::cmp::Reverse(i.bytes));
+    Ok(out)
+}
+
+fn add(out: &mut Vec<Item>, p: PathBuf, category: &str, reason: &str, movable: bool) {
+    if out
+        .iter()
+        .any(|x| x.path.eq_ignore_ascii_case(&p.display().to_string()))
+        || !plain(&p)
+    {
+        return;
+    }
+    if let Some(i) = inspect(p, category, reason, movable) {
+        out.push(i)
+    }
+}
+pub fn basic_name(n: &str) -> &str {
+    let mut name = n.split(" (").next().unwrap_or(n).trim();
+    if let Some((before, last)) = name.rsplit_once(' ') {
+        let s = last.trim_start_matches(['V', 'v']);
+        if s.contains('.')
+            && s.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+            && before.len() >= 4
+        {
+            name = before.trim_end_matches(" version").trim()
+        }
+    }
+    name
+}
+fn similar(candidate: &str, name: &str) -> bool {
+    let lc = candidate.to_lowercase();
+    let base = name.to_lowercase();
+    base.chars().count() >= 5
+        && lc
+            .strip_prefix(&base)
+            .is_some_and(|s| s.starts_with([' ', '-', '_', '.']) && s.len() < 64)
+}
+pub fn extend(out: &mut Vec<Item>, a: &crate::inventory::App, mode: &str) {
+    let name = a.name.trim();
+    if !cleanup::allowed_name(name) {
+        return;
+    }
+    let local = envpath("LOCALAPPDATA");
+    let roaming = envpath("APPDATA");
+    let programs = local.join("Programs");
+    let p = programs.join(name);
+    if p.is_dir() && is_program_folder(&p) {
+        if let Some(it) = out
+            .iter_mut()
+            .find(|it| it.path.eq_ignore_ascii_case(&p.display().to_string()))
+        {
+            if !it.partial && mode == "force" {
+                it.movable = true;
+                it.category = "Programme local".into();
+                it.note = "Retrait manuel · ne lance pas l’assistant de l’éditeur".into();
+            }
+        } else {
+            add(
+                out,
+                p,
+                "Programme local",
+                if mode == "force" {
+                    "Retrait manuel · programme de la session"
+                } else {
+                    "Programme local · lecture seule"
+                },
+                mode == "force",
+            );
+        }
+    }
+    let shortcut = roaming
+        .join(r"Microsoft\Windows\Start Menu\Programs")
+        .join(format!("{name}.lnk"));
+    if shortcut.is_file() {
+        add(
+            out,
+            shortcut,
+            "Raccourci",
+            "Menu Démarrer · nom exact",
+            true,
+        )
+    }
+    if mode == "standard" {
+        return;
+    }
+    let short = basic_name(name);
+    // Name-only shortcut matches are evidence, not proof of ownership.
+    for dir in [
+        envpath("USERPROFILE").join("Desktop"),
+        envpath("PUBLIC").join("Desktop"),
+        envpath("PROGRAMDATA").join(r"Microsoft\Windows\Start Menu\Programs"),
+        roaming
+            .join(r"Microsoft\Windows\Start Menu\Programs")
+            .join(name),
+    ] {
+        if !plain(&dir) {
+            continue;
+        }
+        for alias in [name, short] {
+            if !cleanup::allowed_name(alias) {
+                continue;
+            }
+            let link = dir.join(format!("{alias}.lnk"));
+            if link.is_file() {
+                add(
+                    out,
+                    link,
+                    "Raccourci",
+                    "Raccourci de même nom · lecture seule",
+                    false,
+                )
+            }
+        }
+    }
+    let name = short;
+    if !cleanup::allowed_name(name) {
+        return;
+    }
+    for base in [
+        roaming,
+        local,
+        envpath("PROGRAMDATA"),
+        envpath("ProgramFiles"),
+        envpath("ProgramFiles(x86)"),
+        programs,
+    ] {
+        if !plain(&base) {
+            continue;
+        }
+        if base.join(name).is_dir() {
+            add(
+                out,
+                base.join(name),
+                "Emplacement",
+                "Nom du produit · lecture seule",
+                false,
+            )
+        }
+        let mut roots = vec![base.clone()];
+        if cleanup::allowed_name(&a.publisher) {
+            roots.push(base.join(&a.publisher));
+        }
+        for parent in roots {
+            if !plain(&parent) {
+                continue;
+            }
+            let Ok(entries) = fs::read_dir(parent) else {
+                continue;
+            };
+            for d in entries.flatten().take(3000) {
+                let n = d.file_name().to_string_lossy().to_string();
+                if out.len() >= 80 || crate::cancelled() {
+                    return;
+                }
+                if (similar(&n, name) || name.eq_ignore_ascii_case(&n)) && d.path().is_dir() {
+                    add(
+                        out,
+                        d.path(),
+                        "À vérifier",
+                        "Nom proche · lecture seule",
+                        false,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/// A distinct registration under the candidate folder makes ownership ambiguous.
+pub fn protect_shared(items: &mut [Item], other: &[&crate::inventory::App]) {
+    for it in items.iter_mut().filter(|i| {
+        i.movable
+            && matches!(
+                i.category.as_str(),
+                "Programme local" | "Dossier" | "Raccourci"
+            )
+    }) {
+        let folder = PathBuf::from(it.path.to_lowercase());
+        if other.iter().any(|b| {
+            let at = PathBuf::from(b.location.to_lowercase());
+            let same_name = it
+                .name
+                .trim_end_matches(".lnk")
+                .eq_ignore_ascii_case(&b.name);
+            same_name || (!b.location.is_empty() && at.starts_with(&folder))
+        }) {
+            it.movable = false;
+            it.note = "Autre application inscrite · lecture seule".into();
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn safe_profile_names() {
+        for s in ["Default", "Profile 1", "Profile 204"] {
+            assert!(chromium_profile(s))
+        }
+        for s in [
+            "Guest Profile",
+            "Profile ",
+            "Profile ..",
+            "Profile 4/abc",
+            "System Profile",
+        ] {
+            assert!(!chromium_profile(s))
+        }
+    }
+    #[test]
+    fn scoped_shortcuts() {
+        let f = recent(true);
+        assert!(permitted(&f.join("foo.LNK"), "Récents Office", false));
+        assert!(!permitted(&f.join("foo.xlsx"), "Récents Office", false));
+        assert!(!permitted(&f.join("foo.lnk"), "Récents Windows", false));
+        assert!(!permitted(&f.join("sub\\foo.lnk"), "Récents Office", false))
+    }
+    #[test]
+    fn matches_require_boundaries() {
+        assert!(similar("Example Studio Cache", "Example Studio"));
+        assert!(!similar("ExampleStudio Pro", "Example"));
+        assert!(!similar("App-2", "App"));
+        assert_eq!(basic_name("Éditeur 4.1 (64 bits)"), "Éditeur");
+        assert_eq!(basic_name("Studio 2025"), "Studio 2025")
+    }
+    #[test]
+    fn reject_shared_drives() {
+        assert!(!is_program_folder(
+            &envpath("LOCALAPPDATA").join("Programs\\Microsoft")
+        ));
+        assert!(!is_program_folder(
+            &envpath("LOCALAPPDATA").join("Programs\\Editor\\Data")
+        ));
+        assert!(!permitted(
+            &envpath("LOCALAPPDATA").join("Google\\Chrome\\User Data\\Default\\Cookies"),
+            CACHE,
+            false
+        ))
+    }
+}

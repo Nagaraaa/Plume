@@ -1,0 +1,169 @@
+import { useEffect, useRef, ReactNode } from "react"
+import {
+  Copy,
+  PackageOpen,
+  Package,
+  PanelsTopLeft,
+  Search,
+  Check,
+  X,
+  type LucideIcon,
+} from "lucide-react"
+import type { AppInfo } from "./model"
+
+export function Btn({
+  title,
+  icon: Icon,
+  label,
+  action,
+  style = "",
+  disabled = false,
+}: {
+  title?: string
+  icon?: LucideIcon
+  label?: string
+  action: () => void
+  style?: string
+  disabled?: boolean
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={title || label}
+      title={title}
+      className={"btn " + style + (label ? "" : " square")}
+      onClick={action}
+      disabled={disabled}
+    >
+      {Icon && <Icon />}
+      {label}
+    </button>
+  )
+}
+export function Empty({ icon: I = PackageOpen, children }: { icon?: LucideIcon; children: ReactNode }) {
+  return (
+    <div className="empty">
+      <I />
+      {children}
+    </div>
+  )
+}
+export function CheckBox({ checked, set, label }: { checked: boolean; set: () => void; label: string }) {
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-label={label}
+      aria-checked={checked}
+      className="check"
+      onClick={(e) => {
+        e.stopPropagation()
+        set()
+      }}
+    >
+      {checked && <Check />}
+    </button>
+  )
+}
+export function Switch({ enabled, set, label }: { enabled: boolean; set: () => void; label: string }) {
+  return (
+    <button role="switch" aria-label={label} aria-checked={enabled} onClick={set}>
+      <span />
+    </button>
+  )
+}
+export function toggle(list: string[], id: string) {
+  return list.includes(id) ? list.filter((x) => x !== id) : [...list, id]
+}
+export function Logo({ item, src }: { item: AppInfo; src?: string }) {
+  const initial = item.name.trim().charAt(0).toUpperCase()
+  return src ? (
+    <img className="logo" src={src} alt="" />
+  ) : (
+    <span className={"logo placeholder c" + ((item.name.charCodeAt(1) || 0) % 6)}>
+      {item.kind === "Store" ? <PanelsTopLeft /> : initial || <Package />}
+    </span>
+  )
+}
+export function Detail({
+  label,
+  value,
+  copy,
+}: {
+  label: string
+  value: string
+  copy?: (v: string) => void
+}) {
+  return (
+    <div className="field">
+      <small>{label}</small>
+      <div title={value}>
+        {value || "—"}
+        {value && copy && (
+          <Btn title={"Copier · " + label} icon={Copy} style="flat tiny" action={() => copy(value)} />
+        )}
+      </div>
+    </div>
+  )
+}
+export function Dialog({
+  title,
+  close,
+  children,
+}: {
+  title: string
+  close: () => void
+  children: ReactNode
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const el = ref.current!
+    el.showModal()
+    return () => el.close()
+  }, [])
+  return (
+    <dialog
+      ref={ref}
+      onCancel={(e) => {
+        e.preventDefault()
+        close()
+      }}
+      aria-label={title}
+    >
+      <div className="row">
+        <h2>{title}</h2>
+        <i />
+        <Btn title="Fermer" icon={X} style="flat" action={close} />
+      </div>
+      {children}
+    </dialog>
+  )
+}
+export function SearchBox({
+  term,
+  set,
+  hint,
+}: {
+  term: string
+  set: (v: string) => void
+  hint: string
+}) {
+  return (
+    <div className="search">
+      <Search />
+      <input
+        autoComplete="off"
+        type="text"
+        value={term}
+        onChange={(e) => set(e.target.value)}
+        aria-label={hint}
+        placeholder={hint}
+      />
+      {term ? (
+        <Btn title="Effacer" style="flat tiny" icon={X} action={() => set("")} />
+      ) : (
+        <kbd>Ctrl F</kbd>
+      )}
+    </div>
+  )
+}

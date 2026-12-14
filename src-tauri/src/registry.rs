@@ -1,0 +1,261 @@
+//! Reversible quarantine for leaves owned by an uninstalled per-user application.
+//! No recursive deletion and no editing of machine settings.
+use crate::{
+    cleanup::{allowed_name, Item},
+    inventory::App,
+    Res,
+};
+use std::io::ErrorKind;
+use winreg::{enums::*, RegKey};
+fn relative(path: &str) -> Option<(&str, &str)> {
+    let rel = path.strip_prefix("HKCU\\Software\\")?;
+    let parts = rel.split('\\').collect::<Vec<_>>();
+    if parts.len() > 2
+        || parts.iter().any(|x| {
+            let lc = x.to_lowercase();
+            !allowed_name(x)
+                || x.trim() != *x
+                || lc.starts_with("plume-")
+                || matches!(
+                    lc.as_str(),
+                    "classes"
+                        | "clients"
+                        | "registeredapplications"
+                        | "environment"
+                        | "wow6432node"
+                        | "policies"
+                        | "systemcertificates"
+                        | "policymanager"
+                        | "shell"
+                        | "autorun"
+                        | "run"
+                        | "runonce"
+                        | "odbc"
+                        | "cryptography"
+                        | "passwords"
+                        | "vpn"
+                        | "security"
+                        | "identities"
+                        | "microsoftedge"
+                )
+        })
+    {
+        return None;
+    }
+    path.strip_prefix("HKCU\\")?.rsplit_once('\\')
+}
+fn marker(id: &str) -> Option<String> {
+    (id.len() >= 12 && id.len() < 56 && id.bytes().all(|c| c.is_ascii_digit() || c == b'-'))
+        .then(|| format!("Plume-Saved-{id}"))
+}
+fn parent(s: &str, write: bool) -> Res<RegKey> {
+    RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey_with_flags(
+            s,
+            if write {
+                KEY_READ | KEY_WRITE
+            } else {
+                KEY_READ
+            },
+        )
+        .map_err(|e| e.to_string())
+}
+fn snapshot(base: &RegKey, name: &str) -> Option<u64> {
+    let info = base.open_subkey(name).ok()?.query_info().ok()?;
+    if info.sub_keys != 0 || info.values > 256 {
+        return None;
+    }
+    Some(
+        ((info.last_write_time.dwHighDateTime as u64) << 32)
+            | info.last_write_time.dwLowDateTime as u64,
+    )
+}
+pub fn enable(items: &mut [Item], app: &App) {
+    for it in items.iter_mut().filter(|i| i.category == "Registre") {
+        let Some((folder, name)) = relative(&it.path) else {
+            continue;
+        };
+        if name != app.name
+            || app.name.chars().count() < 5
+            || (folder != "Software" && folder != format!("Software\\{}", app.publisher))
+        {
+            continue;
+        }
+        let Some(ts) = parent(folder, false).ok().and_then(|b| snapshot(&b, name)) else {
+            continue;
+        };
+        it.movable = true;
+        it.modified = ts;
+        it.note = "Clé utilisateur · renommage réversible".into();
+    }
+}
+pub fn retained(it: &Item) -> bool {
+    if orphan_leaf(&it.path).is_some() {
+        return orphan_saved(it);
+    }
+    let (Some((folder, _)), Some(saved)) = (relative(&it.path), marker(&it.id)) else {
+        return false;
+    };
+    parent(folder, false).is_ok_and(|base| base.open_subkey(saved).is_ok())
+}
+pub fn exchange(it: &Item, restore: bool) -> Res<()> {
+    if orphan_leaf(&it.path).is_some() {
+        return flag_orphan(it, restore);
+    }
+    let (folder, name) = relative(&it.path).ok_or("Clé protégée.")?;
+    let saved = marker(&it.id).ok_or("Référence invalide.")?;
+    if !it.movable || it.name != name || it.modified == 0 {
+        return Err("Clé non prise en charge.".into());
+    }
+    if !restore
+        && crate::inventory::desktop()
+            .iter()
+            .any(|a| a.name.eq_ignore_ascii_case(name))
+    {
+        return Err("Windows répertorie à nouveau cette application.".into());
+    }
+    let base = parent(folder, true)?;
+    let (from, to) = if restore {
+        (saved.as_str(), name)
+    } else {
+        (name, saved.as_str())
+    };
+    let now = snapshot(&base, from).ok_or("Clé modifiée ou indisponible.")?;
+    if !restore && now != it.modified {
+        return Err("Clé modifiée depuis la recherche.".into());
+    }
+    if !matches!(base.open_subkey(to),Err(e) if e.kind()==ErrorKind::NotFound) {
+        return Err("La destination existe ou est inaccessible.".into());
+    }
+    base.rename_subkey(from, to).map_err(|e| e.to_string())
+}
+
+const ENTRY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\";
+const OWNER: &str = "PlumeQuarantine";
+fn orphan_leaf(path: &str) -> Option<&str> {
+    path.strip_prefix(ENTRY).filter(|key| {
+        !key.contains(['\\', '/', '\0']) && !key.trim().is_empty() && *key != ".." && *key != "."
+    })
+}
+fn orphan_key(it: &Item, write: bool) -> Res<RegKey> {
+    let leaf = orphan_leaf(&it.path).ok_or("Enregistrement hors périmètre.")?;
+    let key = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey_with_flags(
+            format!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{leaf}"),
+            KEY_READ | if write { KEY_SET_VALUE } else { 0 },
+        )
+        .map_err(|e| e.to_string())?;
+    if crate::inventory::value(&key, "DisplayName") != it.name {
+        return Err("L’application a changé.".into());
+    }
+    Ok(key)
+}
+fn orphan_saved(it: &Item) -> bool {
+    orphan_key(it, false).is_ok_and(|key| {
+        key.get_value::<String, _>(OWNER)
+            .ok()
+            .is_some_and(|s| s == it.id)
+            && key.get_value::<u32, _>("SystemComponent").ok() == Some(1)
+    })
+}
+fn can_flag(key: &RegKey) -> bool {
+    let absent = |k: &str| matches!(key.get_raw_value(k),Err(e) if e.kind()==ErrorKind::NotFound);
+    if !absent("SystemComponent")
+        || !absent(OWNER)
+        || key.get_value::<u32, _>("NoRemove").unwrap_or(0) != 0
+        || key.get_value::<u32, _>("WindowsInstaller").unwrap_or(0) != 0
+    {
+        return false;
+    }
+    let raw = crate::native::expand(&crate::inventory::value(key, "UninstallString"));
+    let Ok((file, _)) = crate::inventory::parse(&raw) else {
+        return false;
+    };
+    !file.to_ascii_lowercase().ends_with("msiexec.exe")
+        && matches!(std::fs::metadata(file),Err(e) if e.kind()==ErrorKind::NotFound)
+}
+pub fn include_orphan(items: &mut Vec<Item>, a: &App) {
+    if !a.missing || a.kind != "EXE" || orphan_leaf(&a.key).is_none() {
+        return;
+    }
+    let entry = Item {
+        id: a.key.clone(),
+        name: a.name.clone(),
+        path: a.key.clone(),
+        category: "Registre".into(),
+        bytes: 0,
+        partial: false,
+        movable: true,
+        modified: 0,
+        note: "Désinstalleur absent · masquer cette entrée Windows sans effacer sa clé".into(),
+        date: String::new(),
+        digest: String::new(),
+    };
+    if orphan_key(&entry, false).is_ok_and(|key| can_flag(&key)) {
+        items.push(entry)
+    }
+}
+fn flag_orphan(it: &Item, restore: bool) -> Res<()> {
+    let key = orphan_key(it, true)?;
+    if marker(&it.id).is_none() {
+        return Err("Référence invalide.".into());
+    }
+    if restore {
+        if !orphan_saved(it) {
+            return Err("Cette entrée a changé.".into());
+        }
+        key.delete_value("SystemComponent")
+            .map_err(|e| e.to_string())?;
+        key.delete_value(OWNER).map_err(|e| e.to_string())?;
+    } else {
+        if !can_flag(&key) {
+            return Err("Cette entrée n’est plus orpheline.".into());
+        }
+        key.set_value(OWNER, &it.id).map_err(|e| e.to_string())?;
+        if let Err(e) = key.set_value("SystemComponent", &1u32) {
+            if key
+                .get_value::<String, _>(OWNER)
+                .is_ok_and(|owner| owner == it.id)
+            {
+                let _ = key.delete_value(OWNER);
+            }
+            return Err(e.to_string());
+        }
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn orphan_has_to_be_one_current_user_entry() {
+        for value in [
+            r"HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\Foo",
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Foo\Extra",
+            ENTRY,
+        ] {
+            assert!(orphan_leaf(value).is_none())
+        }
+        assert_eq!(orphan_leaf(&format!("{ENTRY}Example")), Some("Example"))
+    }
+    #[test]
+    fn deny_sensitive_keys() {
+        for s in [
+            r"HKLM\Software\Editor",
+            r"HKCU\Software\Microsoft\Windows",
+            r"HKCU\Software\Classes",
+            r"HKCU\Software\Policies\Foo",
+            r"HKCU\Software\Studio\Editor\Extra",
+            r"HKCU\Software\Studio\..",
+            r"HKCU\Software\Plume-Saved-123",
+            r"HKCU\Software\Wow6432Node",
+        ] {
+            assert!(relative(s).is_none(), "{s}");
+        }
+        assert_eq!(
+            relative(r"HKCU\Software\Acme\Editor"),
+            Some((r"Software\Acme", "Editor"))
+        );
+        assert!(marker("../12345567890").is_none());
+    }
+}

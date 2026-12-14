@@ -1,0 +1,1464 @@
+import React, { useEffect, useRef, useState, useMemo, ReactNode } from "react"
+import { createRoot } from "react-dom/client"
+import { invoke } from "@tauri-apps/api/core"
+import { getCurrentWindow } from "@tauri-apps/api/window"
+import {
+  LayoutGrid,
+  Power,
+  BrushCleaning,
+  History,
+  Settings2,
+  ArchiveRestore,
+  Wrench,
+  Minus,
+  Square,
+  X,
+  Sun,
+  Moon,
+  RefreshCw,
+  Search,
+  Download,
+  ArrowDown,
+  ArrowUp,
+  Crosshair,
+  FileSearch,
+  FolderOpen,
+  Copy,
+  ArrowUpRight,
+  Package,
+  Trash2,
+  Check,
+  Columns3,
+  Monitor,
+  Clock3,
+  LoaderCircle,
+  HardDrive,
+  ShieldCheck,
+  Cpu,
+  Activity,
+  AppWindow,
+  Boxes,
+  ClipboardList,
+  ChevronRight,
+  TriangleAlert,
+  FolderSearch,
+  ExternalLink,
+  ArrowLeft,
+  type LucideIcon,
+} from "lucide-react"
+import {
+  AppInfo,
+  Finding,
+  Launch,
+  Log,
+  Column,
+  Prefs,
+  defaults,
+  displayDate,
+  formatSize,
+  labels,
+  refine,
+  normalize,
+} from "./model"
+import { Btn, Empty, CheckBox, Switch, toggle, Logo, Dialog, SearchBox } from "./components"
+import mark from "./mark.svg"
+import "./style.css"
+import "./polish.css"
+import { Inspector } from "./Inspector"
+import { Cleaner } from "./Cleaner"
+import { Findings } from "./Findings"
+import { Mode, Source, scanLabels, preferenceData, exclusionPath } from "./model"
+import {
+  List,
+  FileSymlink,
+  ChartNoAxesCombined,
+  FileClock,
+  HeartPulse,
+  HardDriveDownload,
+  Grid2X2,
+  MousePointer2,
+  FolderCog,
+  Pin,
+  PinOff,
+} from "lucide-react"
+
+const nav = [
+  ["Applications", LayoutGrid],
+  ["Démarrage", Power],
+  ["Nettoyage", BrushCleaning],
+  ["Quarantaine", ArchiveRestore],
+  ["Historique", History],
+  ["Outils Windows", Wrench],
+  ["Réglages", Settings2],
+] as const
+const win = getCurrentWindow()
+type ScanRequest = {
+  title: string
+  mode: Mode
+  removed?: boolean
+  kind?: AppInfo["kind"]
+  fields: {
+    id?: string
+    query?: string | null
+    source?: Source | null
+    days?: number
+    types?: string[] | null
+  }
+}
+type ScanResult = { request: ScanRequest; hits: Finding[]; revision: number }
+
+function readPrefs(): Prefs {
+  try {
+    return preferenceData(localStorage.getItem("prefs"))
+  } catch {
+    return defaults
+  }
+}
+const systemTools: [string, string, LucideIcon][] = [
+  ["settings", "Applications installées", AppWindow],
+  ["programs", "Programmes et fonctionnalités", Boxes],
+  ["components", "Fonctionnalités Windows", Package],
+  ["startup", "Applications au démarrage", Power],
+  ["manager", "Gestionnaire des tâches", Activity],
+  ["services", "Services", Settings2],
+  ["restore", "Protection du système", ShieldCheck],
+  ["storage", "Stockage", HardDrive],
+  ["disk", "Nettoyage de disque", BrushCleaning],
+  ["drivers", "Gestionnaire de périphériques", Cpu],
+  ["event", "Observateur d’événements", ClipboardList],
+  ["monitor", "Moniteur de ressources", Monitor],
+  ["info", "Informations système", Monitor],
+  ["partitions", "Gestion des disques", HardDrive],
+  ["optimize", "Optimiser les lecteurs", HardDriveDownload],
+  ["scheduler", "Planificateur de tâches", Clock3],
+  ["resources", "Analyseur de performances", ChartNoAxesCombined],
+  ["stability", "Moniteur de fiabilité", HeartPulse],
+  ["recovery", "Restauration du système", ArchiveRestore],
+  ["updates", "Historique des mises à jour", FileClock],
+  ["defaultapps", "Applications par défaut", Grid2X2],
+  ["fileoptions", "Options de l’Explorateur", FolderCog],
+]
+function App() {
+  const [page, setPage] = useState(0),
+    [pref, setPref] = useState(readPrefs),
+    [systemDark, setSystemDark] = useState(matchMedia("(prefers-color-scheme: dark)").matches)
+  const dark = pref.theme === "dark" || (pref.theme === "auto" && systemDark)
+  const settings = (change: Partial<Prefs>) => setPref((p) => ({ ...p, ...change }))
+  const [catalog, setCatalog] = useState<AppInfo[]>([]),
+    [loading, setLoading] = useState(true),
+    [storeLoading, setStoreLoading] = useState(true),
+    [storeError, setStoreError] = useState(false)
+  const [logos, setLogos] = useState<Record<string, string>>({}),
+    [term, search] = useState(""),
+    [group, setGroup] = useState(0)
+  const [exclusionInput, setExclusionInput] = useState("")
+  const nextPath = exclusionPath(exclusionInput)
+  const [problemOnly, setProblemOnly] = useState(false)
+  const [context, setContext] = useState<{ app: AppInfo; x: number; y: number } | null>(null)
+  const cancelScan = () => invoke("cancel_scan").catch((e) => notify(String(e)))
+  const [sort, setSort] = useState<Column>("name"),
+    [reverse, setRev] = useState(false),
+    [selected, select] = useState(""),
+    [batch, setBatch] = useState<string[]>([])
+  const [popup, pop] = useState(""),
+    [modal, show] = useState(""),
+    [busy, setBusy] = useState(""),
+    [toast, notify] = useState(""),
+    [countdown, setCount] = useState(0)
+  const stopAfterCurrent = useRef(false)
+  const [canStop, setCanStop] = useState(false)
+  const [queue, setQueue] = useState<AppInfo[]>([]),
+    [status, setStatus] = useState<string[]>([]),
+    [match, setMatch] = useState<{ path: string; ids: string[] } | null>(null)
+  const [starts, setStarts] = useState<Launch[]>([]),
+    [filter, setFilter] = useState(""),
+    [logs, setLogs] = useState<Log[]>([])
+  const [scan, setScan] = useState<ScanResult | null>(null),
+    [vault, setVault] = useState<Finding[]>([]),
+    [marks, markFiles] = useState<string[]>([]),
+    [pin, setPin] = useState(false),
+    [withPoint, setPoint] = useState(false),
+    [shortcuts, setShortcuts] = useState<{ name: string; path: string; scope: string }[]>([])
+  const currentScan = page === 2 ? scan?.request : undefined
+  const epoch = useRef(0),
+    list = useRef<HTMLDivElement>(null),
+    cancelTarget = useRef(false)
+  const shown = useMemo(
+    () =>
+      refine(
+        catalog.filter((x) => (!match || match.ids.includes(x.id)) && (!problemOnly || x.missing)),
+        term,
+        group,
+        sort,
+        reverse,
+      ),
+    [catalog, match, term, group, sort, reverse, problemOnly],
+  )
+  const active = shown.find((x) => x.id === selected)
+  const columns = (Object.keys(labels) as Column[]).filter(
+    (k) => pref.columns[k] && (!active || ["name", "bytes"].includes(k)),
+  )
+  const rowsStyle = {
+    gridTemplateColumns:
+      "28px " +
+      columns
+        .map(
+          (k) =>
+            ({
+              name: "minmax(152px,2fr)",
+              publisher: "minmax(90px,1.18fr)",
+              version: "minmax(76px,.85fr)",
+              when: "105px",
+              bytes: "87px",
+            })[k],
+        )
+        .join(" ") +
+      " 26px",
+  }
+  const copy = (v: string) =>
+    navigator.clipboard
+      .writeText(v)
+      .then(() => notify("Copié"))
+      .catch(() => notify("Copie indisponible"))
+  const tool = (id: string) => invoke("tool", { id }).catch((e) => notify(String(e)))
+  async function work(label: string, fn: () => Promise<void>) {
+    if (busy) return
+    setBusy(label)
+    pop("")
+    try {
+      await fn()
+      return true
+    } catch (err) {
+      notify(String(err))
+      return false
+    } finally {
+      setBusy("")
+    }
+  }
+  async function refresh() {
+    const token = ++epoch.current
+    setLoading(true)
+    setStoreLoading(true)
+    setStoreError(false)
+    setLogos({})
+    pop("")
+    const fetchKind = async (store: boolean) => {
+      try {
+        const data = await invoke<AppInfo[]>("inventory_list", { store })
+        if (token !== epoch.current) return
+        setCatalog((cur) => [...cur.filter((a) => (a.kind === "Store") !== store), ...data])
+        {
+          const ids = refine(data, "", 0, "name", false)
+            .filter((a) => a.icon || a.location)
+            .map((a) => a.id)
+          ;(async () => {
+            while (ids.length && token === epoch.current) {
+              const images = await invoke<Record<string, string>>("icons", {
+                ids: ids.splice(0, 20),
+              }).catch(() => ({}))
+              if (token === epoch.current) setLogos((old) => ({ ...old, ...images }))
+            }
+          })()
+        }
+      } catch (e) {
+        if (token === epoch.current) {
+          if (store) setStoreError(true)
+          else notify(String(e))
+        }
+      } finally {
+        if (token === epoch.current) store ? setStoreLoading(false) : setLoading(false)
+      }
+    }
+    await Promise.all([fetchKind(false), fetchKind(true)])
+  }
+  function aux(n: number) {
+    if (n === 1)
+      invoke<{ name: string; path: string; scope: string }[]>("startup_files")
+        .then(setShortcuts)
+        .catch(() => setShortcuts([]))
+    const f =
+      n === 1
+        ? invoke<Launch[]>("startup_list").then(setStarts)
+        : n === 3
+          ? invoke<Finding[]>("vault").then(setVault)
+          : n === 4
+            ? invoke<Log[]>("history").then(setLogs)
+            : null
+    f?.catch((e) => notify(String(e)))
+  }
+  function go(n: number) {
+    notify("")
+    setPage(n)
+    pop("")
+    setFilter("")
+    markFiles([])
+    aux(n)
+  }
+  useEffect(() => {
+    refresh()
+    const mq = matchMedia("(prefers-color-scheme: dark)")
+    mq.onchange = () => setSystemDark(mq.matches)
+    return () => {
+      mq.onchange = null
+    }
+  }, [])
+  useEffect(() => {
+    try {
+      localStorage.setItem("prefs", JSON.stringify(pref))
+    } catch {
+      notify("Réglages non enregistrés.")
+    }
+  }, [pref])
+  useEffect(() => {
+    if (loading || storeLoading) return
+    void invoke<boolean>("diagnostic_mode")
+      .then(async (diagnostic) => {
+        if (!diagnostic) return
+        let complete = !storeError
+        try {
+          const results = await Promise.all([
+            invoke("startup_list"),
+            invoke("startup_files"),
+            invoke("scan", {
+              id: null,
+              query: null,
+              mode: "standard",
+              source: null,
+              days: 90,
+              types: null,
+            }),
+          ])
+          complete = complete && results.every(Array.isArray)
+        } catch {
+          complete = false
+        }
+        await invoke("rendered", { rows: document.querySelectorAll(".entry").length, complete })
+      })
+      .catch(() => {})
+  }, [loading, storeLoading, storeError])
+  useEffect(() => {
+    if (!toast) return
+    const id = setTimeout(() => notify(""), 4800)
+    return () => clearTimeout(id)
+  }, [toast])
+  useEffect(() => {
+    if (list.current) list.current.scrollTop = 0
+  }, [term, group, sort, reverse, match])
+  useEffect(() => {
+    function key(e: KeyboardEvent) {
+      if (e.key === "F5") {
+        e.preventDefault()
+        if (modal || busy || countdown || e.repeat) return
+        if (currentScan) void loadScan(currentScan)
+        else if (page === 0) void refresh()
+        else aux(page)
+        return
+      }
+      if (e.key === "Escape" && countdown) {
+        cancelTarget.current = true
+        setCount(0)
+        return
+      }
+      if (e.key === "Escape" && context) {
+        setContext(null)
+        return
+      }
+      if (e.key === "Escape" && busy === "Analyse en cours") {
+        void cancelScan()
+        return
+      }
+      if (modal || busy) return
+      if (e.key === "Escape" && currentScan) {
+        setScan(null)
+        markFiles([])
+        return
+      }
+      if (
+        e.ctrlKey &&
+        e.key.toLowerCase() === "a" &&
+        page === 0 &&
+        !(e.target instanceof HTMLInputElement)
+      ) {
+        e.preventDefault()
+        setBatch(shown.filter((a) => !a.protected).map((a) => a.id))
+        return
+      }
+      if (e.ctrlKey && e.key.toLowerCase() === "f") {
+        e.preventDefault()
+        document.querySelector<HTMLInputElement>(".search input")?.focus()
+      }
+      if (e.key === "Escape") {
+        if (popup) pop("")
+        else if (selected) select("")
+        else if (match) setMatch(null)
+        else {
+          search("")
+          setBatch([])
+        }
+      }
+    }
+    window.addEventListener("keydown", key)
+    return () => window.removeEventListener("keydown", key)
+  }, [popup, selected, page, busy, modal, countdown, match, currentScan, shown, context])
+  async function identify(file: boolean, pointer = false) {
+    pop("")
+    cancelTarget.current = false
+    if (!file && !pointer) {
+      for (let i = 4; i > 0; i--) {
+        setCount(i)
+        await new Promise((r) => setTimeout(r, 1000))
+        if (cancelTarget.current) return
+      }
+      setCount(0)
+    }
+    await work("Identification", async () => {
+      const v = await invoke<{ path: string; ids: string[] } | null>("identify", { file, pointer })
+      if (!v) return
+      go(0)
+      setProblemOnly(false)
+      setMatch(v)
+      setGroup(0)
+      search("")
+      select(v.ids[0] || "")
+      setBatch([])
+    })
+  }
+  function loadScan(request: ScanRequest) {
+    return work("Analyse en cours", async () => {
+      const hits = await invoke<Finding[]>("scan", {
+        id: null,
+        query: null,
+        source: null,
+        days: 7,
+        types: null,
+        ...request.fields,
+        mode: request.mode,
+      })
+      setScan((previous) => ({ request, hits, revision: (previous?.revision ?? 0) + 1 }))
+      go(2)
+    })
+  }
+  function analyze(a: AppInfo, mode: Mode = pref.mode, removed = false) {
+    return loadScan({ title: a.name, kind: a.kind, mode, removed, fields: { id: a.id } })
+  }
+  function clean(scope: Source, mode: Mode, query?: string, days?: number, types?: string[]) {
+    return loadScan({
+      title: query || scanLabels[scope],
+      mode,
+      fields: {
+        query: query ?? null,
+        source: ["manual", "temp"].includes(scope) ? null : scope,
+        days: days ?? 7,
+        types: types ?? null,
+      },
+    })
+  }
+  function checkpoint() {
+    return work("Création du point de restauration", async () => {
+      await invoke("checkpoint")
+      notify("Point de restauration vérifié.")
+    })
+  }
+  function ask(items: AppInfo[]) {
+    if (!items.length) return
+    setPoint(pref.checkpoint)
+    setQueue(items)
+    setStatus([])
+    show("uninstall")
+  }
+  async function remove() {
+    const items = queue
+    stopAfterCurrent.current = false
+    show("")
+    if (withPoint) {
+      setBusy("Création du point de restauration")
+      try {
+        await invoke("checkpoint")
+      } catch (e) {
+        setBusy("")
+        setStatus([String(e), "Aucune désinstallation lancée."])
+        show("blocked")
+        return
+      }
+    }
+    const removed: AppInfo[] = []
+    const report: string[] = []
+    let interrupted = false
+    for (const [index, a] of items.entries()) {
+      setBusy(index + 1 + " / " + items.length + " · " + a.name)
+      setCanStop(index + 1 < items.length)
+      try {
+        const { gone, restart } = await invoke<{ gone: boolean; restart: boolean }>("uninstall", {
+          id: a.id,
+        })
+        const message = gone ? "Entrée retirée de Windows." : "Toujours répertoriée dans Windows."
+        report.push(a.name + " — " + message + (restart ? " Redémarrage demandé." : ""))
+        if (gone && !restart) removed.push(a)
+        interrupted = restart || !gone || stopAfterCurrent.current
+      } catch (e) {
+        report.push(a.name + " — " + String(e))
+        interrupted = true
+      }
+      if (interrupted) {
+        const left = items.length - index - 1
+        if (left > 0)
+          report.push(
+            left === 1 ? "Une désinstallation non lancée." : left + " désinstallations non lancées.",
+          )
+        break
+      }
+    }
+    setCanStop(false)
+    setBatch([])
+    select("")
+    setStatus(report)
+    setBusy("")
+    setQueue(removed)
+    show("result")
+    refresh()
+    if (!interrupted && pref.after && removed.length === 1 && items.length === 1) {
+      show("")
+      setMatch(null)
+      if (!(await analyze(removed[0], pref.mode, true))) show("result")
+    }
+  }
+  function change(restore: boolean, marked: Finding[], recycle = false) {
+    work(recycle ? "Corbeille" : restore ? "Restauration" : "Mise en quarantaine", async () => {
+      const result = await invoke<{ done: string[]; errors: string[] }>("change_files", {
+        ids: marked.map((a) => a.id),
+        restore,
+        recycle,
+      })
+      if (marked.some((a) => a.category === "Registre") && result.done.length) refresh()
+      if (restore) aux(3)
+      else setScan((old) => old && { ...old, hits: old.hits.filter((x) => !result.done.includes(x.id)) })
+      markFiles([])
+      if (result.done.length)
+        notify(
+          result.done.length +
+            " " +
+            (result.done.length === 1 ? "élément" : "éléments") +
+            " · " +
+            (recycle ? "Corbeille" : restore ? "Restauration terminée" : "En quarantaine"),
+        )
+      if (result.errors.length) {
+        setStatus(result.errors)
+        show("errors")
+      }
+    })
+  }
+  function menu(id: string, trigger: ReactNode, children: ReactNode) {
+    return (
+      <div className="menuWrap" onClick={(e) => e.stopPropagation()}>
+        <div onClick={() => pop(popup === id ? "" : id)}>{trigger}</div>
+        {popup === id && <div className="menu">{children}</div>}
+      </div>
+    )
+  }
+  function reportMenu(source: "catalog" | "results" | "vault", ids: string[]) {
+    if (!ids.length) return null
+    const columns = (Object.keys(labels) as Column[]).filter((k) => pref.columns[k])
+    return menu(
+      "report",
+      <Btn title="Exporter la liste" icon={Download} action={() => {}} />,
+      <>
+        {["csv", "html", "txt"].map((format, i) => (
+          <button
+            key={format}
+            onClick={() =>
+              work("Export", async () => {
+                const message = await invoke<string>("export_list", { ids, format, source, columns })
+                if (message) notify(message)
+              })
+            }
+          >
+            {["Tableur (.csv)", "Page web (.html)", "Texte (.txt)"][i]}
+          </button>
+        ))}
+      </>,
+    )
+  }
+  function flip(k: Column) {
+    if (sort === k) setRev(!reverse)
+    else {
+      setSort(k)
+      setRev(k === "bytes" || k === "when")
+    }
+  }
+  function resetTerms() {
+    setProblemOnly(false)
+    setMatch(null)
+    search("")
+    setGroup(0)
+    setBatch([])
+    select("")
+  }
+  const available = shown.filter((a) => !a.protected)
+  const chosen = available.filter((a) => batch.includes(a.id))
+  const chooseAll = available.length > 0 && chosen.length === available.length
+  const totals = catalog.reduce((m, a) => m + Number(a.kind === "Store"), 0)
+  const pageTitle = currentScan?.title ?? nav[page][0]
+  return (
+    <div
+      id="shell"
+      className={(dark ? "dark" : "light") + (pref.dense ? " dense" : "")}
+      onClick={() => {
+        pop("")
+        setContext(null)
+      }}
+      onScrollCapture={() => setContext(null)}
+      onContextMenu={(e) => {
+        if (!(e.target instanceof HTMLInputElement)) e.preventDefault()
+      }}
+    >
+      <aside inert={!!busy || countdown > 0}>
+        <div className="brand" data-tauri-drag-region>
+          <img alt="" src={mark} />
+          Plume
+        </div>
+        <nav>
+          {nav.slice(0, 6).map(([name, Icon], i) => (
+            <React.Fragment key={name}>
+              {i === 3 && <hr />}
+              <button className={page === i ? "current" : ""} onClick={() => go(i)}>
+                <Icon />
+                {name}
+              </button>
+            </React.Fragment>
+          ))}
+        </nav>
+        <div className="asidefoot">
+          <button className={page === 6 ? "current" : ""} onClick={() => go(6)}>
+            <Settings2 />
+            Réglages
+          </button>
+          <Btn
+            title={dark ? "Thème clair" : "Thème sombre"}
+            action={() => settings({ theme: dark ? "light" : "dark" })}
+            icon={dark ? Sun : Moon}
+            style="flat"
+          />
+        </div>
+      </aside>
+      <main inert={!!busy || countdown > 0}>
+        <div className="caption" data-tauri-drag-region onDoubleClick={() => win.toggleMaximize()}>
+          <button
+            aria-pressed={pin}
+            title={pin ? "Détacher la fenêtre" : "Toujours au premier plan"}
+            onClick={async () => {
+              try {
+                await win.setAlwaysOnTop(!pin)
+                setPin(!pin)
+              } catch {
+                notify("Épinglage indisponible.")
+              }
+            }}
+          >
+            {pin ? <PinOff /> : <Pin />}
+          </button>
+          <button title="Réduire" onClick={() => win.minimize()}>
+            <Minus />
+          </button>
+          <button title="Agrandir ou restaurer" onClick={() => win.toggleMaximize()}>
+            <Square />
+          </button>
+          <button title="Fermer Plume" onClick={() => win.close()}>
+            <X />
+          </button>
+        </div>
+        <div className="heading row">
+          {currentScan && (
+            <Btn
+              icon={ArrowLeft}
+              title="Retour"
+              action={() => {
+                setScan(null)
+                markFiles([])
+              }}
+            />
+          )}
+          {currentScan?.removed ? (
+            <div className="removedTitle">
+              <h1 title={pageTitle}>{pageTitle}</h1>
+              <small role="status">
+                <Check />
+                Entrée retirée de Windows
+              </small>
+            </div>
+          ) : (
+            <h1 title={pageTitle}>{pageTitle}</h1>
+          )}
+          <i />
+          {currentScan && (
+            <div className="row scanControls">
+              {(currentScan.kind || currentScan.fields.query) && (
+                <select
+                  aria-label="Mode de recherche"
+                  value={currentScan.mode}
+                  onChange={(e) => loadScan({ ...currentScan, mode: e.target.value as Mode })}
+                >
+                  <option value="standard">Recherche ciblée</option>
+                  <option value="deep">Recherche approfondie</option>
+                  {currentScan.kind !== "Store" && <option value="force">Retrait manuel</option>}
+                </select>
+              )}
+              <Btn title="Réanalyser · F5" icon={RefreshCw} action={() => loadScan(currentScan)} />
+            </div>
+          )}
+          {page === 0 && (
+            <>
+              {menu(
+                "identify",
+                <Btn
+                  label="Identifier"
+                  icon={Crosshair}
+                  title="Identifier une application"
+                  action={() => {}}
+                />,
+                <>
+                  <button
+                    className="dragTarget"
+                    title="Maintenez la cible et relâchez-la sur une fenêtre"
+                    onPointerDown={(e) => {
+                      if (e.button === 0) e.currentTarget.setPointerCapture(e.pointerId)
+                    }}
+                    onPointerUp={(e) => {
+                      if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
+                      const el = e.currentTarget
+                      e.currentTarget.releasePointerCapture(e.pointerId)
+                      if (!el.contains(document.elementFromPoint(e.clientX, e.clientY)))
+                        identify(false, true)
+                      else identify(false)
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") identify(false)
+                    }}
+                  >
+                    <MousePointer2 />
+                    Glisser sur une fenêtre
+                  </button>
+                  <button onClick={() => identify(false)}>
+                    <Crosshair />
+                    Cibler une fenêtre
+                  </button>
+                  <button onClick={() => identify(true)}>
+                    <FileSearch />
+                    Choisir un fichier .exe
+                  </button>
+                </>,
+              )}
+              {reportMenu(
+                "catalog",
+                shown.map((a) => a.id),
+              )}
+            </>
+          )}
+          {page === 1 && (
+            <Btn
+              title="Ouvrir le dossier de démarrage"
+              icon={FolderOpen}
+              action={() => tool("startupFolder")}
+            />
+          )}
+          {page === 3 && (
+            <Btn title="Ouvrir le dossier" icon={FolderOpen} action={() => tool("vault")} />
+          )}
+          {[0, 1, 3, 4].includes(page) && (
+            <Btn
+              title="Actualiser · F5"
+              style={page === 0 && (loading || storeLoading) ? "rotating" : ""}
+              icon={RefreshCw}
+              action={() => (page === 0 ? refresh() : aux(page))}
+            />
+          )}
+        </div>
+        {page === 0 && (
+          <>
+            <div className="filters row">
+              <SearchBox
+                term={term}
+                set={(s) => {
+                  search(s)
+                  setBatch([])
+                  select("")
+                }}
+                hint="Rechercher une application"
+              />
+              <i />
+              <div className="seg">
+                {["Toutes", "Classiques", "Microsoft Store"].map((n, i) => (
+                  <button
+                    key={i}
+                    className={group === i ? "on" : ""}
+                    onClick={() => {
+                      setGroup(i)
+                      setBatch([])
+                      select("")
+                    }}
+                  >
+                    {n}
+                    {i === 2 && storeLoading && <LoaderCircle className="spin" />}
+                  </button>
+                ))}
+              </div>
+              <Btn
+                title={pref.layout === "grid" ? "Vue liste" : "Vue mosaïque"}
+                icon={pref.layout === "grid" ? List : Grid2X2}
+                action={() => settings({ layout: pref.layout === "grid" ? "list" : "grid" })}
+              />
+              {menu(
+                "cols",
+                <Btn title="Colonnes" icon={Columns3} action={() => {}} />,
+                <>
+                  {(Object.keys(labels) as Column[]).slice(1).map((k) => (
+                    <button
+                      key={k}
+                      onClick={() => settings({ columns: { ...pref.columns, [k]: !pref.columns[k] } })}
+                    >
+                      <Check style={{ opacity: pref.columns[k] ? 1 : 0 }} />
+                      {labels[k]}
+                    </button>
+                  ))}
+                  <hr />
+                  <button
+                    onClick={() => {
+                      setProblemOnly(!problemOnly)
+                      setGroup(0)
+                      setBatch([])
+                      select("")
+                      pop("")
+                    }}
+                  >
+                    <Check style={{ opacity: problemOnly ? 1 : 0 }} />
+                    Désinstalleur absent
+                  </button>
+                  <button onClick={() => settings({ dense: !pref.dense })}>
+                    <Check style={{ opacity: pref.dense ? 1 : 0 }} />
+                    Vue compacte
+                  </button>
+                </>,
+              )}
+            </div>
+            {problemOnly && (
+              <div className="strip row">
+                <TriangleAlert />
+                Désinstalleur absent
+                <i />
+                <Btn label="Tout afficher" action={resetTerms} style="flat" />
+              </div>
+            )}
+            {match && (
+              <div className="strip row">
+                <Crosshair />
+                <span className="ellipsis" title={match.path}>
+                  {match.path}
+                </span>
+                <i />
+                <Btn label="Tout afficher" action={resetTerms} style="flat" />
+              </div>
+            )}
+            {storeError && (
+              <div className="strip row">
+                <TriangleAlert />
+                Inventaire Microsoft Store indisponible
+                <i />
+                <Btn label="Réessayer" action={refresh} style="flat" />
+              </div>
+            )}
+            <section
+              className={
+                "browser " + (pref.layout === "grid" ? "mosaic " : "") + (active ? "inspecting" : "")
+              }
+            >
+              <div className="sheet">
+                <div style={rowsStyle} className="grid head">
+                  <CheckBox
+                    label="Sélectionner les applications désinstallables"
+                    checked={chooseAll}
+                    set={() => setBatch(chooseAll ? [] : available.map((x) => x.id))}
+                  />
+                  {columns.map((k) => (
+                    <button
+                      className={k}
+                      key={k}
+                      onClick={() => flip(k)}
+                      title={k === "bytes" ? "Taille déclarée par l’éditeur" : labels[k]}
+                    >
+                      {labels[k]}
+                      {sort === k && (reverse ? <ArrowDown /> : <ArrowUp />)}
+                    </button>
+                  ))}
+                </div>
+                <div className="scroll" ref={list}>
+                  {!shown.length ? (
+                    <Empty icon={loading || storeLoading ? LoaderCircle : Search}>
+                      {loading || storeLoading
+                        ? "Lecture de Windows…"
+                        : match
+                          ? "Aucune installation associée"
+                          : "Aucune application trouvée"}
+                      {!loading && !storeLoading && <Btn label="Réinitialiser" action={resetTerms} />}
+                    </Empty>
+                  ) : (
+                    shown.map((a) => (
+                      <div
+                        onContextMenu={(e) => {
+                          if (busy) return
+                          e.preventDefault()
+                          pop("")
+                          setContext({
+                            app: a,
+                            x: Math.min(Math.max(8, e.clientX), innerWidth - 278),
+                            y: Math.min(Math.max(8, e.clientY), innerHeight - 275),
+                          })
+                        }}
+                        key={a.id}
+                        style={rowsStyle}
+                        className={
+                          "grid entry " +
+                          (active?.id === a.id ? "selected" : batch.includes(a.id) ? "checked" : "")
+                        }
+                        onClick={() => select(active?.id === a.id ? "" : a.id)}
+                      >
+                        {!a.protected ? (
+                          <CheckBox
+                            checked={batch.includes(a.id)}
+                            label={"Sélectionner " + a.name}
+                            set={() => setBatch(toggle(batch, a.id))}
+                          />
+                        ) : (
+                          <span
+                            className="locked"
+                            title={a.missing ? "Désinstalleur introuvable" : "Géré par Windows"}
+                          >
+                            {a.missing ? <TriangleAlert /> : <ShieldCheck />}
+                          </span>
+                        )}
+                        {columns.map((k) =>
+                          k === "name" ? (
+                            <div className="name" key={k}>
+                              <Logo item={a} src={logos[a.id]} />
+                              <div className="ntext">
+                                <button
+                                  className="entryHit ellipsis"
+                                  title={a.name}
+                                  aria-pressed={a.id === active?.id}
+                                  aria-label={"Détails de " + a.name}
+                                  onKeyDown={(e) => {
+                                    if (e.key === " " && !a.protected) {
+                                      e.preventDefault()
+                                      if (!e.repeat) setBatch(toggle(batch, a.id))
+                                    }
+                                    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return
+                                    e.preventDefault()
+                                    const row = e.currentTarget.closest(".entry")
+                                    const sibling =
+                                      e.key === "ArrowDown"
+                                        ? row?.nextElementSibling
+                                        : row?.previousElementSibling
+                                    const node = sibling?.querySelector<HTMLButtonElement>(".entryHit")
+                                    node?.focus()
+                                    if (active) node?.click()
+                                  }}
+                                >
+                                  {a.name}
+                                </button>
+                                {(active || pref.layout === "grid") && (
+                                  <small className="ellipsis">
+                                    {a.publisher && a.publisher.toLowerCase() !== a.name.toLowerCase()
+                                      ? a.publisher
+                                      : a.version || a.kind}
+                                  </small>
+                                )}
+                              </div>
+                            </div>
+                          ) : (
+                            <span key={k} title={String(a[k] || "")} className={"ellipsis " + k}>
+                              {k === "bytes"
+                                ? formatSize(a.bytes)
+                                : k === "when"
+                                  ? displayDate(a.when)
+                                  : a[k] || "—"}
+                            </span>
+                          ),
+                        )}
+                        {pref.layout === "grid" ? (
+                          <small className="tileInfo">
+                            {a.kind === "Store"
+                              ? "Microsoft Store"
+                              : a.bytes
+                                ? formatSize(a.bytes)
+                                : a.kind}
+                          </small>
+                        ) : (
+                          <ChevronRight className="next" />
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+                <div className="row status">
+                  {chosen.length ? (
+                    <>
+                      <button className="link" onClick={() => setBatch([])}>
+                        {chosen.length} sélectionnée{chosen.length > 1 ? "s" : ""} <X />
+                      </button>
+                      <i />
+                      <Btn
+                        style="danger"
+                        label="Désinstaller"
+                        icon={Trash2}
+                        action={() => ask(chosen)}
+                      />
+                    </>
+                  ) : (
+                    <>
+                      <span>
+                        {shown.length} application{shown.length === 1 ? "" : "s"}
+                      </span>
+                      <i />
+                      {!term && !match && !problemOnly && group === 0 && !storeError && (
+                        <span>
+                          {catalog.length - totals} classiques <em>·</em> {storeLoading ? "…" : totals}{" "}
+                          Microsoft Store
+                        </span>
+                      )}
+                    </>
+                  )}
+                </div>
+              </div>
+              {active && (
+                <Inspector
+                  key={active.id}
+                  item={active}
+                  logo={logos[active.id]}
+                  close={() => select("")}
+                  remove={() => ask([active])}
+                  openSettings={() => tool("settings")}
+                  analyze={(m) => analyze(active, m)}
+                  mode={pref.mode}
+                  copy={copy}
+                  notify={notify}
+                />
+              )}
+            </section>
+          </>
+        )}
+        {page === 1 && (
+          <>
+            <div className="filters row">
+              <SearchBox term={filter} set={setFilter} hint="Rechercher au démarrage" />
+              <i />
+              <Btn label="Paramètres Windows" icon={ExternalLink} action={() => tool("startup")} />
+            </div>
+            <div className="generic scroll">
+              {starts
+                .filter((a) => normalize(a.name + " " + a.command).includes(normalize(filter)))
+                .map((a) => (
+                  <div className="item" key={a.id}>
+                    <Power />
+                    <div className="flex">
+                      <b className="ellipsis" title={a.name}>
+                        {a.name}
+                      </b>
+                      <small className="ellipsis" title={a.command}>
+                        {a.command}
+                      </small>
+                    </div>
+                    <span className="muted">{a.scope}</span>
+                    <span className="note">
+                      {a.parked ? "Suspendu" : a.blocked ? "Désactivé dans Windows" : "Inscrit"}
+                    </span>
+                    {a.writable ? (
+                      <Switch
+                        label={"Démarrage de " + a.name}
+                        enabled={!a.parked}
+                        set={() =>
+                          work("Démarrage", async () => {
+                            await invoke("startup_toggle", { id: a.id, command: a.command })
+                            aux(1)
+                          })
+                        }
+                      />
+                    ) : (
+                      <Btn
+                        title="Gérer dans Windows"
+                        icon={ArrowUpRight}
+                        action={() => tool("startup")}
+                      />
+                    )}
+                  </div>
+                ))}
+              {shortcuts
+                .filter((a) => normalize(a.name + " " + a.path).includes(normalize(filter)))
+                .map((a) => (
+                  <div className="item" key={a.path}>
+                    <FileSymlink />
+                    <div className="flex">
+                      <b className="ellipsis">{a.name}</b>
+                      <small className="ellipsis" title={a.path}>
+                        {a.path}
+                      </small>
+                    </div>
+                    <span className="muted">{a.scope}</span>
+                    <span className="note">Raccourci</span>
+                    <Btn title="Copier le chemin" icon={Copy} action={() => copy(a.path)} />
+                  </div>
+                ))}
+              {!shortcuts.some((a) => normalize(a.name + " " + a.path).includes(normalize(filter))) &&
+                !starts.some((a) => normalize(a.name + " " + a.command).includes(normalize(filter))) && (
+                  <Empty icon={Power}>Aucune entrée correspondante</Empty>
+                )}
+            </div>
+          </>
+        )}
+        {page === 2 && !scan && (
+          <Cleaner scan={clean} checkpoint={checkpoint} open={tool} notify={notify} level={pref.mode} />
+        )}
+        {(currentScan || page === 3) && (
+          <Findings
+            key={page + "-" + scan?.revision}
+            manage={() => show("exclusions")}
+            exportMenu={(ids) => reportMenu(page === 3 ? "vault" : "results", ids)}
+            saved={page === 3}
+            items={page === 3 ? vault : scan?.hits || []}
+            ignored={pref.ignored}
+            exclude={(v) => settings({ ignored: v })}
+            marks={marks}
+            mark={markFiles}
+            copy={copy}
+            change={change}
+            notify={notify}
+            force={currentScan?.mode === "force"}
+          />
+        )}
+        {page === 4 && (
+          <div className="generic scroll">
+            {logs.length ? (
+              logs.map((l, i) => (
+                <div className="item" key={i}>
+                  <History />
+                  <div className="flex">
+                    <b className="ellipsis">{l.name}</b>
+                    <small>{l.action}</small>
+                  </div>
+                  <span className="muted">{l.date}</span>
+                </div>
+              ))
+            ) : (
+              <Empty icon={History}>Aucune opération enregistrée</Empty>
+            )}
+          </div>
+        )}
+        {page === 5 && (
+          <div className="generic scroll">
+            <div className="toolSearch">
+              <SearchBox term={filter} set={setFilter} hint="Rechercher un outil" />
+            </div>
+            <div className="tools">
+              {systemTools
+                .filter(([, n]) => normalize(n).includes(normalize(filter)))
+                .map(([id, n, I]) => (
+                  <button key={id} onClick={() => tool(id)}>
+                    <I />
+                    {n}
+                    <i />
+                    <ArrowUpRight />
+                  </button>
+                ))}
+            </div>
+          </div>
+        )}
+        {page === 6 && (
+          <div className="generic scroll settings">
+            <div className="item">
+              <b>Apparence</b>
+              <i />
+              <div className="seg">
+                {(["auto", "light", "dark"] as const).map((theme, i) => (
+                  <button
+                    key={theme}
+                    className={pref.theme === theme ? "on" : ""}
+                    onClick={() => settings({ theme })}
+                  >
+                    {["Système", "Clair", "Sombre"][i]}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="item">
+              <b>Vue compacte</b>
+              <i />
+              <Switch
+                label="Vue compacte"
+                enabled={pref.dense}
+                set={() => settings({ dense: !pref.dense })}
+              />
+            </div>
+            <div className="item">
+              <b>Créer un point de restauration avant chaque lot</b>
+              <i />
+              <Switch
+                label="Point de restauration par défaut"
+                enabled={pref.checkpoint}
+                set={() => settings({ checkpoint: !pref.checkpoint })}
+              />
+            </div>
+            <div className="item">
+              <b>Recherche de résidus</b>
+              <i />
+              <div className="seg">
+                {(["standard", "deep"] as const).map((m) => (
+                  <button
+                    key={m}
+                    className={pref.mode === m ? "on" : ""}
+                    onClick={() => settings({ mode: m })}
+                  >
+                    {m === "standard" ? "Ciblée" : "Approfondie"}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="item">
+              <b>Rechercher les résidus après une désinstallation individuelle</b>
+              <i />
+              <Switch
+                label="Analyse automatique"
+                enabled={pref.after}
+                set={() => settings({ after: !pref.after })}
+              />
+            </div>
+            <div className="item">
+              <div>
+                <b>Exclusions</b>
+                <small>
+                  {pref.ignored.length} chemin{pref.ignored.length > 1 ? "s" : ""}
+                </small>
+              </div>
+              <i />
+              <Btn label="Gérer" action={() => show("exclusions")} />
+            </div>
+            <div className="item">
+              <b>Données locales</b>
+              <i />
+              <Btn icon={FolderOpen} label="Ouvrir le dossier" action={() => tool("data")} />
+            </div>
+            <div className="item info">
+              <img src={mark} width="25" alt="" />
+              Plume <span>0.3.1</span>
+              <i />
+              Windows x64 · MIT
+            </div>
+          </div>
+        )}
+      </main>
+      {context && (
+        <div className="menu contextMenu" style={{ left: context.x, top: context.y }} role="menu">
+          <button role="menuitem" onClick={() => select(context.app.id)}>
+            <AppWindow />
+            Afficher les détails
+          </button>
+          {context.app.location && (
+            <button
+              role="menuitem"
+              onClick={() => invoke("open_app", { id: context.app.id }).catch((e) => notify(String(e)))}
+            >
+              <FolderOpen />
+              Ouvrir le dossier
+            </button>
+          )}
+          <button role="menuitem" onClick={() => copy(context.app.name + " " + context.app.version)}>
+            <Copy />
+            Copier le nom et la version
+          </button>
+          {context.app.key && (
+            <button
+              role="menuitem"
+              onClick={() =>
+                work("Sauvegarde", async () =>
+                  notify(await invoke<string>("export_application", { id: context.app.id })),
+                )
+              }
+            >
+              <Download />
+              Exporter la clé .reg
+            </button>
+          )}
+          <hr />
+          <button role="menuitem" onClick={() => analyze(context.app, "deep")}>
+            <FolderSearch />
+            Recherche approfondie
+          </button>
+          {!context.app.protected && (
+            <button role="menuitem" onClick={() => ask([context.app])}>
+              <Trash2 />
+              Désinstaller…
+            </button>
+          )}
+        </div>
+      )}
+      {modal === "uninstall" && (
+        <Dialog
+          title={
+            queue.length === 1 ? "Désinstaller cette application ?" : "Désinstaller ces applications ?"
+          }
+          close={() => show("")}
+        >
+          <div className="dialogList">
+            {queue.map((a) => (
+              <div key={a.id} className="item">
+                <Logo item={a} src={logos[a.id]} />
+                <div className="flex">
+                  <b className="ellipsis">{a.name}</b>
+                  <small className="ellipsis">
+                    {[a.publisher, a.version || a.kind].filter(Boolean).join(" · ")}
+                  </small>
+                </div>
+              </div>
+            ))}
+          </div>
+          <p>
+            Chaque désinstallation demande confirmation. Les données supprimées par le désinstalleur ne
+            passent pas par la quarantaine.
+          </p>
+          <div className="row pointRow">
+            <CheckBox
+              checked={withPoint}
+              set={() => setPoint(!withPoint)}
+              label="Créer un point de restauration"
+            />
+            <button onClick={() => setPoint(!withPoint)}>
+              Créer un point de restauration avant de continuer
+            </button>
+          </div>
+          <button className="link" onClick={() => tool("restore")}>
+            <ShieldCheck />
+            Protection du système
+            <ArrowUpRight />
+          </button>
+          <div className="row footer">
+            <i />
+            <Btn label="Annuler" action={() => show("")} />
+            <Btn label="Continuer" style="danger" action={remove} />
+          </div>
+        </Dialog>
+      )}
+      {(modal === "result" || modal === "errors" || modal === "blocked") && (
+        <Dialog
+          title={
+            modal === "blocked"
+              ? "Point de restauration indisponible"
+              : modal === "errors"
+                ? "Éléments non déplacés"
+                : "Résultat"
+          }
+          close={() => show("")}
+        >
+          <div className="dialogList">
+            {status.map((s, i) => (
+              <p key={i}>{s}</p>
+            ))}
+            {modal === "result" &&
+              queue.map((a) => (
+                <button
+                  className="link"
+                  key={a.id}
+                  onClick={() => {
+                    show("")
+                    analyze(a, pref.mode, true)
+                  }}
+                >
+                  <FolderSearch />
+                  Résidus · {a.name}
+                </button>
+              ))}
+          </div>
+          <div className="row footer">
+            <i />
+            <Btn label="Fermer" action={() => show("")} />
+          </div>
+        </Dialog>
+      )}
+      {modal === "exclusions" && (
+        <Dialog title="Exclusions" close={() => show("")}>
+          <form
+            className="row ruleForm"
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (!nextPath || pref.ignored.includes(nextPath)) return
+              settings({ ignored: [...pref.ignored, nextPath] })
+              setExclusionInput("")
+            }}
+          >
+            <input
+              placeholder="Chemin complet ou clé de registre"
+              aria-label="Chemin à exclure"
+              value={exclusionInput}
+              onChange={(e) => setExclusionInput(e.target.value)}
+            />
+            <button
+              type="submit"
+              className="btn primary"
+              disabled={!nextPath || pref.ignored.includes(nextPath)}
+            >
+              Ajouter
+            </button>
+          </form>
+          <div className="dialogList">
+            {pref.ignored.map((path) => (
+              <div className="item" key={path}>
+                <span className="flex break">{path}</span>
+                <Btn
+                  title="Retirer l’exclusion"
+                  icon={X}
+                  action={() => settings({ ignored: toggle(pref.ignored, path) })}
+                />
+              </div>
+            ))}
+          </div>
+        </Dialog>
+      )}
+      {countdown > 0 && (
+        <div className="overlay">
+          <div className="progress">
+            <Crosshair />
+            Passez à la fenêtre à identifier · {countdown} s
+            <Btn
+              label="Annuler"
+              action={() => {
+                cancelTarget.current = true
+                setCount(0)
+              }}
+            />
+          </div>
+        </div>
+      )}
+      {busy && (
+        <div className="overlay">
+          <div className="progress">
+            <LoaderCircle className="spin" />
+            <span role="status">{busy}</span>
+            {canStop && (
+              <Btn
+                label="Arrêter après celle-ci"
+                action={() => {
+                  stopAfterCurrent.current = true
+                  setCanStop(false)
+                  notify("Le lot s’arrêtera après cette application.")
+                }}
+              />
+            )}
+            {busy === "Analyse en cours" && <Btn label="Annuler" action={cancelScan} />}
+          </div>
+        </div>
+      )}
+      {toast && (
+        <div role="status" className="toast" onClick={() => notify("")}>
+          {toast}
+          <X />
+        </div>
+      )}
+    </div>
+  )
+}
+createRoot(document.getElementById("root")!).render(<App />)
