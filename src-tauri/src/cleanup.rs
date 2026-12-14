@@ -727,10 +727,11 @@ pub fn export_key(it: &Item) -> Res<String> {
     {
         return Err("Clé indisponible.".into());
     }
+    let lang = crate::i18n::Lang::current();
     let Some(file) = rfd::FileDialog::new()
-        .set_title("Sauvegarder la clé de registre")
-        .add_filter("Registre", &["reg"])
-        .set_file_name("Sauvegarde-Plume.reg")
+        .set_title(lang.text("Sauvegarder la clé de registre", "Back up the registry key"))
+        .add_filter(lang.text("Registre", "Registry"), &["reg"])
+        .set_file_name(lang.text("Sauvegarde-Plume.reg", "Plume-Backup.reg"))
         .save_file()
     else {
         return Ok(String::new());

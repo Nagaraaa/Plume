@@ -188,7 +188,9 @@ export type Launch = {
 }
 export type Log = { date: string; name: string; action: string }
 export type Column = "name" | "publisher" | "version" | "when" | "bytes"
+export type Language = "fr" | "en"
 export type Prefs = {
+  language: Language
   theme: "dark" | "light" | "auto"
   dense: boolean
   layout: "grid" | "list"
@@ -199,6 +201,7 @@ export type Prefs = {
   ignored: string[]
 }
 export const defaults: Prefs = {
+  language: "fr",
   theme: "dark",
   dense: false,
   layout: "list",
@@ -208,24 +211,39 @@ export const defaults: Prefs = {
   columns: { name: true, publisher: true, version: true, when: true, bytes: true },
   ignored: [],
 }
-export const collator = new Intl.Collator("fr", { numeric: true, sensitivity: "base" })
+const sortOptions = { numeric: true, sensitivity: "base" } as const
+const collators = {
+  fr: new Intl.Collator("fr", sortOptions),
+  en: new Intl.Collator("en", sortOptions),
+}
 export function normalize(value: string) {
   return value
     .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
 }
-export function formatSize(bytes: number) {
+export function formatSize(bytes: number, language: Language = "fr") {
   if (!bytes) return "—"
   const i = Math.min(4, Math.floor(Math.log(bytes) / Math.log(1024)))
   return (
-    (bytes / 1024 ** i).toLocaleString("fr-FR", { maximumFractionDigits: i >= 2 ? 1 : 0 }) +
+    (bytes / 1024 ** i).toLocaleString(language === "fr" ? "fr-FR" : "en-US", {
+      maximumFractionDigits: i >= 2 ? 1 : 0,
+    }) +
     " " +
-    ["o", "Ko", "Mo", "Go", "To"][i]
+    (language === "fr" ? ["o", "Ko", "Mo", "Go", "To"] : ["B", "KB", "MB", "GB", "TB"])[i]
   )
 }
-export function displayDate(value: string) {
-  return value ? value.split("-").reverse().join("/") : "—"
+export function displayDate(value: string, language: Language = "fr") {
+  if (!value) return "—"
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+  const stamp = /^(\d{2})\/(\d{2})\/(\d{4})( \d{2}:\d{2}(?::\d{2})?)?$/.exec(value)
+  if (iso)
+    return language === "fr"
+      ? [iso[3], iso[2], iso[1]].join("/")
+      : [iso[2], iso[3], iso[1]].join("/")
+  if (stamp && language === "en")
+    return [stamp[2], stamp[1], stamp[3]].join("/") + (stamp[4] ?? "")
+  return value
 }
 export const labels: Record<Column, string> = {
   name: "Application",
@@ -278,7 +296,9 @@ export function refine(
   reverse: boolean,
   status: AppStatus = "all",
   field: SearchField = "all",
+  language: Language = "fr",
 ) {
+  const collator = collators[language]
   const words = normalize(term).trim().split(/\s+/)
   return items
     .filter((a) => group === 0 || (group === 2) === (a.kind === "Store"))
@@ -355,11 +375,13 @@ export function allowedRows(rows: Finding[], ignored: string[], saved: boolean) 
   if (saved) return rows
   return rows.filter((x) => x.movable && !overlapsExclusion(x.path, ignored))
 }
-export function preferenceData(raw: string | null): Prefs {
+export function preferenceData(raw: string | null, locale = "fr"): Prefs {
+  if (raw === null) return { ...defaults, language: /^fr(?:-|$)/i.test(locale) ? "fr" : "en" }
   try {
     const p = JSON.parse(raw || "{}")
     const keys = Object.keys(labels) as Column[]
     return {
+      language: p.language === "en" ? "en" : "fr",
       theme: p.theme === "light" || p.theme === "auto" ? p.theme : "dark",
       dense: p.dense === true,
       after: p.after !== false,

@@ -4,6 +4,7 @@ mod actions;
 mod associations;
 mod cleanup;
 mod fingerprint;
+mod i18n;
 mod inventory;
 #[cfg(test)]
 mod isolated;
@@ -23,6 +24,7 @@ mod trace;
 mod tracking;
 mod watch;
 use cleanup::Item;
+use i18n::Lang;
 use inventory::App;
 use serde_json::{json, Value};
 use std::{
@@ -160,6 +162,9 @@ async fn open_app(id: String) -> Res<()> {
 async fn identify(file: bool, pointer: Option<bool>) -> Res<Value> {
     let exe = if file {
         let Some(p) = rfd::FileDialog::new()
+            .set_title(
+                Lang::current().text("Identifier une application", "Identify an application"),
+            )
             .add_filter("Application", &["exe"])
             .pick_file()
         else {
@@ -223,24 +228,33 @@ fn confirmed_candidate(item: &App) -> Res<App> {
     Ok(fresh)
 }
 
+fn uninstall_question(lang: Lang, name: &str, shared: &str, exe: &str, args: &str) -> String {
+    let warning = if shared.is_empty() {
+        String::new()
+    } else {
+        match lang {
+            Lang::Fr => format!("Dossier partagé avec {shared}. Ces applications peuvent être affectées.\n\n"),
+            Lang::En => format!("This folder is shared with {shared}. Uninstalling may affect these applications.\n\n"),
+        }
+    };
+    match lang {
+        Lang::Fr => format!("Désinstaller « {name} » ?\n\n{exe} {args}\n\n{warning}Plume ne pourra pas restaurer les données supprimées par le désinstalleur."),
+        Lang::En => format!("Uninstall “{name}”?\n\n{exe} {args}\n\n{warning}Plume cannot restore data deleted by the uninstaller."),
+    }
+}
+
 #[tauri::command]
 async fn uninstall(id: String) -> Res<Value> {
     let _guard = operation()?;
     let fresh = confirmed_candidate(&app(&id)?)?;
     let (exe, args) = fresh.plan()?;
-    let warning = if fresh.shared.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "Dossier partagé avec {}. Ces applications peuvent être affectées.\n\n",
-            fresh.shared
-        )
-    };
-    let question = format!(
-        "Désinstaller « {} » ?\n\n{} {}\n\n{warning}Plume ne pourra pas restaurer les données supprimées par le désinstalleur.",
-        fresh.name, exe, args
-    );
-    if !actions::confirm("Plume · Désinstallation", &question) {
+    let lang = Lang::current();
+    let question = uninstall_question(lang, &fresh.name, &fresh.shared, &exe, &args);
+    if !actions::confirm(
+        lang,
+        lang.text("Plume · Désinstallation", "Plume · Uninstall"),
+        &question,
+    ) {
         return Err("Désinstallation annulée.".into());
     }
     let verified = confirmed_candidate(&fresh)?;
@@ -480,9 +494,12 @@ async fn vault() -> Res<Vec<VaultRow>> {
         })
         .collect())
 }
-fn quarantine_notice(chosen: &[&Item], restore: bool, bin: bool) -> String {
+fn quarantine_notice(lang: Lang, chosen: &[&Item], restore: bool, bin: bool) -> String {
     if bin {
-        return "Plume ne pourra plus restaurer ces éléments. Annulez si Windows propose une suppression définitive.".into();
+        return lang.text(
+            "Plume ne pourra plus restaurer ces éléments. Annulez si Windows propose une suppression définitive.",
+            "Plume will no longer be able to restore these items. Cancel if Windows asks to delete them permanently.",
+        ).into();
     }
     let has = |category: &str| chosen.iter().any(|i| i.category == category);
     if restore {
@@ -490,40 +507,105 @@ fn quarantine_notice(chosen: &[&Item], restore: bool, bin: bool) -> String {
             .iter()
             .any(|i| i.category == "Programme local" && i.digest.is_empty())
         {
-            return "Ancienne quarantaine sans empreinte SHA-256. Seules la taille et les métadonnées sont vérifiables. Restaurer quand même ?".into();
+            return lang.text(
+                "Ancienne quarantaine sans empreinte SHA-256. Seules la taille et les métadonnées sont vérifiables. Restaurer quand même ?",
+                "This older quarantine entry has no SHA-256 hash. Plume can only verify the size and metadata. Restore anyway?",
+            ).into();
         }
-        return "Restaurer à l’emplacement d’origine ?".into();
+        return lang
+            .text(
+                "Restaurer à l’emplacement d’origine ?",
+                "Restore to the original location?",
+            )
+            .into();
     }
     if has("Cache web") {
-        return "Fermez les navigateurs concernés. Les caches resteront sur le disque.".into();
+        return lang
+            .text(
+                "Fermez les navigateurs concernés. Les caches resteront sur le disque.",
+                "Close the affected browsers. Their caches will remain on disk.",
+            )
+            .into();
     }
     if has("Récents Windows") || has("Récents Office") {
-        return "Seuls les raccourcis seront déplacés. Vos documents resteront en place.".into();
+        return lang
+            .text(
+                "Seuls les raccourcis seront déplacés. Vos documents resteront en place.",
+                "Only shortcuts will be moved. Your documents will stay where they are.",
+            )
+            .into();
     }
     let mut notes = Vec::new();
     if has("Programme local") {
-        notes.push("Vérifiez les chemins. Les programmes déplacés ne pourront plus démarrer.");
+        notes.push(lang.text(
+            "Vérifiez les chemins. Les programmes déplacés ne pourront plus démarrer.",
+            "Check the paths. Programs moved to quarantine will no longer start.",
+        ));
     }
     if chosen
         .iter()
         .any(|i| i.category == "Registre" && registry::orphan_leaf(&i.path).is_some())
     {
-        notes.push("Les entrées orphelines seront masquées.");
+        notes.push(lang.text(
+            "Les entrées orphelines seront masquées.",
+            "Orphaned entries will be hidden.",
+        ));
     }
     if chosen
         .iter()
         .any(|i| i.category == "Registre" && registry::orphan_leaf(&i.path).is_none())
     {
-        notes.push("Les clés sélectionnées seront renommées.");
+        notes.push(lang.text(
+            "Les clés sélectionnées seront renommées.",
+            "The selected registry keys will be renamed.",
+        ));
     }
     if has("Dossier") {
-        notes
-            .push("Fermez les applications concernées. Leurs réglages peuvent être réinitialisés.");
+        notes.push(lang.text(
+            "Fermez les applications concernées. Leurs réglages peuvent être réinitialisés.",
+            "Close the affected applications. Their settings may be reset.",
+        ));
     }
     if chosen.iter().any(|i| i.category != "Registre") {
-        notes.push("La quarantaine ne libère pas d’espace.");
+        notes.push(lang.text(
+            "La quarantaine ne libère pas d’espace.",
+            "Quarantine does not free up disk space.",
+        ));
     }
     notes.join(" ")
+}
+
+fn quarantine_dialog(lang: Lang, chosen: &[&Item], restore: bool, bin: bool) -> (String, String) {
+    let action = if bin {
+        lang.text("Corbeille", "Move to Recycle Bin")
+    } else if restore {
+        lang.text("Restaurer", "Restore")
+    } else {
+        lang.text("Mettre en quarantaine", "Quarantine")
+    };
+    let count = chosen.len();
+    let unit = if count == 1 {
+        lang.text("élément", "item")
+    } else {
+        lang.text("éléments", "items")
+    };
+    let title = format!("Plume · {action} · {count} {unit}");
+    let detail = quarantine_notice(lang, chosen, restore, bin);
+    let desc = chosen
+        .iter()
+        .take(6)
+        .map(|x| x.path.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut message = format!("{detail}\n\n{desc}");
+    if count > 6 {
+        let more = count - 6;
+        message.push_str(&match lang {
+            Lang::Fr => format!("\n… et {more} autre{}", if more > 1 { "s" } else { "" }),
+            Lang::En => format!("\n… and {more} more"),
+        });
+    }
+    (title, message)
 }
 
 #[tauri::command]
@@ -551,12 +633,6 @@ async fn change_files(ids: Vec<String>, restore: bool, recycle: Option<bool>) ->
         return Err("Sélection périmée. Relancez la recherche.".into());
     }
     let any_keys = chosen.iter().any(|it| it.category == "Registre");
-    let desc = chosen
-        .iter()
-        .take(6)
-        .map(|x| x.path.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
     if bin && any_keys {
         return Err("Les clés peuvent uniquement être restaurées.".into());
     }
@@ -567,34 +643,9 @@ async fn change_files(ids: Vec<String>, restore: bool, recycle: Option<bool>) ->
     {
         return Err("Ce dossier peut uniquement être restauré.".into());
     }
-    let detail = quarantine_notice(&chosen, restore, bin);
-    let msg = format!(
-        "{detail}\n\n{desc}{}",
-        if chosen.len() > 6 {
-            format!(
-                "\n… et {} autre{}",
-                chosen.len() - 6,
-                if chosen.len() > 7 { "s" } else { "" }
-            )
-        } else {
-            String::new()
-        }
-    );
-    let action = if bin {
-        "Corbeille"
-    } else if restore {
-        "Restaurer"
-    } else {
-        "Mettre en quarantaine"
-    };
-    if !actions::confirm(
-        &format!(
-            "Plume · {action} · {} élément{}",
-            chosen.len(),
-            if chosen.len() > 1 { "s" } else { "" }
-        ),
-        &msg,
-    ) {
+    let lang = Lang::current();
+    let (title, msg) = quarantine_dialog(lang, &chosen, restore, bin);
+    if !actions::confirm(lang, &title, &msg) {
         return Err("Opération annulée.".into());
     }
     let mut done = vec![];
@@ -671,13 +722,23 @@ async fn startup_toggle(id: String, command: String) -> Res<()> {
         .into_iter()
         .find(|x| x.id == id && x.command == command)
         .ok_or("Actualisez la liste.")?;
-    let verb = if it.parked { "Réactiver" } else { "Suspendre" };
-    if !actions::confirm(
-        "Plume · Démarrage",
-        &format!(
+    let lang = Lang::current();
+    let verb = if it.parked {
+        lang.text("Réactiver", "Re-enable")
+    } else {
+        lang.text("Suspendre", "Disable")
+    };
+    let question = match lang {
+        Lang::Fr => format!(
             "{verb} « {} » à l’ouverture de session ?\n\n{}",
             it.name, it.command
         ),
+        Lang::En => format!("{verb} “{}” at sign-in?\n\n{}", it.name, it.command),
+    };
+    if !actions::confirm(
+        lang,
+        lang.text("Plume · Démarrage", "Plume · Startup"),
+        &question,
     ) {
         return Err("Opération annulée.".into());
     }
@@ -730,6 +791,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             rendered,
+            i18n::set_language,
             cancel_scan,
             diagnostic_mode,
             maintenance::checkpoint,
@@ -764,24 +826,58 @@ fn main() {
 }
 #[cfg(test)]
 mod tests {
+    use super::{quarantine_dialog, quarantine_notice, uninstall_question, Lang};
+
+    #[test]
+    fn uninstall_prompt_keeps_application_names_paths_and_arguments() {
+        let command = r"C:\Dossier\Éditeur.exe";
+        let prompt = uninstall_question(
+            Lang::En,
+            "Registre",
+            "Récents Office",
+            command,
+            "/Démarrage",
+        );
+        assert!(prompt.starts_with("Uninstall “Registre”?"));
+        assert!(prompt.contains("shared with Récents Office"));
+        assert!(prompt.contains(&format!("{command} /Démarrage")));
+        assert!(prompt.contains("cannot restore data"));
+        let french = uninstall_question(Lang::Fr, "Example", "", command, "");
+        assert!(french.starts_with("Désinstaller « Example » ?"));
+        assert!(!french.contains("partagé"));
+    }
+
     #[test]
     fn quarantine_warnings_match_the_selection() {
-        use super::{cleanup, quarantine_notice};
+        use super::cleanup;
         let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
         let mut item = cleanup::inspect(fixture, "Programme local", "", true).unwrap();
-        assert!(quarantine_notice(&[&item], false, false).contains("démarrer"));
-        assert!(quarantine_notice(&[&item], true, false).contains("SHA-256"));
-        assert!(quarantine_notice(&[&item], true, true).contains("définitive"));
+        assert!(quarantine_notice(Lang::Fr, &[&item], false, false).contains("démarrer"));
+        assert!(quarantine_notice(Lang::Fr, &[&item], true, false).contains("SHA-256"));
+        assert!(quarantine_notice(Lang::Fr, &[&item], true, true).contains("définitive"));
+        assert!(quarantine_notice(Lang::En, &[&item], false, false).contains("no longer start"));
+        assert!(quarantine_notice(Lang::En, &[&item], true, false).contains("no SHA-256"));
+        assert!(quarantine_notice(Lang::En, &[&item], true, true).contains("permanently"));
         item.category = "Récents Office".into();
-        let recent = quarantine_notice(&[&item], false, false);
+        let recent = quarantine_notice(Lang::Fr, &[&item], false, false);
         assert!(recent.contains("raccourcis") && !recent.contains("réglages"));
+        assert!(quarantine_notice(Lang::En, &[&item], false, false).contains("Only shortcuts"));
         item.category = "Registre".into();
         item.path = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Example".into();
-        let orphan = quarantine_notice(&[&item], false, false);
+        let orphan = quarantine_notice(Lang::Fr, &[&item], false, false);
         assert!(orphan.contains("masquées") && !orphan.contains("renommées"));
+        assert!(quarantine_notice(Lang::En, &[&item], false, false).contains("hidden"));
         item.path = r"HKCU\Software\Example".into();
-        let key = quarantine_notice(&[&item], false, false);
+        let key = quarantine_notice(Lang::Fr, &[&item], false, false);
         assert!(key.contains("renommées") && !key.contains("masquées"));
+        let (title, msg) = quarantine_dialog(Lang::En, &[&item], false, false);
+        assert!(title.ends_with("1 item") && msg.contains("renamed") && msg.ends_with(&item.path));
+        let (title, msg) = quarantine_dialog(Lang::En, &[&item; 7], true, false);
+        assert!(title.ends_with("7 items") && msg.ends_with("and 1 more"));
+        assert_eq!(msg.matches(&item.path).count(), 6);
+        assert!(quarantine_dialog(Lang::Fr, &[&item; 8], true, false)
+            .1
+            .ends_with("et 2 autres"));
     }
     #[test]
     #[ignore = "Reads installed apps, startup items and temporary files on a live Windows profile"]

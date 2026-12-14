@@ -2,6 +2,12 @@
 
 Plume fonctionne sans installation. Utilise une seule instance à la fois sur un compte Windows standard. Les différents exemplaires partagent le même journal et la même quarantaine.
 
+## Choisir la langue
+
+Dans **Réglages → Langue**, choisis **Français** ou **English**. Le changement est immédiat. Pour revenir au français, ouvre **Settings → Language → Français**.
+
+Les profils existants restent en français. Au premier lancement sur un nouveau profil, Plume utilise le français si la langue du système commence par « fr », sinon l’anglais. Les désinstalleurs des éditeurs et les fenêtres de Windows gardent leurs propres réglages.
+
 ## Trouver une application
 
 | Raccourci | Action |

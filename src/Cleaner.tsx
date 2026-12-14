@@ -17,7 +17,8 @@ import {
   FileStack,
 } from "lucide-react"
 import { Btn, toggle } from "./components"
-import type { Source, Mode } from "./model"
+import { scanLabels, type Source, type Mode } from "./model"
+import { useI18n } from "./i18n"
 
 const extensions = ["tmp", "temp", "log", "dmp", "old", "bak"]
 export function Cleaner({
@@ -40,6 +41,11 @@ export function Cleaner({
   notify: (s: string) => void
   level: Mode
 }) {
+  const { t, term, number } = useI18n()
+  const recent = t(
+    "Les fichiers consultés depuis moins de 24 h sont exclus.",
+    "Files accessed in the last 24 hours are excluded.",
+  )
   const [types, setTypes] = useState(extensions)
   const [editTypes, showTypes] = useState(false)
   const [days, setDays] = useState(7),
@@ -63,7 +69,7 @@ export function Cleaner({
       <div className="manual">
         <div className="row">
           <FolderSearch />
-          <h3>Résidus d’une application</h3>
+          <h3>{t("Résidus d’une application", "App leftovers")}</h3>
         </div>
         <form
           className="row"
@@ -75,18 +81,18 @@ export function Cleaner({
         >
           <div className="queryBox">
             <input
-              placeholder="Nom de l’application"
+              placeholder={t("Nom de l’application", "App name")}
               value={name}
               onChange={(e) => {
                 setName(e.target.value)
                 setPicked(null)
               }}
-              aria-label="Nom de l’application"
+              aria-label={t("Nom de l’application", "App name")}
               maxLength={150}
             />
             {picked && (
               <Btn
-                title="Effacer la cible"
+                title={t("Effacer la cible", "Clear target")}
                 icon={X}
                 action={() => {
                   setName("")
@@ -96,29 +102,29 @@ export function Cleaner({
               />
             )}
             <Btn
-              title="Choisir un fichier .exe"
+              title={t("Choisir un fichier .exe", "Choose an .exe file")}
               icon={AppWindow}
               action={() => choose(true)}
               style="flat"
             />
             <Btn
-              title="Choisir un dossier"
+              title={t("Choisir un dossier", "Choose a folder")}
               icon={FolderOpen}
               action={() => choose(false)}
               style="flat"
             />
           </div>
           <select
-            aria-label="Mode de recherche"
+            aria-label={t("Mode de recherche", "Scan mode")}
             value={mode}
             onChange={(e) => setMode(e.target.value as Mode)}
           >
-            <option value="standard">Ciblée</option>
-            <option value="deep">Approfondie</option>
-            <option value="force">Retrait manuel</option>
+            <option value="standard">{term("Ciblée")}</option>
+            <option value="deep">{term("Approfondie")}</option>
+            <option value="force">{term("Retrait manuel")}</option>
           </select>
           <button className="btn primary" type="submit" disabled={name.trim().length < 3}>
-            Rechercher
+            {t("Rechercher", "Search")}
           </button>
         </form>
         {picked && (
@@ -130,38 +136,43 @@ export function Cleaner({
       <div className="sweep">
         <div className="row cleanLine">
           <Timer />
-          <div className="flex" title="Les fichiers consultés depuis moins de 24 h sont exclus.">
-            <b>Fichiers temporaires</b>
+          <div className="flex" title={recent}>
+            <b>{term(scanLabels.temp)}</b>
             {types.length !== extensions.length && (
               <small>
-                {types.length} type{types.length > 1 ? "s" : ""} sur {extensions.length}
+                {t(
+                  number(types.length) +
+                    (types.length > 1 ? " types sur " : " type sur ") +
+                    number(extensions.length),
+                  number(types.length) + " of " + number(extensions.length) + " file types",
+                )}
               </small>
             )}
           </div>
           <button
             className="btn square"
-            title="Types de fichiers"
-            aria-label="Types de fichiers"
-            aria-description="Les fichiers consultés depuis moins de 24 h sont exclus."
+            title={t("Types de fichiers", "File types")}
+            aria-label={t("Types de fichiers", "File types")}
+            aria-description={recent}
             aria-expanded={editTypes}
             onClick={() => showTypes(!editTypes)}
           >
             <SlidersHorizontal />
           </button>
           <select
-            aria-label="Ancienneté minimale"
+            aria-label={t("Ancienneté minimale", "Minimum age")}
             value={days}
             onChange={(e) => setDays(Number(e.target.value))}
           >
             {[7, 30, 90].map((d) => (
               <option key={d} value={d}>
-                {d} jours ou plus
+                {number(d)} {t("jours ou plus", "days or older")}
               </option>
             ))}
           </select>
           <Btn
             icon={ScanLine}
-            label="Analyser"
+            label={t("Analyser", "Scan")}
             disabled={!types.length}
             action={() => scan("temp", "standard", undefined, days, types)}
           />
@@ -185,35 +196,46 @@ export function Cleaner({
         <button
           onClick={() => scan("browsers", "standard")}
           className="cleanLine"
-          title="Chrome, Edge, Firefox, Brave, Opera, Opera GX, Vivaldi et Chromium"
+          title={t(
+            "Chrome, Edge, Firefox, Brave, Opera, Opera GX, Vivaldi et Chromium",
+            "Chrome, Edge, Firefox, Brave, Opera, Opera GX, Vivaldi and Chromium",
+          )}
         >
           <Globe />
-          <b className="flex">Caches des navigateurs</b>
+          <b className="flex">{term(scanLabels.browsers)}</b>
           <ChevronRight />
         </button>
         <button
           onClick={() => scan("recent", "standard")}
           className="cleanLine"
-          title="Raccourcis uniquement"
+          title={t("Raccourcis uniquement", "Shortcuts only")}
         >
           <Files />
-          <b className="flex">Documents récents Windows</b>
+          <b className="flex">{term(scanLabels.recent)}</b>
           <ChevronRight />
         </button>
         <button
           onClick={() => scan("office", "standard")}
           className="cleanLine"
-          title="Raccourcis locaux uniquement"
+          title={t("Raccourcis locaux uniquement", "Local shortcuts only")}
         >
           <FileStack />
-          <b className="flex">Documents récents Office</b>
+          <b className="flex">{term(scanLabels.office)}</b>
           <ChevronRight />
         </button>
       </div>
       <div className="row otherClean">
-        <Btn icon={ShieldCheck} label="Créer un point de restauration" action={checkpoint} />
-        <Btn icon={BrushCleaning} label="Nettoyage de disque" action={() => open("disk")} />
-        <Btn icon={HardDrive} label="Stockage" action={() => open("storage")} />
+        <Btn
+          icon={ShieldCheck}
+          label={t("Créer un point de restauration", "Create a restore point")}
+          action={checkpoint}
+        />
+        <Btn
+          icon={BrushCleaning}
+          label={t("Nettoyage de disque", "Disk Cleanup")}
+          action={() => open("disk")}
+        />
+        <Btn icon={HardDrive} label={t("Stockage", "Storage")} action={() => open("storage")} />
       </div>
     </div>
   )

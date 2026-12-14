@@ -1,4 +1,4 @@
-use crate::{cleanup, data, native::*, Res};
+use crate::{cleanup, data, i18n::Lang, native::*, Res};
 use std::path::Path;
 
 // Only fixed support articles. Neither the registry nor the WebView supplies a URL.
@@ -80,14 +80,38 @@ pub fn csv_field(s: &str) -> String {
     };
     format!("\"{escape}{clean}\"")
 }
-pub fn confirm(title: &str, description: &str) -> bool {
-    rfd::MessageDialog::new()
+fn confirmation_buttons(lang: Lang) -> rfd::MessageButtons {
+    // RFD's Windows TaskDialog defaults to the first custom button. Enter must cancel.
+    rfd::MessageButtons::OkCancelCustom(
+        lang.text("Annuler", "Cancel").into(),
+        lang.text("Confirmer", "Confirm").into(),
+    )
+}
+fn accepted(lang: Lang, answer: rfd::MessageDialogResult) -> bool {
+    matches!(answer, rfd::MessageDialogResult::Custom(text) if text == lang.text("Confirmer", "Confirm"))
+}
+pub fn confirm(lang: Lang, title: &str, description: &str) -> bool {
+    let answer = rfd::MessageDialog::new()
         .set_title(title)
         .set_description(description)
         .set_level(rfd::MessageLevel::Warning)
-        .set_buttons(rfd::MessageButtons::YesNo)
-        .show()
-        == rfd::MessageDialogResult::Yes
+        .set_buttons(confirmation_buttons(lang))
+        .show();
+    accepted(lang, answer)
+}
+#[test]
+fn only_the_explicit_second_button_confirms() {
+    use rfd::MessageDialogResult::{Cancel, Custom, No, Ok, Yes};
+    for lang in [Lang::Fr, Lang::En] {
+        let rfd::MessageButtons::OkCancelCustom(first, second) = confirmation_buttons(lang) else {
+            panic!("Expected two localized confirmation buttons");
+        };
+        assert_eq!(first, lang.text("Annuler", "Cancel"));
+        assert!(accepted(lang, Custom(second)));
+        for answer in [Custom(first), Cancel, No, Yes, Ok, Custom(String::new())] {
+            assert!(!accepted(lang, answer));
+        }
+    }
 }
 #[test]
 fn support_pages_are_fixed_and_reject_arbitrary_urls() {

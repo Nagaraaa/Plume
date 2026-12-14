@@ -10,6 +10,7 @@ import {
   type LucideIcon,
 } from "lucide-react"
 import type { AppInfo } from "./model"
+import { useI18n } from "./i18n"
 
 export function Btn({
   title,
@@ -124,6 +125,7 @@ export function Detail({
   value: string
   copy?: (v: string) => void
 }) {
+  const { t } = useI18n()
   return (
     <div className="field">
       <small>{label}</small>
@@ -131,7 +133,7 @@ export function Detail({
         {value || "—"}
         {value && copy && (
           <Btn
-            title={"Copier · " + label}
+            title={t("Copier", "Copy") + " · " + label}
             icon={Copy}
             style="flat tiny"
             action={() => copy(value)}
@@ -150,6 +152,7 @@ export function Dialog({
   close: () => void
   children: ReactNode
 }) {
+  const { t } = useI18n()
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const el = ref.current!
@@ -168,7 +171,7 @@ export function Dialog({
       <div className="row">
         <h2>{title}</h2>
         <i />
-        <Btn title="Fermer" icon={X} style="flat" action={close} />
+        <Btn title={t("Fermer", "Close")} icon={X} style="flat" action={close} />
       </div>
       {children}
     </dialog>
@@ -185,6 +188,7 @@ export function SearchBox({
   hint: string
   leading?: ReactNode
 }) {
+  const { t } = useI18n()
   return (
     <div className="search">
       {leading ?? <Search />}
@@ -197,7 +201,7 @@ export function SearchBox({
         placeholder={hint}
       />
       {term ? (
-        <Btn title="Effacer" style="flat tiny" icon={X} action={() => set("")} />
+        <Btn title={t("Effacer", "Clear")} style="flat tiny" icon={X} action={() => set("")} />
       ) : (
         <kbd>Ctrl F</kbd>
       )}

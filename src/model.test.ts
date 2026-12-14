@@ -239,6 +239,40 @@ it("préserve les données sources et les valeurs manquantes", () => {
 })
 
 import { allowedRows, preferenceData, Finding, findingCaption } from "./model"
+
+it("first run follows the Windows locale while old profiles stay in French", () => {
+  expect(preferenceData(null, "fr-BE").language).toBe("fr")
+  expect(preferenceData(null, "FR-ca").language).toBe("fr")
+  expect(preferenceData(null, "en-GB").language).toBe("en")
+  expect(preferenceData(null, "de-DE").language).toBe("en")
+  expect(preferenceData('{"theme":"light"}', "en-GB").language).toBe("fr")
+  expect(preferenceData('{"language":"other"}', "en-US").language).toBe("fr")
+})
+
+it("a saved language overrides the system without changing other preferences", () => {
+  const prefs = preferenceData(
+    '{"language":"en","dense":true,"mode":"deep","ignored":["C:\\\\Keep"]}',
+    "fr-BE",
+  )
+  expect(prefs.language).toBe("en")
+  expect(prefs.ignored).toEqual(["c:\\keep"])
+  expect(prefs.mode).toBe("deep")
+  expect(prefs.dense).toBe(true)
+  expect(preferenceData(JSON.stringify({ ...prefs, language: "fr" }), "en-US")).toEqual({
+    ...prefs,
+    language: "fr",
+  })
+})
+
+it("localizes display dates and sizes without parsing arbitrary text", () => {
+  expect(displayDate("2026-12-14", "fr")).toBe("14/12/2026")
+  expect(displayDate("2026-12-14", "en")).toBe("12/14/2026")
+  expect(displayDate("14/12/2026 10:11:12", "en")).toBe("12/14/2026 10:11:12")
+  expect(displayDate("14/12/2026 10:11", "fr")).toBe("14/12/2026 10:11")
+  expect(displayDate("not-a-date", "en")).toBe("not-a-date")
+  expect(formatSize(1572864, "fr")).toBe("1,5 Mo")
+  expect(formatSize(1572864, "en")).toBe("1.5 MB")
+})
 it("allège les lignes protégées sans perdre le motif ni modifier les rapports", () => {
   const row = { category: "Registre", note: "2 valeurs · lecture seule", partial: false }
   expect(findingCaption(row)).toBe("2 valeurs")

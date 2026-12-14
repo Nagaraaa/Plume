@@ -1,11 +1,19 @@
-use crate::{actions, app, cleanup, inventory, log, native, operation, Res};
+use crate::{actions, app, cleanup, i18n::Lang, inventory, log, native, operation, Res};
 use serde_json::{json, Value};
 use std::path::Path;
 
 #[tauri::command]
 pub async fn checkpoint() -> Res<()> {
     let _guard = operation()?;
-    if !actions::confirm("Créer un point de restauration ?", "Windows demandera une autorisation administrateur. La protection du système doit être active.") {
+    let lang = Lang::current();
+    if !actions::confirm(
+        lang,
+        lang.text("Créer un point de restauration ?", "Create a restore point?"),
+        lang.text(
+            "Windows demandera une autorisation administrateur. La protection du système doit être active.",
+            "Windows will ask for administrator approval. System Protection must be turned on.",
+        ),
+    ) {
         return Err("Création annulée.".into());
     }
     native::checkpoint()?;
@@ -32,7 +40,18 @@ pub async fn repair(id: String) -> Res<String> {
         .strip_prefix("/x ")
         .and_then(|a| a.strip_suffix(" /norestart"))
         .ok_or("Identifiant de produit absent.")?;
-    if !actions::confirm("Réparation Windows Installer",&format!("Réparer « {} » ?\nWindows peut réinstaller des fichiers ou demander le support d’installation.\n\n{code}",fresh.name)){return Err("Réparation annulée.".into())}
+    let lang = Lang::current();
+    let question = match lang {
+        Lang::Fr => format!("Réparer « {} » ?\nWindows peut réinstaller des fichiers ou demander le support d’installation.\n\n{code}",fresh.name),
+        Lang::En => format!("Repair “{}”?\nWindows may reinstall files or ask for the installation media.\n\n{code}",fresh.name),
+    };
+    if !actions::confirm(
+        lang,
+        lang.text("Réparation Windows Installer", "Windows Installer repair"),
+        &question,
+    ) {
+        return Err("Réparation annulée.".into());
+    }
     let status = native::shell(&path, &format!("/fomus {code} /norestart"), true)?;
     let result = match status {
         0 => "Réparation terminée.",

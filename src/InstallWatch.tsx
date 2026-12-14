@@ -17,26 +17,27 @@ import {
   X,
 } from "lucide-react"
 import { Btn, Empty, SearchBox } from "./components"
-import { formatSize, normalize } from "./model"
+import { normalize } from "./model"
+import { useI18n } from "./i18n"
 import "./watch.css"
 
 export type WatchSummary = { startedAt: string; scanned: number; partial: boolean }
 const kinds = {
-  file: ["Fichier", File],
-  directory: ["Dossier", Folder],
-  registration: ["Application", Package],
-  registry: ["Registre", Database],
+  file: ["Fichier", "File", File],
+  directory: ["Dossier", "Folder", Folder],
+  registration: ["Application", "App", Package],
+  registry: ["Registre", "Registry", Database],
 } as const
 const changes = {
-  added: ["Ajouts", "Ajout", CirclePlus],
-  changed: ["Modifications", "Modification", FileDiff],
-  removed: ["Retraits", "Retrait", CircleMinus],
+  added: ["Ajout", "Added", CirclePlus],
+  changed: ["Modification", "Modified", FileDiff],
+  removed: ["Retrait", "Removed", CircleMinus],
 } as const
 type Change = keyof typeof changes
 const status = {
-  present: ["Présent", CircleCheck],
-  absent: ["Absent", CircleMinus],
-  unknown: ["Invérifiable", CircleHelp],
+  present: ["Présent", "Present", CircleCheck],
+  absent: ["Absent", "Absent", CircleMinus],
+  unknown: ["Invérifiable", "Unverified", CircleHelp],
 } as const
 type Entry = { path: string; kind: keyof typeof kinds; change: Change; bytes: number }
 export type WatchReport = {
@@ -59,33 +60,34 @@ type Props = {
   copy: (s: string) => void
   exportMenu: (ids: string[]) => ReactNode
 }
-const count = (n: number) => n.toLocaleString("fr-FR")
-function totals(report: WatchReport) {
+function Totals({ report }: { report: WatchReport }) {
+  const { t, number } = useI18n()
   const states = report.verification?.states
   const n = (value: keyof typeof status) => states?.filter((s) => s === value).length ?? 0
-  const labels: [number, string][] = states
+  const labels: [number, string, string][] = states
     ? [
-        [n("present"), "présent"],
-        [n("absent"), "absent"],
-        [n("unknown"), "invérifiable"],
+        [n("present"), "présent", "present"],
+        [n("absent"), "absent", "absent"],
+        [n("unknown"), "invérifiable", "unverified"],
       ]
     : [
-        [report.added, "ajout"],
-        [report.changed, "modification"],
-        [report.removed, "retrait"],
+        [report.added, "ajout", "added"],
+        [report.changed, "modification", "modified"],
+        [report.removed, "retrait", "removed"],
       ]
   return labels
     .filter(([total]) => total > 0)
-    .map(([total, word]) => count(total) + " " + word + (total > 1 ? "s" : ""))
+    .map(([total, fr, en]) => number(total) + " " + t(fr + (total > 1 ? "s" : ""), en))
     .join(" · ")
 }
 
 export function InstallWatch({ state, run, retry, ...actions }: Props) {
+  const { t, number } = useI18n()
   if (!state)
     return (
       <Empty icon={TriangleAlert}>
-        Suivi indisponible
-        <Btn label="Réessayer" action={retry} />
+        {t("Suivi indisponible", "Tracking unavailable")}
+        <Btn label={t("Réessayer", "Retry")} action={retry} />
       </Empty>
     )
   const { active, report } = state
@@ -98,28 +100,48 @@ export function InstallWatch({ state, run, retry, ...actions }: Props) {
         <ArrowRight />
         {active ? <ScanLine /> : <FileDiff />}
       </div>
-      <h2>{active ? "Lancez l’installation" : "Comparer avant et après"}</h2>
+      <h2>
+        {active
+          ? t("Lancez l’installation", "Run the installer")
+          : t("Comparer avant et après", "Compare before and after")}
+      </h2>
       <p>
         {active
-          ? "Une fois l’installation terminée, revenez ici pour comparer."
-          : "Démarrez le suivi avant d’ouvrir l’installateur. Plume relève les changements dans les dossiers d’applications et le registre."}
+          ? t(
+              "Une fois l’installation terminée, revenez ici pour comparer.",
+              "When the installation finishes, come back here to compare.",
+            )
+          : t(
+              "Démarrez le suivi avant d’ouvrir l’installateur. Plume relève les changements dans les dossiers d’applications et le registre.",
+              "Start tracking before you open the installer. Plume checks for changes in app folders and the registry.",
+            )}
       </p>
       {active && (
         <div className="watchDetails" role="status">
-          Premier relevé à {active.startedAt.slice(-8)} · {count(active.scanned)} éléments
-          {active.partial && " · Partiel"}
+          {t("Premier relevé à", "First snapshot at")} {active.startedAt.slice(-8)} ·{" "}
+          {number(active.scanned)} {t("éléments", active.scanned === 1 ? "item" : "items")}
+          {active.partial && t(" · Partiel", " · Partial")}
         </div>
       )}
       <div className="row">
-        {active && <Btn label="Annuler le suivi" action={() => run("cancel")} />}
+        {active && (
+          <Btn label={t("Annuler le suivi", "Cancel tracking")} action={() => run("cancel")} />
+        )}
         <Btn
           icon={active ? FileDiff : ScanLine}
-          label={active ? "Comparer" : "Démarrer le suivi"}
+          label={active ? t("Comparer", "Compare") : t("Démarrer le suivi", "Start tracking")}
           style="primary"
           action={() => run(active ? "finish" : "start")}
         />
       </div>
-      {active && <small>Gardez Plume ouvert pendant l’installation.</small>}
+      {active && (
+        <small>
+          {t(
+            "Gardez Plume ouvert pendant l’installation.",
+            "Keep Plume open during installation.",
+          )}
+        </small>
+      )}
     </section>
   )
 }
@@ -130,6 +152,7 @@ function Changes({
   exportMenu,
   run,
 }: Pick<Props, "copy" | "exportMenu" | "run"> & { report: WatchReport }) {
+  const { t, number, size, date } = useI18n()
   const { verification } = report
   const [filter, setFilter] = useState<"all" | Change | "present">("all")
   const [term, setTerm] = useState("")
@@ -139,6 +162,7 @@ function Changes({
       .map((item, index) => ({
         ...item,
         id: report.id + ":" + index,
+        kindLabel: t(kinds[item.kind][0], kinds[item.kind][1]),
         state: verification?.states[index],
       }))
       .filter(
@@ -146,16 +170,21 @@ function Changes({
           (filter === "all" ||
             item.change === filter ||
             (filter === "present" && item.state === "present")) &&
-          normalize(item.path + " " + kinds[item.kind][0]).includes(query),
+          normalize(item.path + " " + item.kindLabel).includes(query),
       )
-  }, [term, filter, report])
+  }, [term, filter, report, verification, t])
   const partial = report.before.partial || report.after.partial || verification?.partial
   const total = report.added + report.removed + report.changed
   const [from, to] = [report.before.startedAt, report.after.startedAt]
+  const interval = date(from) + " → " + date(to)
   return (
     <>
       <div className="filters row watchBar">
-        <SearchBox hint="Filtrer les changements" term={term} set={setTerm} />
+        <SearchBox
+          hint={t("Filtrer les changements", "Filter changes")}
+          term={term}
+          set={setTerm}
+        />
         <i />
         <div className="seg">
           {(["all", "added", "changed", "removed", "present"] as const).map((key) =>
@@ -167,10 +196,10 @@ function Changes({
                 onClick={() => setFilter(key)}
               >
                 {key === "all"
-                  ? "Tout"
+                  ? t("Tout", "All")
                   : key === "present"
-                    ? "Encore présents"
-                    : changes[key][0]}
+                    ? t("Encore présents", "Still present")
+                    : t(changes[key][0] + "s", changes[key][1])}
               </button>
             ),
           )}
@@ -180,17 +209,17 @@ function Changes({
       <div className="results watchResults">
         <div className="summary row">
           <span role="status">
-            {count(visible.length)} sur {count(total)}
+            {number(visible.length)} {t("sur", "of")} {number(total)}
           </span>
           <i />
-          <span title={from + " → " + to}>
+          <span title={interval}>
             {from.slice(0, 10) === to.slice(0, 10)
               ? from.slice(-8) + " → " + to.slice(-8)
-              : from + " → " + to}
+              : interval}
           </span>
           {verification && (
-            <span title={verification.checkedAt}>
-              · Vérifié à {verification.checkedAt.slice(-8)}
+            <span title={date(verification.checkedAt)}>
+              · {t("Vérifié à", "Checked at")} {verification.checkedAt.slice(-8)}
             </span>
           )}
         </div>
@@ -198,9 +227,15 @@ function Changes({
           <div className="watchLimit row">
             <TriangleAlert />
             {[
-              partial && "Certains emplacements n’ont pas pu être vérifiés.",
+              partial &&
+                t(
+                  "Certains emplacements n’ont pas pu être vérifiés.",
+                  "Some locations could not be checked.",
+                ),
               report.truncated &&
-                "Liste limitée à " + count(report.items.length) + " éléments.",
+                t("Liste limitée à ", "List limited to ") +
+                  number(report.items.length) +
+                  t(" éléments.", " items."),
             ]
               .filter(Boolean)
               .join(" ")}
@@ -208,11 +243,13 @@ function Changes({
         )}
         {visible.length === 0 ? (
           <Empty icon={FileDiff}>
-            {total ? "Aucune correspondance" : "Aucun changement détecté"}
+            {total
+              ? t("Aucune correspondance", "No matches")
+              : t("Aucun changement détecté", "No changes detected")}
             {total > 0 && (
               <Btn
                 icon={X}
-                label="Réinitialiser"
+                label={t("Réinitialiser", "Reset")}
                 action={() => {
                   setTerm("")
                   setFilter("all")
@@ -223,31 +260,33 @@ function Changes({
         ) : (
           <div className="scroll" key={term + ":" + filter}>
             {visible.map((item) => {
-              const [kind, Icon] = kinds[item.kind]
-              const [, change, ChangeIcon] = changes[item.change]
-              const [label, Status] = item.state ? status[item.state] : [change, ChangeIcon]
+              const Icon = kinds[item.kind][2]
+              const [fr, en, Status] = item.state ? status[item.state] : changes[item.change]
+              const label = t(fr, en)
               const split = item.path.lastIndexOf("\\")
               return (
                 <div className="item file" key={item.id}>
-                  <Icon aria-label={kind} role="img" />
+                  <Icon aria-label={item.kindLabel} role="img" />
                   <div className="flex" title={item.path}>
                     <b className="ellipsis">{item.path.slice(split + 1) || item.path}</b>
                     <small className="ellipsis">
-                      {split > 0 ? item.path.slice(0, split) : kind}
+                      {split > 0 ? item.path.slice(0, split) : item.kindLabel}
                     </small>
                   </div>
                   {item.kind === "file" && (
-                    <span className="muted">{item.bytes ? formatSize(item.bytes) : "0 o"}</span>
+                    <span className="muted">
+                      {item.bytes ? size(item.bytes) : t("0 o", "0 B")}
+                    </span>
                   )}
                   <span
                     className={"row watchChange " + (item.state || item.change)}
-                    title={item.state ? "Ajout · " + label : undefined}
+                    title={item.state ? t("Ajout · ", "Added · ") + label : undefined}
                   >
                     <Status aria-hidden="true" />
                     {label}
                   </span>
                   <Btn
-                    title="Copier le chemin"
+                    title={t("Copier le chemin", "Copy path")}
                     icon={Copy}
                     style="flat"
                     action={() => copy(item.path)}
@@ -262,21 +301,35 @@ function Changes({
         <span
           title={
             verification
-              ? "Un élément peut avoir été remplacé au même chemin."
-              : "D’autres logiciels ont pu intervenir pendant le suivi."
+              ? t(
+                  "Un élément peut avoir été remplacé au même chemin.",
+                  "An item at the same path may have been replaced.",
+                )
+              : t(
+                  "D’autres logiciels ont pu intervenir pendant le suivi.",
+                  "Other apps may have made changes during tracking.",
+                )
           }
         >
-          {totals(report)}
+          <Totals report={report} />
         </span>
         <i />
         {report.items.some((row) => row.change === "added") && (
           <Btn
-            label={verification ? "Revérifier" : "Vérifier les ajouts"}
+            label={
+              verification
+                ? t("Revérifier", "Check again")
+                : t("Vérifier les ajouts", "Verify additions")
+            }
             icon={SearchCheck}
             action={() => run("verify")}
           />
         )}
-        <Btn label="Nouveau suivi" icon={ScanLine} action={() => run("start")} />
+        <Btn
+          label={t("Nouveau suivi", "New tracking session")}
+          icon={ScanLine}
+          action={() => run("start")}
+        />
       </div>
     </>
   )

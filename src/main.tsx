@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState, useMemo, ReactNode } from "react"
 import { createRoot } from "react-dom/client"
+import { I18n, locales, useI18n, type Translator } from "./i18n"
 import { invoke } from "@tauri-apps/api/core"
 import { getCurrentWindow } from "@tauri-apps/api/window"
 import {
@@ -59,8 +60,7 @@ import {
   Column,
   Prefs,
   defaults,
-  displayDate,
-  formatSize,
+  Language,
   labels,
   manualReview,
   refine,
@@ -100,22 +100,26 @@ import {
   ScanLine,
 } from "lucide-react"
 
-const nav = [
-  ["Applications", LayoutGrid],
-  ["Démarrage", Power],
-  ["Nettoyage", BrushCleaning],
-  ["Quarantaine", ArchiveRestore],
-  ["Historique", History],
-  ["Outils Windows", Wrench],
-  ["Réglages", Settings2],
-  ["Suivi d’installation", ScanLine],
-] as const
+function navigation(t: Translator) {
+  return [
+    [t("Applications", "Apps"), LayoutGrid],
+    [t("Démarrage", "Startup"), Power],
+    [t("Nettoyage", "Cleanup"), BrushCleaning],
+    [t("Quarantaine", "Quarantine"), ArchiveRestore],
+    [t("Historique", "History"), History],
+    [t("Outils Windows", "Windows tools"), Wrench],
+    [t("Réglages", "Settings"), Settings2],
+    [t("Suivi d’installation", "Installation tracking"), ScanLine],
+  ] as const
+}
 const watchPage = 7
-const watchLabels = {
-  start: "Relevé initial",
-  finish: "Comparaison en cours",
-  verify: "Vérification des ajouts",
-  cancel: "Arrêt du suivi",
+function progressLabels(t: Translator) {
+  return {
+    start: t("Relevé initial", "Taking initial snapshot"),
+    finish: t("Comparaison en cours", "Comparing snapshots"),
+    verify: t("Vérification des ajouts", "Checking additions"),
+    cancel: t("Arrêt du suivi", "Stopping tracking"),
+  }
 }
 const win = getCurrentWindow()
 type ScanRequest = {
@@ -146,41 +150,64 @@ type QueueItem = AppInfo & { receipt?: string }
 
 function readPrefs(): Prefs {
   try {
-    return preferenceData(localStorage.getItem("prefs"))
+    return preferenceData(localStorage.getItem("prefs"), navigator.language)
   } catch {
     return defaults
   }
 }
-const systemTools: [string, string, LucideIcon][] = [
-  ["settings", "Applications installées", AppWindow],
-  ["programs", "Programmes et fonctionnalités", Boxes],
-  ["components", "Fonctionnalités Windows", Package],
-  ["startup", "Applications au démarrage", Power],
-  ["manager", "Gestionnaire des tâches", Activity],
-  ["services", "Services", Settings2],
-  ["restore", "Protection du système", ShieldCheck],
-  ["storage", "Stockage", HardDrive],
-  ["disk", "Nettoyage de disque", BrushCleaning],
-  ["drivers", "Gestionnaire de périphériques", Cpu],
-  ["event", "Observateur d’événements", ClipboardList],
-  ["monitor", "Moniteur de ressources", Monitor],
-  ["info", "Informations système", Monitor],
-  ["partitions", "Gestion des disques", HardDrive],
-  ["optimize", "Optimiser les lecteurs", HardDriveDownload],
-  ["scheduler", "Planificateur de tâches", Clock3],
-  ["resources", "Analyseur de performances", ChartNoAxesCombined],
-  ["stability", "Moniteur de fiabilité", HeartPulse],
-  ["recovery", "Restauration du système", ArchiveRestore],
-  ["updates", "Historique des mises à jour", FileClock],
-  ["defaultapps", "Applications par défaut", Grid2X2],
-  ["fileoptions", "Options de l’Explorateur", FolderCog],
-]
-function App() {
+function windowsTools(t: Translator): [string, string, LucideIcon][] {
+  return [
+    ["settings", t("Applications installées", "Installed apps"), AppWindow],
+    ["programs", t("Programmes et fonctionnalités", "Programs and Features"), Boxes],
+    ["components", t("Fonctionnalités Windows", "Windows Features"), Package],
+    ["startup", t("Applications au démarrage", "Startup apps"), Power],
+    ["manager", t("Gestionnaire des tâches", "Task Manager"), Activity],
+    ["services", "Services", Settings2],
+    ["restore", t("Protection du système", "System Protection"), ShieldCheck],
+    ["storage", t("Stockage", "Storage"), HardDrive],
+    ["disk", t("Nettoyage de disque", "Disk Cleanup"), BrushCleaning],
+    ["drivers", t("Gestionnaire de périphériques", "Device Manager"), Cpu],
+    ["event", t("Observateur d’événements", "Event Viewer"), ClipboardList],
+    ["monitor", t("Moniteur de ressources", "Resource Monitor"), Monitor],
+    ["info", t("Informations système", "System Information"), Monitor],
+    ["partitions", t("Gestion des disques", "Disk Management"), HardDrive],
+    ["optimize", t("Optimiser les lecteurs", "Optimize Drives"), HardDriveDownload],
+    ["scheduler", t("Planificateur de tâches", "Task Scheduler"), Clock3],
+    ["resources", t("Analyseur de performances", "Performance Monitor"), ChartNoAxesCombined],
+    ["stability", t("Moniteur de fiabilité", "Reliability Monitor"), HeartPulse],
+    ["recovery", t("Restauration du système", "System Restore"), ArchiveRestore],
+    ["updates", t("Historique des mises à jour", "Update history"), FileClock],
+    ["defaultapps", t("Applications par défaut", "Default apps"), Grid2X2],
+    ["fileoptions", t("Options de l’Explorateur", "File Explorer Options"), FolderCog],
+  ]
+}
+function App({ initial }: { initial: Prefs }) {
+  const [pref, setPref] = useState(initial)
+  return (
+    <I18n.Provider value={locales[pref.language]}>
+      <Workspace
+        pref={pref}
+        settings={(change) => setPref((previous) => ({ ...previous, ...change }))}
+      />
+    </I18n.Provider>
+  )
+}
+
+function Workspace({
+  pref,
+  settings,
+}: {
+  pref: Prefs
+  settings: (change: Partial<Prefs>) => void
+}) {
   const [page, setPage] = useState(0),
-    [pref, setPref] = useState(readPrefs),
     [systemDark, setSystemDark] = useState(matchMedia("(prefers-color-scheme: dark)").matches)
+  const locale = useI18n()
+  const { t, term: localize, date: displayDate, size: formatSize } = locale
+  const nav = useMemo(() => navigation(t), [t])
+  const watchLabels = useMemo(() => progressLabels(t), [t])
+  const systemTools = useMemo(() => windowsTools(t), [t])
   const dark = pref.theme === "dark" || (pref.theme === "auto" && systemDark)
-  const settings = (change: Partial<Prefs>) => setPref((p) => ({ ...p, ...change }))
   const [catalog, setCatalog] = useState<AppInfo[]>([]),
     [loading, setLoading] = useState(true),
     [storeLoading, setStoreLoading] = useState(true),
@@ -204,10 +231,26 @@ function App() {
   const [popup, pop] = useState(""),
     [modal, show] = useState(""),
     [busy, setBusy] = useState(""),
-    [toast, notify] = useState(""),
+    [toast, setToast] = useState(""),
     [countdown, setCount] = useState(0)
+  const notify = (message: string) => setToast(localize(message))
+  const [switching, setSwitching] = useState(false)
+  async function switchLanguage(language: Language) {
+    if (pref.language === language || switching) return
+    setSwitching(true)
+    try {
+      await invoke("set_language", { language })
+      document.documentElement.lang = language
+      setToast("")
+      settings({ language })
+    } catch {
+      notify(t("Impossible de changer de langue.", "Couldn’t change language."))
+    } finally {
+      setSwitching(false)
+    }
+  }
   const interrupt =
-    busy === "Analyse en cours"
+    busy === t("Analyse en cours", "Scanning")
       ? "cancel_scan"
       : [watchLabels.start, watchLabels.finish, watchLabels.verify].includes(busy)
         ? "watch_cancel"
@@ -247,8 +290,9 @@ function App() {
         reverse,
         statusFilter,
         field,
+        pref.language,
       ),
-    [catalog, match, term, group, sort, reverse, statusFilter, field],
+    [catalog, match, term, group, sort, reverse, statusFilter, field, pref.language],
   )
   function checkApp(id: string, shift: boolean) {
     const start = shift ? anchor.current : ""
@@ -292,8 +336,8 @@ function App() {
   const copy = (v: string) =>
     navigator.clipboard
       .writeText(v)
-      .then(() => notify("Copié"))
-      .catch(() => notify("Copie indisponible"))
+      .then(() => notify(t("Copié", "Copied")))
+      .catch(() => notify(t("Copie indisponible", "Couldn’t copy to clipboard")))
   const tool = (id: string) => invoke("tool", { id }).catch((e) => notify(String(e)))
   async function work(
     label: string,
@@ -423,7 +467,7 @@ function App() {
           const report = await invoke<WatchReport>("watch_verify", { id: watch.report.id })
           setWatch({ report, active: null })
         } else if (action === "verify") {
-          throw "Rapport indisponible."
+          throw t("Rapport indisponible.", "Report unavailable.")
         } else {
           await invoke("watch_cancel")
           setWatch({ active: null, report: watch?.report ?? null })
@@ -448,7 +492,7 @@ function App() {
     try {
       localStorage.setItem("prefs", JSON.stringify(pref))
     } catch {
-      notify("Réglages non enregistrés.")
+      notify(t("Réglages non enregistrés.", "Couldn’t save settings."))
     }
   }, [pref])
   useEffect(() => {
@@ -574,7 +618,7 @@ function App() {
       }
       setCount(0)
     }
-    await work("Identification", async () => {
+    await work(t("Identification", "Identifying app"), async () => {
       const v = await invoke<{ path: string; ids: string[] } | null>("identify", {
         file,
         pointer,
@@ -616,19 +660,29 @@ function App() {
     markFiles([])
     setResultError("")
     return work(
-      "Analyse en cours",
+      t("Analyse en cours", "Scanning"),
       async () => {
         if (request.removed && !request.fields.receipt)
-          throw "Retrait non vérifié. Analyse indisponible."
+          throw t(
+            "Retrait non vérifié. Analyse indisponible.",
+            "Can’t scan because removal hasn’t been verified.",
+          )
         if (request.app) {
           const store = request.app.kind === "Store"
           if (request.removed && modal === "result" && !inventories.current.has(store))
             await refreshKind(store)
           else await refreshing.current.get(store)
           const current = inventories.current.get(store)
-          if (!current) throw "Inventaire indisponible. Actualisez la liste."
+          if (!current)
+            throw t(
+              "Inventaire indisponible. Actualisez la liste.",
+              "App list unavailable. Refresh and try again.",
+            )
           if (!scanMatchesInventory(request.app, current, !!request.removed))
-            throw "L’installation a changé. Vérifiez la liste des applications."
+            throw t(
+              "L’installation a changé. Vérifiez la liste des applications.",
+              "The installation changed. Check the app list.",
+            )
         }
         const { hits, incomplete } = await invoke<ScanReport>("scan", {
           id: null,
@@ -660,7 +714,7 @@ function App() {
         }
         setScan(null)
         if (request.removed) {
-          setResultError(request.title + " — " + message)
+          setResultError(request.title + " — " + localize(message))
           show("result")
         } else notify(message)
       },
@@ -697,15 +751,15 @@ function App() {
     })
   }
   function checkpoint() {
-    return work("Création du point de restauration", async () => {
+    return work(t("Création du point de restauration", "Creating restore point"), async () => {
       await invoke("checkpoint")
-      notify("Point de restauration vérifié.")
+      notify(t("Point de restauration vérifié.", "Restore point verified."))
     })
   }
   function ask(items: AppInfo[]) {
     if (!items.length) return
     if (items.some((a) => refreshing.current.has(a.kind === "Store"))) {
-      notify("Actualisation en cours.")
+      notify(t("Actualisation en cours.", "Refreshing."))
       return
     }
     setPoint(pref.checkpoint)
@@ -719,12 +773,15 @@ function App() {
     stopAfterCurrent.current = false
     show("")
     if (withPoint) {
-      setBusy("Création du point de restauration")
+      setBusy(t("Création du point de restauration", "Creating restore point"))
       try {
         await invoke("checkpoint")
       } catch (e) {
         setBusy("")
-        setStatus([String(e), "Aucune désinstallation lancée."])
+        setStatus([
+          localize(String(e)),
+          t("Aucune désinstallation lancée.", "No uninstallers started."),
+        ])
         show("blocked")
         return
       }
@@ -744,7 +801,10 @@ function App() {
           !current ||
           !scanMatchesInventory(a, current, false)
         )
-          throw "L’installation a changé. Vérifiez la liste des applications."
+          throw t(
+            "L’installation a changé. Vérifiez la liste des applications.",
+            "The installation changed. Check the app list.",
+          )
         attempted.add(store)
         const { gone, restart, receipt } = await invoke<{
           gone: boolean
@@ -754,19 +814,28 @@ function App() {
           id: a.id,
         })
         const message = gone
-          ? "Entrée retirée de Windows."
-          : "Toujours répertoriée dans Windows."
-        report.push(a.name + " — " + message + (restart ? " Redémarrage demandé." : ""))
+          ? t("Entrée retirée de Windows.", "Removed from the Windows app list.")
+          : t("Toujours répertoriée dans Windows.", "Still listed in Windows.")
+        report.push(
+          a.name +
+            " — " +
+            message +
+            (restart ? t(" Redémarrage demandé.", " Restart requested.") : ""),
+        )
         if (gone && !restart) {
           if (receipt?.trim()) removed.push({ ...a, receipt })
           else
             report.push(
-              a.name + " — Analyse indisponible. Référence de désinstallation manquante.",
+              a.name +
+                t(
+                  " — Analyse indisponible. Référence de désinstallation manquante.",
+                  " — Can’t scan without an uninstall record.",
+                ),
             )
         }
         interrupted = restart || !gone || stopAfterCurrent.current
       } catch (e) {
-        report.push(a.name + " — " + String(e))
+        report.push(a.name + " — " + localize(String(e)))
         interrupted = true
       }
       if (interrupted) {
@@ -774,14 +843,14 @@ function App() {
         if (left > 0)
           report.push(
             left === 1
-              ? "Une désinstallation non lancée."
-              : left + " désinstallations non lancées.",
+              ? t("Une désinstallation non lancée.", "One uninstall skipped.")
+              : left + t(" désinstallations non lancées.", " uninstalls skipped."),
           )
         break
       }
     }
     setCanStop(false)
-    setBusy("Actualisation")
+    setBusy(t("Actualisation", "Refreshing"))
     await Promise.all(Array.from(attempted, refreshKind))
     setBatch([])
     select("")
@@ -794,32 +863,44 @@ function App() {
     } else show("result")
   }
   function change(restore: boolean, marked: Finding[], recycle = false) {
-    work(recycle ? "Corbeille" : restore ? "Restauration" : "Mise en quarantaine", async () => {
-      const result = await invoke<{ done: string[]; errors: string[] }>("change_files", {
-        ids: marked.map((a) => a.id),
-        restore,
-        recycle,
-      })
-      if (marked.some((a) => a.category === "Registre") && result.done.length) refresh()
-      if (restore) aux(3)
-      else
-        setScan(
-          (old) => old && { ...old, hits: old.hits.filter((x) => !result.done.includes(x.id)) },
-        )
-      markFiles([])
-      if (result.done.length)
-        notify(
-          result.done.length +
-            " " +
-            (result.done.length === 1 ? "élément" : "éléments") +
-            " · " +
-            (recycle ? "Corbeille" : restore ? "Restauration terminée" : "En quarantaine"),
-        )
-      if (result.errors.length) {
-        setFileErrors(result.errors)
-        show("errors")
-      }
-    })
+    work(
+      recycle
+        ? t("Corbeille", "Recycle Bin")
+        : restore
+          ? t("Restauration", "Restoring")
+          : t("Mise en quarantaine", "Moving to quarantine"),
+      async () => {
+        const result = await invoke<{ done: string[]; errors: string[] }>("change_files", {
+          ids: marked.map((a) => a.id),
+          restore,
+          recycle,
+        })
+        if (marked.some((a) => a.category === "Registre") && result.done.length) refresh()
+        if (restore) aux(3)
+        else
+          setScan(
+            (old) =>
+              old && { ...old, hits: old.hits.filter((x) => !result.done.includes(x.id)) },
+          )
+        markFiles([])
+        if (result.done.length)
+          notify(
+            result.done.length +
+              " " +
+              (result.done.length === 1 ? t("élément", "item") : t("éléments", "items")) +
+              " · " +
+              (recycle
+                ? t("Corbeille", "Recycle Bin")
+                : restore
+                  ? t("Restauration terminée", "Restored")
+                  : t("En quarantaine", "Quarantined")),
+          )
+        if (result.errors.length) {
+          setFileErrors(result.errors.map(localize))
+          show("errors")
+        }
+      },
+    )
   }
   function menu(id: string, trigger: ReactNode, children: ReactNode) {
     return (
@@ -834,13 +915,13 @@ function App() {
     const columns = (Object.keys(labels) as Column[]).filter((k) => pref.columns[k])
     return menu(
       "report",
-      <Btn title="Exporter la liste" icon={Download} action={() => {}} />,
+      <Btn title={t("Exporter la liste", "Export list")} icon={Download} action={() => {}} />,
       <>
         {["csv", "html", "txt"].map((format, i) => (
           <button
             key={format}
             onClick={() =>
-              work("Export", async () => {
+              work(t("Export", "Exporting"), async () => {
                 const message = await invoke<string>("export_list", {
                   ids,
                   format,
@@ -851,7 +932,13 @@ function App() {
               })
             }
           >
-            {["Tableur (.csv)", "Page web (.html)", "Texte (.txt)"][i]}
+            {
+              [
+                t("Tableur (.csv)", "Spreadsheet (.csv)"),
+                t("Page web (.html)", "Web page (.html)"),
+                t("Texte (.txt)", "Text (.txt)"),
+              ][i]
+            }
           </button>
         ))}
       </>,
@@ -876,7 +963,13 @@ function App() {
   const available = shown.filter((a) => !a.protected)
   const chosen = available.filter((a) => batch.includes(a.id))
   const chooseAll = available.length > 0 && chosen.length === available.length
-  const pageTitle = currentScan?.title ?? nav[page][0]
+  const pageTitle = currentScan
+    ? currentScan.app || currentScan.fields.query
+      ? currentScan.title
+      : localize(currentScan.title)
+    : nav[page][0]
+  const columnTitle = (k: Column) =>
+    k === "when" ? t("Installation", "Installed") : localize(labels[k])
   return (
     <div
       id="shell"
@@ -890,7 +983,7 @@ function App() {
         if (!(e.target instanceof HTMLInputElement)) e.preventDefault()
       }}
     >
-      <aside inert={!!busy || countdown > 0}>
+      <aside inert={!!busy || countdown > 0 || switching}>
         <div className="brand" data-tauri-drag-region>
           <img alt="" src={mark} />
           Plume
@@ -899,13 +992,17 @@ function App() {
           {[0, watchPage, 1, 2, 3, 4, 5].map((i) => {
             const [name, Icon] = nav[i]
             return (
-              <React.Fragment key={name}>
+              <React.Fragment key={i}>
                 {i === 3 && <hr />}
                 <button className={page === i ? "current" : ""} onClick={() => go(i)}>
                   <Icon />
-                  {i === watchPage ? "Suivi" : name}
+                  {i === watchPage ? t("Suivi", "Tracking") : name}
                   {i === watchPage && watch?.active && (
-                    <span className="watchDot" role="img" aria-label="Suivi en cours" />
+                    <span
+                      className="watchDot"
+                      role="img"
+                      aria-label={t("Suivi en cours", "Tracking in progress")}
+                    />
                   )}
                 </button>
               </React.Fragment>
@@ -915,10 +1012,10 @@ function App() {
         <div className="asidefoot">
           <button className={page === 6 ? "current" : ""} onClick={() => go(6)}>
             <Settings2 />
-            Réglages
+            {t("Réglages", "Settings")}
           </button>
           <Btn
-            title={dark ? "Thème clair" : "Thème sombre"}
+            title={dark ? t("Thème clair", "Light theme") : t("Thème sombre", "Dark theme")}
             action={() => settings({ theme: dark ? "light" : "dark" })}
             icon={dark ? Sun : Moon}
             style="flat"
@@ -933,36 +1030,45 @@ function App() {
         >
           <button
             aria-pressed={pin}
-            title={pin ? "Détacher la fenêtre" : "Toujours au premier plan"}
+            title={
+              pin
+                ? t("Détacher la fenêtre", "Unpin window")
+                : t("Toujours au premier plan", "Always on top")
+            }
             onClick={async () => {
               try {
                 await win.setAlwaysOnTop(!pin)
                 setPin(!pin)
               } catch {
-                notify("Épinglage indisponible.")
+                notify(t("Épinglage indisponible.", "Couldn’t pin window."))
               }
             }}
           >
             {pin ? <PinOff /> : <Pin />}
           </button>
-          <button title="Réduire" onClick={() => win.minimize()}>
+          <button title={t("Réduire", "Minimize")} onClick={() => win.minimize()}>
             <Minus />
           </button>
-          <button title="Agrandir ou restaurer" onClick={() => win.toggleMaximize()}>
+          <button
+            title={t("Agrandir ou restaurer", "Maximize or restore")}
+            onClick={() => win.toggleMaximize()}
+          >
             <Square />
           </button>
-          <button title="Fermer Plume" onClick={() => win.close()}>
+          <button title={t("Fermer Plume", "Close Plume")} onClick={() => win.close()}>
             <X />
           </button>
         </div>
         <div className="heading row">
-          {currentScan && <Btn icon={ArrowLeft} title="Retour" action={closeScan} />}
+          {currentScan && (
+            <Btn icon={ArrowLeft} title={t("Retour", "Back")} action={closeScan} />
+          )}
           {currentScan?.removed ? (
             <div className="removedTitle">
               <h1 title={pageTitle}>{pageTitle}</h1>
               <small role="status">
                 <Check />
-                Entrée retirée de Windows
+                {t("Entrée retirée de Windows", "Removed from the Windows app list")}
               </small>
             </div>
           ) : (
@@ -973,19 +1079,19 @@ function App() {
             <div className="row scanControls">
               {(currentScan.app || currentScan.fields.query) && (
                 <select
-                  aria-label="Mode de recherche"
+                  aria-label={t("Mode de recherche", "Scan mode")}
                   value={currentScan.mode}
                   onChange={(e) => loadScan({ ...currentScan, mode: e.target.value as Mode })}
                 >
-                  <option value="standard">Recherche ciblée</option>
-                  <option value="deep">Recherche approfondie</option>
+                  <option value="standard">{t("Recherche ciblée", "Targeted scan")}</option>
+                  <option value="deep">{t("Recherche approfondie", "Deep scan")}</option>
                   {(currentScan.allowManual || currentScan.fields.query) && (
-                    <option value="force">Retrait manuel</option>
+                    <option value="force">{t("Retrait manuel", "Manual removal")}</option>
                   )}
                 </select>
               )}
               <Btn
-                title="Réanalyser · F5"
+                title={t("Réanalyser · F5", "Scan again · F5")}
                 icon={RefreshCw}
                 action={() => loadScan(currentScan)}
               />
@@ -996,15 +1102,18 @@ function App() {
               {menu(
                 "identify",
                 <Btn
-                  label="Identifier"
+                  label={t("Identifier", "Identify")}
                   icon={Crosshair}
-                  title="Identifier une application"
+                  title={t("Identifier une application", "Identify an app")}
                   action={() => {}}
                 />,
                 <>
                   <button
                     className="dragTarget"
-                    title="Maintenez la cible et relâchez-la sur une fenêtre"
+                    title={t(
+                      "Maintenez la cible et relâchez-la sur une fenêtre",
+                      "Drag the target onto a window and release",
+                    )}
                     onPointerDown={(e) => {
                       if (e.button === 0) e.currentTarget.setPointerCapture(e.pointerId)
                     }}
@@ -1021,15 +1130,15 @@ function App() {
                     }}
                   >
                     <MousePointer2 />
-                    Glisser sur une fenêtre
+                    {t("Glisser sur une fenêtre", "Drag onto a window")}
                   </button>
                   <button onClick={() => identify(false)}>
                     <Crosshair />
-                    Cibler une fenêtre
+                    {t("Cibler une fenêtre", "Select a window")}
                   </button>
                   <button onClick={() => identify(true)}>
                     <FileSearch />
-                    Choisir un fichier .exe
+                    {t("Choisir un fichier .exe", "Choose an .exe file")}
                   </button>
                 </>,
               )}
@@ -1041,17 +1150,21 @@ function App() {
           )}
           {page === 1 && (
             <Btn
-              title="Ouvrir le dossier de démarrage"
+              title={t("Ouvrir le dossier de démarrage", "Open startup folder")}
               icon={FolderOpen}
               action={() => tool("startupFolder")}
             />
           )}
           {page === 3 && (
-            <Btn title="Ouvrir le dossier" icon={FolderOpen} action={() => tool("vault")} />
+            <Btn
+              title={t("Ouvrir le dossier", "Open folder")}
+              icon={FolderOpen}
+              action={() => tool("vault")}
+            />
           )}
           {[0, 1, 3, 4].includes(page) && (
             <Btn
-              title="Actualiser · F5"
+              title={t("Actualiser · F5", "Refresh · F5")}
               style={page === 0 && (loading || storeLoading) ? "rotating" : ""}
               icon={RefreshCw}
               action={() => (page === 0 ? refresh() : aux(page))}
@@ -1068,16 +1181,20 @@ function App() {
                   setBatch([])
                   select("")
                 }}
-                hint={field === "all" ? "Rechercher une application" : "Rechercher"}
+                hint={
+                  field === "all"
+                    ? t("Rechercher une application", "Search apps")
+                    : t("Rechercher", "Search")
+                }
                 leading={menu(
                   "field",
                   <button
                     className="searchField"
-                    title="Champ de recherche"
-                    aria-label="Champ de recherche"
+                    title={t("Champ de recherche", "Search field")}
+                    aria-label={t("Champ de recherche", "Search field")}
                     aria-expanded={popup === "field"}
                   >
-                    {field === "all" ? <Search /> : searchFields[field]}
+                    {field === "all" ? <Search /> : localize(searchFields[field])}
                     <ChevronDown />
                   </button>,
                   (Object.keys(searchFields) as SearchField[]).map((key) => (
@@ -1093,32 +1210,38 @@ function App() {
                       }}
                     >
                       <Check style={{ opacity: field === key ? 1 : 0 }} />
-                      {searchFields[key]}
+                      {localize(searchFields[key])}
                     </button>
                   )),
                 )}
               />
               <i />
               <div className="seg">
-                {["Toutes", "Classiques", "Microsoft Store"].map((n, i) => (
-                  <button
-                    key={i}
-                    aria-pressed={group === i}
-                    className={group === i ? "on" : ""}
-                    onClick={() => {
-                      setGroup(i)
-                      setBatch([])
-                      select("")
-                    }}
-                  >
-                    {n}
-                    {i === 2 && storeLoading && <LoaderCircle className="spin" />}
-                  </button>
-                ))}
+                {[t("Toutes", "All"), t("Classiques", "Desktop"), "Microsoft Store"].map(
+                  (n, i) => (
+                    <button
+                      key={i}
+                      aria-pressed={group === i}
+                      className={group === i ? "on" : ""}
+                      onClick={() => {
+                        setGroup(i)
+                        setBatch([])
+                        select("")
+                      }}
+                    >
+                      {n}
+                      {i === 2 && storeLoading && <LoaderCircle className="spin" />}
+                    </button>
+                  ),
+                )}
               </div>
               {menu(
                 "status",
-                <Btn title="Filtrer par état" icon={ListFilter} action={() => {}} />,
+                <Btn
+                  title={t("Filtrer par état", "Filter by status")}
+                  icon={ListFilter}
+                  action={() => {}}
+                />,
                 (Object.keys(statusLabels) as AppStatus[]).map((state) => (
                   <button
                     key={state}
@@ -1131,18 +1254,22 @@ function App() {
                     }}
                   >
                     <Check style={{ opacity: statusFilter === state ? 1 : 0 }} />
-                    {statusLabels[state]}
+                    {localize(statusLabels[state])}
                   </button>
                 )),
               )}
               <Btn
-                title={pref.layout === "grid" ? "Vue liste" : "Vue mosaïque"}
+                title={
+                  pref.layout === "grid"
+                    ? t("Vue liste", "List view")
+                    : t("Vue mosaïque", "Grid view")
+                }
                 icon={pref.layout === "grid" ? List : Grid2X2}
                 action={() => settings({ layout: pref.layout === "grid" ? "list" : "grid" })}
               />
               {menu(
                 "cols",
-                <Btn title="Colonnes" icon={Columns3} action={() => {}} />,
+                <Btn title={t("Colonnes", "Columns")} icon={Columns3} action={() => {}} />,
                 <>
                   {(Object.keys(labels) as Column[]).slice(1).map((k) => (
                     <button
@@ -1152,13 +1279,13 @@ function App() {
                       }
                     >
                       <Check style={{ opacity: pref.columns[k] ? 1 : 0 }} />
-                      {labels[k]}
+                      {columnTitle(k)}
                     </button>
                   ))}
                   <hr />
                   <button onClick={() => settings({ dense: !pref.dense })}>
                     <Check style={{ opacity: pref.dense ? 1 : 0 }} />
-                    Vue compacte
+                    {t("Vue compacte", "Compact view")}
                   </button>
                 </>,
               )}
@@ -1166,10 +1293,10 @@ function App() {
             {statusFilter !== "all" && (
               <div className="strip row">
                 <ListFilter />
-                {statusLabels[statusFilter]}
+                {localize(statusLabels[statusFilter])}
                 <i />
                 <Btn
-                  title="Retirer le filtre"
+                  title={t("Retirer le filtre", "Clear filter")}
                   icon={X}
                   action={() => {
                     filterStatus("all")
@@ -1186,15 +1313,18 @@ function App() {
                   {match.path}
                 </span>
                 <i />
-                <Btn label="Tout afficher" action={resetTerms} style="flat" />
+                <Btn label={t("Tout afficher", "Show all")} action={resetTerms} style="flat" />
               </div>
             )}
             {storeError && (
               <div className="strip row">
                 <TriangleAlert />
-                Inventaire Microsoft Store indisponible
+                {t(
+                  "Inventaire Microsoft Store indisponible",
+                  "Microsoft Store app list unavailable",
+                )}
                 <i />
-                <Btn label="Réessayer" action={refresh} style="flat" />
+                <Btn label={t("Réessayer", "Retry")} action={refresh} style="flat" />
               </div>
             )}
             <section
@@ -1207,7 +1337,10 @@ function App() {
               <div className="sheet">
                 <div style={rowsStyle} className="grid head">
                   <CheckBox
-                    label="Sélectionner les applications désinstallables"
+                    label={t(
+                      "Sélectionner les applications désinstallables",
+                      "Select all removable apps",
+                    )}
                     checked={chooseAll}
                     set={() => {
                       anchor.current = ""
@@ -1219,9 +1352,13 @@ function App() {
                       className={k}
                       key={k}
                       onClick={() => flip(k)}
-                      title={k === "bytes" ? "Taille déclarée par l’éditeur" : labels[k]}
+                      title={
+                        k === "bytes"
+                          ? t("Taille déclarée par l’éditeur", "Size reported by the publisher")
+                          : columnTitle(k)
+                      }
                     >
-                      {labels[k]}
+                      {columnTitle(k)}
                       {sort === k && (reverse ? <ArrowDown /> : <ArrowUp />)}
                     </button>
                   ))}
@@ -1230,12 +1367,12 @@ function App() {
                   {!shown.length ? (
                     <Empty icon={loading || storeLoading ? LoaderCircle : Search}>
                       {loading || storeLoading
-                        ? "Lecture de Windows…"
+                        ? t("Lecture de Windows…", "Reading app list…")
                         : match
-                          ? "Aucune installation associée"
-                          : "Aucune application trouvée"}
+                          ? t("Aucune installation associée", "No matching installation")
+                          : t("Aucune application trouvée", "No apps found")}
                       {!loading && !storeLoading && (
-                        <Btn label="Réinitialiser" action={resetTerms} />
+                        <Btn label={t("Réinitialiser", "Reset")} action={resetTerms} />
                       )}
                     </Empty>
                   ) : (
@@ -1266,13 +1403,17 @@ function App() {
                         {!a.protected ? (
                           <CheckBox
                             checked={batch.includes(a.id)}
-                            label={"Sélectionner " + a.name}
+                            label={t("Sélectionner ", "Select ") + a.name}
                             set={(shift) => checkApp(a.id, shift)}
                           />
                         ) : (
                           <span
                             className="locked"
-                            title={a.missing ? "Désinstalleur introuvable" : "Géré par Windows"}
+                            title={
+                              a.missing
+                                ? t("Désinstalleur introuvable", "Uninstaller not found")
+                                : t("Géré par Windows", "Managed by Windows")
+                            }
                           >
                             {a.missing ? <TriangleAlert /> : <ShieldCheck />}
                           </span>
@@ -1286,7 +1427,7 @@ function App() {
                                   className="entryHit ellipsis"
                                   title={a.name}
                                   aria-pressed={a.id === active?.id}
-                                  aria-label={"Détails de " + a.name}
+                                  aria-label={t("Détails de ", "Details for ") + a.name}
                                   aria-haspopup="menu"
                                   onKeyDown={(e) => {
                                     if (
@@ -1370,19 +1511,25 @@ function App() {
                           setBatch([])
                         }}
                       >
-                        {chosen.length} sélectionnée{chosen.length > 1 ? "s" : ""} <X />
+                        {locale.number(chosen.length)}{" "}
+                        {t(chosen.length > 1 ? "sélectionnées" : "sélectionnée", "selected")}{" "}
+                        <X />
                       </button>
                       <i />
                       <Btn
                         style="danger"
-                        label="Désinstaller"
+                        label={t("Désinstaller", "Uninstall")}
                         icon={Trash2}
                         action={() => ask(chosen)}
                       />
                     </>
                   ) : (
                     <span>
-                      {shown.length} application{shown.length === 1 ? "" : "s"}
+                      {locale.number(shown.length)}{" "}
+                      {t(
+                        shown.length === 1 ? "application" : "applications",
+                        shown.length === 1 ? "app" : "apps",
+                      )}
                     </span>
                   )}
                 </div>
@@ -1407,10 +1554,14 @@ function App() {
         {page === 1 && (
           <>
             <div className="filters row">
-              <SearchBox term={filter} set={setFilter} hint="Rechercher au démarrage" />
+              <SearchBox
+                term={filter}
+                set={setFilter}
+                hint={t("Rechercher au démarrage", "Search startup items")}
+              />
               <i />
               <Btn
-                label="Paramètres Windows"
+                label={t("Paramètres Windows", "Windows settings")}
                 icon={ExternalLink}
                 action={() => tool("startup")}
               />
@@ -1429,15 +1580,17 @@ function App() {
                         {a.command}
                       </small>
                     </div>
-                    <span className="muted">{a.scope}</span>
+                    <span className="muted">{localize(a.scope)}</span>
                     {(a.parked || a.blocked) && (
                       <span className="note">
-                        {a.parked ? "Suspendu" : "Désactivé dans Windows"}
+                        {a.parked
+                          ? t("Suspendu", "Paused")
+                          : t("Désactivé dans Windows", "Disabled in Windows")}
                       </span>
                     )}
                     {a.command && (
                       <Btn
-                        title="Copier la commande"
+                        title={t("Copier la commande", "Copy command")}
                         icon={Copy}
                         style="flat tiny"
                         action={() => copy(a.command)}
@@ -1445,10 +1598,10 @@ function App() {
                     )}
                     {a.writable ? (
                       <Switch
-                        label={"Démarrage de " + a.name}
+                        label={t("Démarrage de ", "Run at startup · ") + a.name}
                         enabled={!a.parked}
                         set={() =>
-                          work("Démarrage", async () => {
+                          work(t("Démarrage", "Startup"), async () => {
                             await invoke("startup_toggle", { id: a.id, command: a.command })
                             aux(1)
                           })
@@ -1456,7 +1609,7 @@ function App() {
                       />
                     ) : (
                       <Btn
-                        title="Gérer dans Windows"
+                        title={t("Gérer dans Windows", "Manage in Windows")}
                         icon={ArrowUpRight}
                         action={() => tool("startup")}
                       />
@@ -1474,9 +1627,13 @@ function App() {
                         {a.path}
                       </small>
                     </div>
-                    <span className="muted">{a.scope}</span>
-                    <span className="note">Raccourci</span>
-                    <Btn title="Copier le chemin" icon={Copy} action={() => copy(a.path)} />
+                    <span className="muted">{localize(a.scope)}</span>
+                    <span className="note">{t("Raccourci", "Shortcut")}</span>
+                    <Btn
+                      title={t("Copier le chemin", "Copy path")}
+                      icon={Copy}
+                      action={() => copy(a.path)}
+                    />
                   </div>
                 ))}
               {!shortcuts.some((a) =>
@@ -1484,7 +1641,11 @@ function App() {
               ) &&
                 !starts.some((a) =>
                   normalize(a.name + " " + a.command).includes(normalize(filter)),
-                ) && <Empty icon={Power}>Aucune entrée correspondante</Empty>}
+                ) && (
+                  <Empty icon={Power}>
+                    {t("Aucune entrée correspondante", "No matching entries")}
+                  </Empty>
+                )}
             </div>
           </>
         )}
@@ -1506,7 +1667,9 @@ function App() {
             level={pref.mode}
           />
         )}
-        {currentScan && scan?.error && <Empty icon={TriangleAlert}>{scan.error}</Empty>}
+        {currentScan && scan?.error && (
+          <Empty icon={TriangleAlert}>{localize(scan.error)}</Empty>
+        )}
         {((currentScan && !scan?.error) || page === 3) && (
           <Findings
             key={page + "-" + scan?.revision}
@@ -1532,20 +1695,26 @@ function App() {
                   <History />
                   <div className="flex">
                     <b className="ellipsis">{l.name}</b>
-                    <small>{l.action}</small>
+                    <small>{localize(l.action)}</small>
                   </div>
-                  <span className="muted">{l.date}</span>
+                  <span className="muted">{displayDate(l.date)}</span>
                 </div>
               ))
             ) : (
-              <Empty icon={History}>Aucune opération enregistrée</Empty>
+              <Empty icon={History}>
+                {t("Aucune opération enregistrée", "No activity yet")}
+              </Empty>
             )}
           </div>
         )}
         {page === 5 && (
           <div className="generic scroll">
             <div className="toolSearch">
-              <SearchBox term={filter} set={setFilter} hint="Rechercher un outil" />
+              <SearchBox
+                term={filter}
+                set={setFilter}
+                hint={t("Rechercher un outil", "Search tools")}
+              />
             </div>
             <div className="tools">
               {systemTools
@@ -1564,7 +1733,25 @@ function App() {
         {page === 6 && (
           <div className="generic scroll settings">
             <div className="item">
-              <b>Apparence</b>
+              <b id="language-label">{t("Langue", "Language")}</b>
+              <i />
+              <div className="seg" role="group" aria-labelledby="language-label">
+                {(["fr", "en"] as const).map((language) => (
+                  <button
+                    key={language}
+                    lang={language}
+                    aria-pressed={pref.language === language}
+                    className={pref.language === language ? "on" : ""}
+                    disabled={switching}
+                    onClick={() => void switchLanguage(language)}
+                  >
+                    {language === "fr" ? "Français" : "English"}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="item">
+              <b>{t("Apparence", "Appearance")}</b>
               <i />
               <div className="seg">
                 {(["auto", "light", "dark"] as const).map((theme, i) => (
@@ -1574,31 +1761,39 @@ function App() {
                     className={pref.theme === theme ? "on" : ""}
                     onClick={() => settings({ theme })}
                   >
-                    {["Système", "Clair", "Sombre"][i]}
+                    {[t("Système", "System"), t("Clair", "Light"), t("Sombre", "Dark")][i]}
                   </button>
                 ))}
               </div>
             </div>
             <div className="item">
-              <b>Vue compacte</b>
+              <b>{t("Vue compacte", "Compact view")}</b>
               <i />
               <Switch
-                label="Vue compacte"
+                label={t("Vue compacte", "Compact view")}
                 enabled={pref.dense}
                 set={() => settings({ dense: !pref.dense })}
               />
             </div>
             <div className="item">
-              <b>Point de restauration avant chaque lot</b>
+              <b>
+                {t(
+                  "Point de restauration avant chaque lot",
+                  "Create a restore point before each batch",
+                )}
+              </b>
               <i />
               <Switch
-                label="Point de restauration avant chaque lot"
+                label={t(
+                  "Point de restauration avant chaque lot",
+                  "Create a restore point before each batch",
+                )}
                 enabled={pref.checkpoint}
                 set={() => settings({ checkpoint: !pref.checkpoint })}
               />
             </div>
             <div className="item">
-              <b>Recherche de résidus</b>
+              <b>{t("Recherche de résidus", "Leftover scan")}</b>
               <i />
               <div className="seg">
                 {(["standard", "deep"] as const).map((m) => (
@@ -1608,20 +1803,34 @@ function App() {
                     className={pref.mode === m ? "on" : ""}
                     onClick={() => settings({ mode: m })}
                   >
-                    {m === "standard" ? "Ciblée" : "Approfondie"}
+                    {m === "standard" ? t("Ciblée", "Targeted") : t("Approfondie", "Deep")}
                   </button>
                 ))}
               </div>
             </div>
             <div
               className="item"
-              title="Recherche les résidus après le retrait d’une seule application."
+              title={t(
+                "Recherche les résidus après le retrait d’une seule application.",
+                "Scan for leftovers after uninstalling a single app.",
+              )}
             >
-              <b>Analyse automatique après désinstallation</b>
+              <b>
+                {t(
+                  "Analyse automatique après désinstallation",
+                  "Scan automatically after uninstall",
+                )}
+              </b>
               <i />
               <Switch
-                label="Analyse automatique après désinstallation"
-                description="Pour une seule application à la fois."
+                label={t(
+                  "Analyse automatique après désinstallation",
+                  "Scan automatically after uninstall",
+                )}
+                description={t(
+                  "Pour une seule application à la fois.",
+                  "Only when uninstalling one app at a time.",
+                )}
                 enabled={pref.after}
                 set={() => settings({ after: !pref.after })}
               />
@@ -1629,16 +1838,20 @@ function App() {
             <div className="item">
               <b>Exclusions{pref.ignored.length > 0 && ` (${pref.ignored.length})`}</b>
               <i />
-              <Btn label="Gérer" action={() => show("exclusions")} />
+              <Btn label={t("Gérer", "Manage")} action={() => show("exclusions")} />
             </div>
             <div className="item">
-              <b>Données locales</b>
+              <b>{t("Données locales", "Local data")}</b>
               <i />
-              <Btn icon={FolderOpen} label="Ouvrir le dossier" action={() => tool("data")} />
+              <Btn
+                icon={FolderOpen}
+                label={t("Ouvrir le dossier", "Open folder")}
+                action={() => tool("data")}
+              />
             </div>
             <button type="button" className="item info" onClick={() => show("about")}>
               <img src={mark} width="21" alt="" />
-              À propos
+              {t("À propos", "About")}
               <i />
               <ChevronRight />
             </button>
@@ -1670,7 +1883,7 @@ function App() {
         >
           <button role="menuitem" onClick={() => select(context.app.id)}>
             <AppWindow />
-            Afficher les détails
+            {t("Afficher les détails", "Show details")}
           </button>
           {context.app.location && (
             <button
@@ -1680,7 +1893,7 @@ function App() {
               }
             >
               <FolderOpen />
-              Ouvrir le dossier
+              {t("Ouvrir le dossier", "Open folder")}
             </button>
           )}
           <button
@@ -1688,40 +1901,40 @@ function App() {
             onClick={() => copy(context.app.name + " " + context.app.version)}
           >
             <Copy />
-            Copier le nom et la version
+            {t("Copier le nom et la version", "Copy name and version")}
           </button>
           {context.app.key && (
             <button
               role="menuitem"
               onClick={() =>
-                work("Sauvegarde", async () =>
+                work(t("Sauvegarde", "Backing up"), async () =>
                   notify(await invoke<string>("export_application", { id: context.app.id })),
                 )
               }
             >
               <Download />
-              Exporter la clé .reg
+              {t("Exporter la clé .reg", "Export registry key (.reg)")}
             </button>
           )}
           <hr />
           <button role="menuitem" onClick={() => analyze(context.app, "deep")}>
             <FolderSearch />
-            Recherche approfondie
+            {t("Recherche approfondie", "Deep scan")}
           </button>
           {!context.app.protected && (
             <button role="menuitem" onClick={() => ask([context.app])}>
               <Trash2 />
-              Désinstaller…
+              {t("Désinstaller…", "Uninstall…")}
             </button>
           )}
         </div>
       )}
       {modal === "about" && (
-        <Dialog title="À propos" close={() => show("")}>
+        <Dialog title={t("À propos", "About")} close={() => show("")}>
           <div className="row aboutPlume">
             <img src={mark} width="44" alt="" />
             <div>
-              <b>Plume 0.6.0</b>
+              <b>Plume 0.7.0</b>
               <small>Windows x64 · MIT</small>
             </div>
           </div>
@@ -1731,8 +1944,8 @@ function App() {
         <Dialog
           title={
             queue.length === 1
-              ? "Désinstaller cette application ?"
-              : "Désinstaller ces applications ?"
+              ? t("Désinstaller cette application ?", "Uninstall this app?")
+              : t("Désinstaller ces applications ?", "Uninstall these apps?")
           }
           close={() => show("")}
         >
@@ -1740,7 +1953,7 @@ function App() {
             className="dialogList"
             tabIndex={0}
             role="group"
-            aria-label="Applications sélectionnées"
+            aria-label={t("Applications sélectionnées", "Selected apps")}
           >
             {queue.map((a) => (
               <div key={a.id} className="item">
@@ -1756,34 +1969,41 @@ function App() {
           </div>
           {notes.map(({ id, text, label }) => (
             <div key={id} className="uninstallNote" role="note">
-              <span>{text}</span>{" "}
+              <span>{localize(text)}</span>{" "}
               <button className="link" onClick={() => tool(id)}>
-                {label}
+                {localize(label)}
                 <ArrowUpRight aria-hidden="true" />
               </button>
             </div>
           ))}
           <p>
-            {queue.length > 1 && "Confirmez chaque désinstallation séparément. "}
-            Le désinstalleur peut effacer des données hors quarantaine.
+            {queue.length > 1 &&
+              t(
+                "Confirmez chaque désinstallation séparément. ",
+                "Confirm each uninstall separately. ",
+              )}
+            {t(
+              "Le désinstalleur peut effacer des données hors quarantaine.",
+              "The uninstaller can delete data outside quarantine.",
+            )}
           </p>
           <label className="row pointRow">
             <CheckBox
               checked={withPoint}
               set={() => setPoint(!withPoint)}
-              label="Créer un point de restauration"
+              label={t("Créer un point de restauration", "Create a restore point")}
             />
-            Créer un point de restauration
+            {t("Créer un point de restauration", "Create a restore point")}
           </label>
           <button className="link" onClick={() => tool("restore")}>
             <ShieldCheck />
-            Protection du système
+            {t("Protection du système", "System Protection")}
             <ArrowUpRight />
           </button>
           <div className="row footer">
             <i />
-            <Btn label="Annuler" action={() => show("")} />
-            <Btn label="Continuer" style="danger" action={remove} />
+            <Btn label={t("Annuler", "Cancel")} action={() => show("")} />
+            <Btn label={t("Continuer", "Continue")} style="danger" action={remove} />
           </div>
         </Dialog>
       )}
@@ -1791,14 +2011,19 @@ function App() {
         <Dialog
           title={
             modal === "blocked"
-              ? "Point de restauration indisponible"
+              ? t("Point de restauration indisponible", "Restore point unavailable")
               : modal === "errors"
-                ? "Éléments non déplacés"
-                : "Résultat"
+                ? t("Éléments non déplacés", "Items that couldn’t be moved")
+                : t("Résultat", "Results")
           }
           close={() => show("")}
         >
-          <div className="dialogList" tabIndex={0} role="group" aria-label="Détails">
+          <div
+            className="dialogList"
+            tabIndex={0}
+            role="group"
+            aria-label={t("Détails", "Details")}
+          >
             {(modal === "errors" ? fileErrors : status).map((s, i) => (
               <p key={i}>{s}</p>
             ))}
@@ -1814,13 +2039,13 @@ function App() {
                   }}
                 >
                   <FolderSearch />
-                  Résidus · {a.name}
+                  {t("Résidus ·", "Leftovers ·")} {a.name}
                 </button>
               ))}
           </div>
           <div className="row footer">
             <i />
-            <Btn label="Fermer" action={() => show("")} />
+            <Btn label={t("Fermer", "Close")} action={() => show("")} />
           </div>
         </Dialog>
       )}
@@ -1836,8 +2061,8 @@ function App() {
             }}
           >
             <input
-              placeholder="Chemin complet ou clé de registre"
-              aria-label="Chemin à exclure"
+              placeholder={t("Chemin complet ou clé de registre", "Full path or registry key")}
+              aria-label={t("Chemin à exclure", "Path to exclude")}
               value={exclusionInput}
               onChange={(e) => setExclusionInput(e.target.value)}
             />
@@ -1846,7 +2071,7 @@ function App() {
               className="btn primary"
               disabled={!nextPath || pref.ignored.includes(nextPath)}
             >
-              Ajouter
+              {t("Ajouter", "Add")}
             </button>
           </form>
           <div className="dialogList">
@@ -1854,7 +2079,7 @@ function App() {
               <div className="item" key={path}>
                 <span className="flex break">{path}</span>
                 <Btn
-                  title="Retirer l’exclusion"
+                  title={t("Retirer l’exclusion", "Remove exclusion")}
                   icon={X}
                   action={() => settings({ ignored: toggle(pref.ignored, path) })}
                 />
@@ -1867,9 +2092,10 @@ function App() {
         <div className="overlay">
           <div className="progress">
             <Crosshair />
-            Passez à la fenêtre à identifier · {countdown} s
+            {t("Passez à la fenêtre à identifier ·", "Switch to the window to identify ·")}{" "}
+            {countdown} s
             <Btn
-              label="Annuler"
+              label={t("Annuler", "Cancel")}
               action={() => {
                 cancelTarget.current = true
                 setCount(0)
@@ -1885,15 +2111,20 @@ function App() {
             <span role="status">{busy}</span>
             {canStop && (
               <Btn
-                label="Arrêter après celle-ci"
+                label={t("Arrêter après celle-ci", "Stop after this app")}
                 action={() => {
                   stopAfterCurrent.current = true
                   setCanStop(false)
-                  notify("Le lot s’arrêtera après cette application.")
+                  notify(
+                    t(
+                      "Le lot s’arrêtera après cette application.",
+                      "The batch will stop after this app.",
+                    ),
+                  )
                 }}
               />
             )}
-            {interrupt && <Btn label="Annuler" action={cancelMeasurement} />}
+            {interrupt && <Btn label={t("Annuler", "Cancel")} action={cancelMeasurement} />}
           </div>
         </div>
       )}
@@ -1906,4 +2137,21 @@ function App() {
     </div>
   )
 }
-createRoot(document.getElementById("root")!).render(<App />)
+async function start() {
+  const initial = readPrefs()
+  // Set the native prompt language before the first interactive render.
+  await invoke("set_language", { language: initial.language })
+  document.documentElement.lang = initial.language
+  createRoot(document.getElementById("root")!).render(<App initial={initial} />)
+}
+void start().catch(() => {
+  const language = readPrefs().language
+  document.documentElement.lang = language
+  const root = document.getElementById("root")!
+  root.setAttribute("role", "alert")
+  root.style.cssText = "color:white;margin:3rem;font:16px system-ui"
+  root.textContent = locales[language].t(
+    "Impossible de démarrer Plume. Relancez l’application.",
+    "Plume couldn’t start. Reopen the app to try again.",
+  )
+})

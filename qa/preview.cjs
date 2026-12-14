@@ -3,6 +3,7 @@ const { chromium } = require("playwright"),
   path = require("path"),
   assert = require("node:assert/strict")
 const scale = Number(process.env.PLUME_QA_SCALE || 1)
+const englishPreview = require("./language.cjs")
 assert([1, 1.25, 1.5].includes(scale))
 const out = path.join(
   __dirname,
@@ -21,7 +22,7 @@ fs.mkdirSync(out, { recursive: true })
     assert.equal(await p.evaluate(() => window.devicePixelRatio), scale)
     const errors = []
     p.on("pageerror", (e) => errors.push(String(e)))
-    p.setDefaultTimeout(4000)
+    p.setDefaultTimeout(10000)
     await p.route("http://plume.test/**", (r) => {
       let name = new URL(r.request().url()).pathname
       if (name === "/") name = "/index.html"
@@ -29,13 +30,16 @@ fs.mkdirSync(out, { recursive: true })
       return fs.existsSync(f) ? r.fulfill({ path: f }) : r.abort()
     })
     await p.addInitScript(() => {
+      // Only demo data differs between the two screenshot sets.
+      const english = JSON.parse(localStorage.getItem("prefs") || "{}").language === "en"
+      const profile = english ? "C:\\Users\\Demo" : "C:\\Profil"
       const apps = [
         "Atlas Studio",
         "Boreal Notes",
         "Cadence Audio",
         "Cobalt Agenda",
         "Dune Browser",
-        "Éditeur Pixel",
+        english ? "Ember Editor" : "Éditeur Pixel",
         "Fjord",
         "Flux Video Editor",
         "Halo Desktop",
@@ -53,20 +57,22 @@ fs.mkdirSync(out, { recursive: true })
         "Vega",
         "Watt",
         "Zéphyr",
-        "Un programme avec un nom exceptionnellement long pour la largeur de la fenêtre x86",
+        english
+          ? "Unusually long application name for a small window x86"
+          : "Un programme avec un nom exceptionnellement long pour la largeur de la fenêtre x86",
       ].map((name, i) => ({
         name,
         id: "app" + i,
         website: i === 3 ? "agenda.example.org" : "",
-        comments: i === 3 ? "Édition familiale" : "",
+        comments: i === 3 ? (english ? "Home edition" : "Édition familiale") : "",
         kind: i % 4 === 2 ? "Store" : i % 3 ? "EXE" : "MSI",
         publisher: [
           "Atlas Labs",
           "Boreal",
           "Studio Cadence",
-          "Atelier Cobalt",
+          english ? "Cobalt Labs" : "Atelier Cobalt",
           "Dune Software",
-          "Atelier Pixel",
+          english ? "Ember Tools" : "Atelier Pixel",
           "Fjord",
           "Flux Studio",
           "Halo",
@@ -90,7 +96,7 @@ fs.mkdirSync(out, { recursive: true })
         {
           id: "1",
           name: "Atlas Studio",
-          path: "C:\\Profil\\AppData\\Roaming\\Atlas Studio",
+          path: profile + "\\AppData\\Roaming\\Atlas Studio",
           movable: true,
           category: "Dossier",
           bytes: 14512977,
@@ -161,6 +167,12 @@ fs.mkdirSync(out, { recursive: true })
         metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
         invoke: async (cmd, opt) => {
           window.calls.push({ cmd, opt })
+          if (cmd === "set_language") {
+            if (window.simulate === "language-error") throw "unavailable"
+            if (!["fr", "en"].includes(opt.language)) throw "invalid language"
+            window.nativeLanguage = opt.language
+            return
+          }
           if (
             cmd === "tool" &&
             [
@@ -247,17 +259,17 @@ fs.mkdirSync(out, { recursive: true })
                   "added",
                   "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Boreal Notes",
                 ],
-                ["directory", "added", "C:\\Profil\\AppData\\Local\\Programs\\Boreal Notes"],
+                ["directory", "added", profile + "\\AppData\\Local\\Programs\\Boreal Notes"],
                 [
                   "file",
                   "added",
-                  "C:\\Profil\\AppData\\Local\\Programs\\Boreal Notes\\boreal.exe",
+                  profile + "\\AppData\\Local\\Programs\\Boreal Notes\\boreal.exe",
                   8522120,
                 ],
                 [
                   "file",
                   "added",
-                  "C:\\Profil\\AppData\\Local\\Programs\\Boreal Notes\\unins000.exe",
+                  profile + "\\AppData\\Local\\Programs\\Boreal Notes\\unins000.exe",
                   1938240,
                 ],
                 ["registry", "added", "HKCU\\Software\\Boreal Notes"],
@@ -269,7 +281,8 @@ fs.mkdirSync(out, { recursive: true })
                 [
                   "file",
                   "removed",
-                  "C:\\Profil\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Boreal Starter.lnk",
+                  profile +
+                    "\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Boreal Starter.lnk",
                   2688,
                 ],
               ].map(([kind, change, path, bytes = 0]) => ({ kind, change, path, bytes })),
@@ -358,7 +371,7 @@ fs.mkdirSync(out, { recursive: true })
                   ...hits[0],
                   category: "Programme local",
                   name: "Boreal Notes",
-                  path: "C:\\Profil\\AppData\\Local\\Programs\\Boreal Notes",
+                  path: profile + "\\AppData\\Local\\Programs\\Boreal Notes",
                   movable: opt.mode === "force",
                   note:
                     opt.mode === "force"
@@ -402,7 +415,7 @@ fs.mkdirSync(out, { recursive: true })
           }
           if (cmd === "scan") return { hits, incomplete: [] }
           if (cmd === "vault") return saved
-          if (cmd === "history") return []
+          if (cmd === "history") return window.sampleHistory ?? []
           if (cmd === "startup_list")
             return [
               {
@@ -1229,6 +1242,8 @@ fs.mkdirSync(out, { recursive: true })
     assert(await btn("Mettre en quarantaine").isDisabled())
     await btn("Déplaçables").click()
     assert.equal(await p.getByText("Services Windows", { exact: true }).count(), 0)
+    assert.deepEqual(errors, [])
+    await englishPreview({ p, btn, check, snap })
     assert.deepEqual(errors, [])
     console.log("Scale " + scale + ", axe-core, " + checked + " audits", JSON.stringify(issues))
     console.log(

@@ -20,14 +20,8 @@ import {
   TriangleAlert,
 } from "lucide-react"
 import { Btn, Empty, CheckBox, SearchBox, toggle } from "./components"
-import {
-  Finding,
-  formatSize,
-  normalize,
-  allowedRows,
-  overlapsExclusion,
-  findingCaption,
-} from "./model"
+import { useI18n } from "./i18n"
+import { Finding, normalize, allowedRows, overlapsExclusion, findingCaption } from "./model"
 
 const isSharedValue = (f: Finding) => f.category === "Valeur de registre"
 const isSystem = (f: Finding) => f.category === "Référence système"
@@ -35,15 +29,17 @@ const isReference = (f: Finding) => isSystem(f) || isSharedValue(f)
 const isRegistry = (f: Finding) => f.category === "Registre" || isSharedValue(f)
 
 function ReadOnly({ note }: { note: string }) {
+  const { t, term } = useI18n()
+  const label = t("Lecture seule", "Read-only")
   const title = /lecture seule/i.test(note)
-    ? note
-    : ["Lecture seule", note].filter(Boolean).join(" · ")
+    ? term(note)
+    : [label, term(note)].filter(Boolean).join(" · ")
   return (
     <span
       className="lock"
       role="img"
-      aria-label="Lecture seule"
-      aria-description={note.replace(/(?: · )?lecture seule$/i, "").trim() || undefined}
+      aria-label={label}
+      aria-description={term(note.replace(/(?: · )?lecture seule$/i, "").trim()) || undefined}
       title={title}
     >
       <ShieldCheck aria-hidden="true" />
@@ -79,7 +75,8 @@ export function Findings({
   exportMenu,
   manage,
 }: Props) {
-  const [term, search] = useState(""),
+  const { t, term, size, date, number } = useI18n()
+  const [query, search] = useState(""),
     [only, setOnly] = useState("all")
   const actionable = useMemo(
     () =>
@@ -94,20 +91,21 @@ export function Findings({
   )
   const hasMix = !saved && actionable.size > 0 && actionable.size < items.length
   const filter = only === "available" && !hasMix ? "all" : only
-  const visible = useMemo(
-    () =>
-      items.filter(
-        (f) =>
-          (filter === "available"
-            ? actionable.has(f.id)
-            : filter === "all" ||
-              (filter === "system" && isSystem(f)) ||
-              (filter === "reg" && isRegistry(f)) ||
-              (filter === "files" && !isRegistry(f) && !isSystem(f))) &&
-          normalize(f.path + " " + f.note + " " + f.category).includes(normalize(term)),
-      ),
-    [items, filter, term, actionable],
-  )
+  const visible = useMemo(() => {
+    const needle = normalize(query)
+    return items.filter((f) => {
+      const matches =
+        filter === "available"
+          ? actionable.has(f.id)
+          : filter === "all" ||
+            (filter === "system" && isSystem(f)) ||
+            (filter === "reg" && isRegistry(f)) ||
+            (filter === "files" && !isRegistry(f) && !isSystem(f))
+      if (!matches || !needle) return matches
+      const path = isSystem(f) ? term(f.path) : f.path
+      return normalize(path + " " + term(f.note) + " " + term(f.category)).includes(needle)
+    })
+  }, [items, filter, query, actionable, term])
   // Shared and system references never become cleanup targets.
   const entries = visible.filter((f) => !isReference(f))
   const shared = visible.filter(isSharedValue)
@@ -127,10 +125,15 @@ export function Findings({
       <div className="flex" title={f.path}>
         <b className="ellipsis">{f.path}</b>
         {shared.length <= 6 && findingCaption(f) && (
-          <small className="ellipsis">{findingCaption(f)}</small>
+          <small className="ellipsis">{term(findingCaption(f))}</small>
         )}
       </div>
-      <Btn title="Copier le chemin" icon={Copy} style="flat" action={() => copy(f.path)} />
+      <Btn
+        title={t("Copier le chemin", "Copy path")}
+        icon={Copy}
+        style="flat"
+        action={() => copy(f.path)}
+      />
     </div>
   ))
   function clearSelection() {
@@ -148,11 +151,15 @@ export function Findings({
       notify(String(e))
     }
   }
-  const warning = incomplete.length ? "Vérification partielle · " + incomplete.join(" · ") : ""
+  const warning = incomplete.length
+    ? [t("Vérification partielle", "Partial check"), ...incomplete.map(term)].join(" · ")
+    : ""
   if (!items.length)
     return (
       <Empty icon={warning ? TriangleAlert : saved ? Archive : Check}>
-        {saved ? "Quarantaine vide" : "Aucune correspondance"}
+        {saved
+          ? t("Quarantaine vide", "Quarantine is empty")
+          : t("Aucune correspondance", "No matches")}
         {warning && <small>{warning}</small>}
       </Empty>
     )
@@ -160,8 +167,8 @@ export function Findings({
     <>
       <div className="row filters findingBar">
         <SearchBox
-          hint="Filtrer par chemin"
-          term={term}
+          hint={t("Filtrer par chemin", "Filter by path")}
+          term={query}
           set={(s) => {
             search(s)
             clearSelection()
@@ -171,11 +178,13 @@ export function Findings({
         {(hasKeys || hasMix || (hasSystem && hasFiles)) && (
           <div className="seg">
             {[
-              ["all", "Tout"],
-              ...(hasFiles && (hasSystem || hasKeys) ? [["files", "Fichiers"]] : []),
-              ...(hasKeys ? [["reg", "Registre"]] : []),
-              ...(hasSystem ? [["system", "Système"]] : []),
-              ...(hasMix ? [["available", "Déplaçables"]] : []),
+              ["all", t("Tout", "All")],
+              ...(hasFiles && (hasSystem || hasKeys)
+                ? [["files", t("Fichiers", "Files")]]
+                : []),
+              ...(hasKeys ? [["reg", term("Registre")]] : []),
+              ...(hasSystem ? [["system", t("Système", "System")]] : []),
+              ...(hasMix ? [["available", t("Déplaçables", "Available")]] : []),
             ].map(([key, title]) => (
               <button
                 key={key}
@@ -197,20 +206,21 @@ export function Findings({
         <div className="summary row">
           {eligible.length > 0 && (
             <CheckBox
-              label="Sélectionner les éléments disponibles"
+              label={t("Sélectionner les éléments disponibles", "Select available items")}
               checked={all}
               set={() => mark(all ? [] : eligible.map((f) => f.id))}
             />
           )}
           <span>
-            {visible.length} élément{visible.length === 1 ? "" : "s"}
+            {number(visible.length)} {t("élément", "item")}
+            {visible.length === 1 ? "" : "s"}
           </span>
           <i />
           {bytes(visible) > 0 && (
             <span>
               {visible.some((f) => !isReference(f) && f.partial) ? "≥ " : ""}
-              {formatSize(bytes(visible))}
-              {saved ? " sur le disque" : ""}
+              {size(bytes(visible))}
+              {saved ? t(" sur le disque", " on disk") : ""}
             </span>
           )}
         </div>
@@ -223,9 +233,9 @@ export function Findings({
         <div className="scroll">
           {!visible.length && (
             <Empty icon={Search}>
-              Aucun résultat
+              {t("Aucun résultat", "No results")}
               <Btn
-                label="Réinitialiser"
+                label={t("Réinitialiser", "Reset")}
                 action={() => {
                   search("")
                   setOnly("all")
@@ -240,10 +250,13 @@ export function Findings({
               reg = f.category === "Registre"
             const can = saved || (f.movable && !off)
             const caption = saved
-              ? (f.restoreOnly ? "Restauration uniquement · " : "") + f.date + " · " + f.path
+              ? (f.restoreOnly ? t("Restauration uniquement · ", "Restore only · ") : "") +
+                (f.date && date(f.date)) +
+                " · " +
+                f.path
               : off
-                ? "Exclu"
-                : findingCaption(f)
+                ? t("Exclu", "Excluded")
+                : term(findingCaption(f))
             const Icon = reg
               ? Database
               : f.category === "Cache web"
@@ -263,20 +276,20 @@ export function Findings({
                 {can ? (
                   <CheckBox
                     checked={selected.has(f.id)}
-                    label={"Sélectionner " + f.path}
+                    label={t("Sélectionner ", "Select ") + f.path}
                     set={() => mark(toggle(marks, f.id))}
                   />
                 ) : (
-                  <ReadOnly note={off ? "Exclu" : f.note} />
+                  <ReadOnly note={off ? t("Exclu", "Excluded") : f.note} />
                 )}
                 <Icon />
                 <div
                   className="flex"
-                  title={!caption && f.note ? f.path + "\n" + f.note : f.path}
+                  title={!caption && f.note ? f.path + "\n" + term(f.note) : f.path}
                 >
                   <b className="ellipsis">{saved ? f.name : f.path}</b>
                   {caption && (
-                    <small className="ellipsis" title={f.note || undefined}>
+                    <small className="ellipsis" title={term(f.note) || undefined}>
                       {caption}
                     </small>
                   )}
@@ -284,7 +297,7 @@ export function Findings({
                 {!reg && (
                   <span className="muted">
                     {f.partial ? "≥ " : ""}
-                    {formatSize(f.bytes)}
+                    {size(f.bytes)}
                   </span>
                 )}
                 <div className="row fileActions">
@@ -293,9 +306,9 @@ export function Findings({
                       title={
                         off
                           ? exact
-                            ? "Retirer l’exclusion"
-                            : "Gérer les exclusions"
-                          : "Exclure ce chemin"
+                            ? t("Retirer l’exclusion", "Remove exclusion")
+                            : t("Gérer les exclusions", "Manage exclusions")
+                          : t("Exclure ce chemin", "Exclude this path")
                       }
                       icon={off ? Undo2 : EyeOff}
                       style="flat"
@@ -303,14 +316,18 @@ export function Findings({
                     />
                   )}
                   <Btn
-                    title="Copier le chemin"
+                    title={t("Copier le chemin", "Copy path")}
                     icon={Copy}
                     style="flat"
                     action={() => copy(f.path)}
                   />
                   {!saved && (
                     <Btn
-                      title={reg ? "Sauvegarder la clé en .reg" : "Afficher dans l’Explorateur"}
+                      title={
+                        reg
+                          ? t("Sauvegarder la clé en .reg", "Back up key as .reg")
+                          : t("Afficher dans l’Explorateur", "Show in File Explorer")
+                      }
                       icon={reg ? Download : FolderOpen}
                       style="flat"
                       action={() => action(f)}
@@ -325,15 +342,15 @@ export function Findings({
               <ReadOnly note={f.note} />
               <Cpu aria-hidden="true" />
               <div className="flex">
-                <b>{f.path}</b>
-                <small>{findingCaption({ ...f, partial: false })}</small>
+                <b>{term(f.path)}</b>
+                <small>{term(findingCaption({ ...f, partial: false }))}</small>
               </div>
             </div>
           ))}
           {shared.length > 6 ? (
-            <details open={only === "reg" || !!term || !entries.length}>
+            <details open={only === "reg" || !!query || !entries.length}>
               <summary style={{ paddingInline: 17 }}>
-                Références du registre ({shared.length})
+                {t("Références du registre", "Registry references")} ({number(shared.length)})
               </summary>
               {associations}
             </details>
@@ -345,15 +362,16 @@ export function Findings({
       <div className="row status actions">
         {chosen.length > 0 && (
           <span>
-            {chosen.length} sélectionné{chosen.length > 1 ? "s" : ""}
-            {bytes(chosen) > 0 ? " · " + formatSize(bytes(chosen)) : ""}
+            {number(chosen.length)}{" "}
+            {t(chosen.length > 1 ? "sélectionnés" : "sélectionné", "selected")}
+            {bytes(chosen) > 0 ? " · " + size(bytes(chosen)) : ""}
           </span>
         )}
         <i />
         {saved && (
           <Btn
             icon={Trash2}
-            label="Corbeille"
+            label={t("Corbeille", "Recycle Bin")}
             disabled={
               !chosen.length ||
               chosen.some(
@@ -368,7 +386,9 @@ export function Findings({
         )}
         <Btn
           icon={saved ? RotateCcw : Archive}
-          label={saved ? "Restaurer" : "Mettre en quarantaine"}
+          label={
+            saved ? t("Restaurer", "Restore") : t("Mettre en quarantaine", "Move to quarantine")
+          }
           style="primary"
           disabled={!chosen.length}
           action={() => change(saved, chosen, false)}

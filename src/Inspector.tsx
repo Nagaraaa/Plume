@@ -16,7 +16,8 @@ import {
   LoaderCircle,
 } from "lucide-react"
 import { Btn, Detail, Logo } from "./components"
-import { AppInfo, displayDate, formatSize, manualReview, Mode } from "./model"
+import { AppInfo, manualReview, Mode } from "./model"
+import { useI18n } from "./i18n"
 
 type Props = {
   item: AppInfo
@@ -40,7 +41,9 @@ export function Inspector({
   notify,
   mode,
 }: Props) {
-  const [metric, measure] = useState(""),
+  const { t, term, date, size } = useI18n()
+  type Metric = { bytes: number; partial: boolean }
+  const [metric, measure] = useState<Metric | null>(null),
     [running, run] = useState(""),
     [levelMenu, toggleLevels] = useState(false)
   async function perform(task: string) {
@@ -48,8 +51,7 @@ export function Inspector({
     run(task)
     try {
       if (task === "inspect_install") {
-        const v = await invoke<{ bytes: number; partial: boolean }>(task, { id: a.id })
-        measure((v.partial ? "≥ " : "") + (v.bytes ? formatSize(v.bytes) : "0 o"))
+        measure(await invoke<Metric>(task, { id: a.id }))
       } else {
         const answer = await invoke<string | undefined>(task, { id: a.id })
         if (answer) notify(answer)
@@ -61,12 +63,17 @@ export function Inspector({
     }
   }
   return (
-    <div className="inspector" aria-label="Fiche de l’application">
+    <div className="inspector" aria-label={t("Fiche de l’application", "App details")}>
       <div className="row profileBar">
-        <span className="tag">{a.kind === "Store" ? "Microsoft Store" : a.kind}</span>
-        <small>{a.scope}</small>
+        <span className="tag">{a.kind === "Store" ? "Microsoft Store" : term(a.kind)}</span>
+        <small>{term(a.scope)}</small>
         <i />
-        <Btn icon={PanelRightClose} title="Fermer les détails" style="flat" action={close} />
+        <Btn
+          icon={PanelRightClose}
+          title={t("Fermer les détails", "Close details")}
+          style="flat"
+          action={close}
+        />
       </div>
       <div className="idblock">
         <Logo item={a} src={logo} />
@@ -77,12 +84,15 @@ export function Inspector({
       </div>
       <div className="pair">
         <Detail label="Version" value={a.version} />
-        <Detail label="Installation" value={displayDate(a.when)} />
-        <Detail label="Taille déclarée" value={formatSize(a.bytes)} />
+        <Detail label={t("Installation", "Installed")} value={date(a.when)} />
+        <Detail label={t("Taille déclarée", "Reported size")} value={size(a.bytes)} />
         <div className="field">
-          <small>Sur le disque</small>
+          <small>{t("Sur le disque", "On disk")}</small>
           {metric ? (
-            <div>{metric}</div>
+            <div>
+              {metric.partial ? "≥ " : ""}
+              {metric.bytes ? size(metric.bytes) : t("0 o", "0 B")}
+            </div>
           ) : a.location ? (
             <button
               className="link"
@@ -94,7 +104,7 @@ export function Inspector({
               ) : (
                 <HardDrive />
               )}
-              Mesurer
+              {t("Mesurer", "Measure")}
             </button>
           ) : (
             "—"
@@ -103,38 +113,48 @@ export function Inspector({
       </div>
       {a.location && (
         <div className="folderLine">
-          <small>Emplacement</small>
+          <small>{t("Emplacement", "Location")}</small>
           <div className="row">
             <button title={a.location} className="pathLink" onClick={() => perform("open_app")}>
               <FolderOpen />
               <span>{a.location}</span>
             </button>
             <Btn
-              title="Copier le chemin"
+              title={t("Copier le chemin", "Copy path")}
               icon={Copy}
               style="flat tiny"
               action={() => copy(a.location)}
             />
           </div>
-          {a.shared && <div className="sharedFolder">Dossier partagé avec {a.shared}</div>}
+          {a.shared && (
+            <div className="sharedFolder">
+              {t("Dossier partagé avec", "Folder shared with")} {a.shared}
+            </div>
+          )}
         </div>
       )}
       {a.missing && (
         <div className="caution">
           <TriangleAlert />
-          Désinstalleur introuvable
+          {t("Désinstalleur introuvable", "Uninstaller not found")}
         </div>
       )}
       <details>
-        <summary>Détails techniques</summary>
-        {a.website && <Detail label="Site web" value={a.website} copy={copy} />}
-        {a.comments && <Detail label="Commentaire" value={a.comments} />}
+        <summary>{t("Détails techniques", "Technical details")}</summary>
+        {a.website && <Detail label={t("Site web", "Website")} value={a.website} copy={copy} />}
+        {a.comments && <Detail label={t("Commentaire", "Comment")} value={a.comments} />}
         <Detail
-          label={a.family ? "Famille du paquet" : "Registre"}
+          label={a.family ? t("Famille du paquet", "Package family") : term("Registre")}
           value={a.family || a.key}
           copy={copy}
         />
-        {a.uninstall && <Detail label="Commande déclarée" value={a.uninstall} copy={copy} />}
+        {a.uninstall && (
+          <Detail
+            label={t("Commande déclarée", "Registered command")}
+            value={a.uninstall}
+            copy={copy}
+          />
+        )}
         {a.key && (
           <button
             className="link"
@@ -142,19 +162,19 @@ export function Inspector({
             onClick={() => perform("export_application")}
           >
             <Download />
-            Exporter la clé .reg
+            {t("Exporter la clé .reg", "Export key as .reg")}
           </button>
         )}
       </details>
       {a.repairable && (
         <button
           className="minorAction"
-          title="Réparer avec Windows Installer"
+          title={t("Réparer avec Windows Installer", "Repair with Windows Installer")}
           disabled={!!running}
           onClick={() => perform("repair")}
         >
           <Wrench />
-          {running === "repair" ? "Réparation…" : "Réparer"}
+          {running === "repair" ? t("Réparation…", "Repairing…") : t("Réparer", "Repair")}
         </button>
       )}
       <div className="bottom">
@@ -170,16 +190,16 @@ export function Inspector({
           >
             <button onClick={() => analyze("standard")}>
               <FolderSearch />
-              Recherche ciblée
+              {term("Recherche ciblée")}
             </button>
             <button onClick={() => analyze("deep")}>
               <ScanLine />
-              Recherche approfondie
+              {term("Recherche approfondie")}
             </button>
             {manualReview(a) && !a.protected && (
               <button onClick={() => analyze("force")}>
                 <Wrench />
-                Retrait manuel
+                {term("Retrait manuel")}
               </button>
             )}
           </div>
@@ -187,30 +207,34 @@ export function Inspector({
         <div className="split">
           <Btn
             icon={FolderSearch}
-            label="Rechercher les résidus"
+            label={t("Rechercher les résidus", "Scan for leftovers")}
             disabled={!!running}
             action={() => analyze(mode)}
           />
           <Btn
             icon={ChevronDown}
-            title="Options de recherche"
+            title={t("Options de recherche", "Scan options")}
             action={() => toggleLevels(!levelMenu)}
           />
         </div>
         {a.protected ? (
           manualReview(a) ? (
             <Btn
-              label="Examiner l’entrée orpheline"
+              label={t("Examiner l’entrée orpheline", "Review orphaned entry")}
               icon={Wrench}
               action={() => analyze("force")}
             />
           ) : (
-            <Btn label="Gérer dans Windows" icon={ArrowUpRight} action={openSettings} />
+            <Btn
+              label={t("Gérer dans Windows", "Manage in Windows")}
+              icon={ArrowUpRight}
+              action={openSettings}
+            />
           )
         ) : (
           <Btn
             disabled={!!running}
-            label="Désinstaller"
+            label={t("Désinstaller", "Uninstall")}
             icon={Trash2}
             style="primary"
             action={remove}

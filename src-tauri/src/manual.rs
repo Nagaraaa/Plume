@@ -146,15 +146,19 @@ impl Selection {
 
 #[tauri::command]
 pub async fn pick_target(executable: bool) -> Res<Option<Choice>> {
+    let lang = crate::i18n::Lang::current();
     let picker = rfd::FileDialog::new();
     let picked = if executable {
         picker
-            .set_title("Choisir le programme")
-            .add_filter("Programme Windows", &["exe"])
+            .set_title(lang.text("Choisir le programme", "Select the program"))
+            .add_filter(lang.text("Programme Windows", "Windows program"), &["exe"])
             .pick_file()
     } else {
         picker
-            .set_title("Choisir le dossier de l’application")
+            .set_title(lang.text(
+                "Choisir le dossier de l’application",
+                "Select the application folder",
+            ))
             .pick_folder()
     };
     let Some(path) = picked else { return Ok(None) };

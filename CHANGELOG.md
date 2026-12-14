@@ -1,5 +1,11 @@
 # Historique
 
+## 0.7.0 · 14 décembre 2026
+
+- **Réglages → Langue** permet de passer du français à l’anglais sans redémarrage. Le choix reste enregistré pour les prochaines sessions.
+- Les confirmations de Plume et les rapports suivent la langue choisie. Les noms d’applications, les chemins et les commandes restent inchangés.
+- Chaque README présente les captures dans sa langue.
+
 ## 0.6.0 · 14 décembre 2026
 
 - **Suivi** compare deux relevés avant et après installation. Tu peux filtrer et exporter les changements, puis vérifier si les chemins ajoutés existent encore.

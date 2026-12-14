@@ -6,11 +6,11 @@
 
 <p align="center">
   <strong>Désinstalle une application Windows et choisis ce que tu gardes.</strong><br>
-  Windows x64 · Interface en français · <a href="LICENSE">MIT</a> · <a href="README.md">English</a>
+  Windows x64 · Français et anglais · <a href="LICENSE">MIT</a> · <a href="README.md">English</a>
 </p>
 
 <p align="center">
-  <a href="#compiler-sur-windows"><strong>Compiler Plume 0.6.0</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases">Versions publiées</a> · <a href="docs/guide.md">Guide</a>
+  <a href="#compiler-sur-windows"><strong>Compiler Plume 0.7.0</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases">Versions publiées</a> · <a href="docs/guide.md">Guide</a>
 </p>
 
 ![Liste des applications et fiche d’Atlas Studio avec sa taille déclarée et la mesure du dossier](docs/images/detail.png)
@@ -25,8 +25,17 @@ Extrais le ZIP portable dans un dossier ou [compile Plume](#compiler-sur-windows
 2. Appuie sur <kbd>Ctrl</kbd> + <kbd>F</kbd> et ouvre la fiche d’une application.
 3. Choisis **Rechercher les résidus** pour examiner les chemins sans déplacer de fichier.
 
+Pour changer de langue, ouvre **Réglages → Langue**. Si Plume s’ouvre en anglais, choisis **Settings → Language → Français**. Plume mémorise ton choix.
+
+<details>
+<summary>Réglage de la langue</summary>
+
+![Réglages de Plume en français](docs/images/langue.png)
+
+</details>
+
 > [!IMPORTANT]
-> **Préversion 0.6.0 non signée.** Utilise un environnement de test pour les désinstallations. La quarantaine peut restaurer les éléments que Plume a déplacés. Elle ne peut pas annuler les actions du désinstalleur de l’éditeur.
+> **Préversion 0.7.0 non signée.** Utilise un environnement de test pour les désinstallations. La quarantaine peut restaurer les éléments que Plume a déplacés. Elle ne peut pas annuler les actions du désinstalleur de l’éditeur.
 
 La loupe permet de cibler un champ. Le filtre **Dossier partagé** regroupe les applications qui utilisent le même emplacement. Plume affiche les autres logiciels concernés dans la fiche et protège les résidus ambigus.
 

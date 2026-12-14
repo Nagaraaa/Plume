@@ -1,6 +1,6 @@
 # Sécurité
 
-Plume 0.6.0 est une préversion non signée. Sauvegarde tes données avant de tester une désinstallation. Privilégie un environnement isolé et un compte standard. Vérifie la commande du désinstalleur avant de l’autoriser.
+Plume 0.7.0 est une préversion non signée. Sauvegarde tes données avant de tester une désinstallation. Privilégie un environnement isolé et un compte standard. Vérifie la commande du désinstalleur avant de l’autoriser.
 
 ## Signaler un problème sensible
 
