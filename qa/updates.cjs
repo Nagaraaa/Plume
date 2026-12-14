@@ -107,18 +107,41 @@ module.exports = async function updatesPreview({ p, btn, check, snap }) {
   await calls(0)
 
   // Returning users see the release summary once even if they are offline.
-  await p.evaluate(() => localStorage.setItem("plume.version", "0.7.0"))
-  await p.reload()
-  await dialog.getByText("Nouveautés · " + version, { exact: true }).waitFor()
-  await snap("updates-current")
-  await p.getByText("Versions précédentes", { exact: true }).click()
-  await dialog.getByText("0.7.0", { exact: true }).waitFor()
-  await check()
-  await close()
-  await calls(0)
-  await p.reload()
-  await btn("Réglages").waitFor()
-  await p.waitForFunction((v) => localStorage.getItem("plume.version") === v, version)
-  assert.equal(await dialog.count(), 0)
-  await calls(0)
+  for (const en of [true, false]) {
+    await p.evaluate(
+      (language) => {
+        localStorage.setItem("prefs", JSON.stringify({ theme: "dark", language }))
+        localStorage.setItem("plume.version", "0.8.0")
+      },
+      en ? "en" : "fr",
+    )
+    await p.reload()
+    const news = p.getByRole("dialog", {
+      name: en ? "Update complete" : "Mise à jour réussie",
+      exact: true,
+    })
+    await news.getByText("Plume 0.8.0 → " + version, { exact: true }).waitFor()
+    await news
+      .getByText((en ? "What’s new" : "Nouveautés") + " · " + version, { exact: true })
+      .waitFor()
+    await snap(en ? "en-updates-current" : "updates-current")
+    await news
+      .getByText(en ? "Previous versions" : "Versions précédentes", { exact: true })
+      .click()
+    await news.getByText("0.8.0", { exact: true }).waitFor()
+    await check()
+    await news.getByRole("button", { name: en ? "Close" : "Fermer", exact: true }).click()
+    await news.waitFor({ state: "hidden" })
+    await calls(0)
+    if (!en) {
+      await open()
+      await dialog.getByText("Plume " + version, { exact: true }).waitFor()
+      await close()
+    }
+    await p.reload()
+    await btn(en ? "Settings" : "Réglages").waitFor()
+    await p.waitForFunction((v) => localStorage.getItem("plume.version") === v, version)
+    assert.equal(await p.getByRole("dialog").count(), 0)
+    await calls(0)
+  }
 }

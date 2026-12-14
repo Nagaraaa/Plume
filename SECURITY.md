@@ -1,6 +1,6 @@
 # Sécurité
 
-L’exécutable de Plume 0.8.0 ne porte pas de signature Windows Authenticode. Pour le premier téléchargement, utilise la [publication officielle](https://github.com/Nagaraaa/Plume/releases/tag/v0.8.0). Sauvegarde tes données avant de tester une désinstallation. Privilégie un environnement isolé et un compte standard. Vérifie la commande du désinstalleur avant de l’autoriser.
+L’exécutable de Plume 0.8.1 ne porte pas de signature Windows Authenticode. Pour le premier téléchargement, utilise la [publication officielle](https://github.com/Nagaraaa/Plume/releases/tag/v0.8.1). Sauvegarde tes données avant de tester une désinstallation. Privilégie un environnement isolé et un compte standard. Vérifie la commande du désinstalleur avant de l’autoriser.
 
 ## Signaler un problème sensible
 

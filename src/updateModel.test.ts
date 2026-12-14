@@ -22,6 +22,8 @@ it("distinguishes a new release from a fresh install, a repeat or a downgrade", 
     expect(isUpgrade(old, "0.8.0")).toBe(false)
   }
   expect(isUpgrade("0.7.0", "0.8.0")).toBe(true)
+  expect(isUpgrade("0.8.0", "0.8.1")).toBe(true)
+  expect(isUpgrade("0.8.1", "0.8.0")).toBe(false)
   expect(isUpgrade("0.9.9", "0.10.0")).toBe(true)
   expect(isUpgrade("0.9.9", "1.0.0")).toBe(true)
 })

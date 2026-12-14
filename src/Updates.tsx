@@ -73,6 +73,7 @@ function message(t: Translator, reason: string) {
 }
 
 export function useUpdates(auto: boolean, openNews: () => void) {
+  const [upgradedFrom, setUpgradedFrom] = useState("")
   const [offer, setOffer] = useState<Offer | null>(null)
   const [status, setStatus] = useState<Status>("idle")
   const [error, setError] = useState("")
@@ -115,7 +116,10 @@ export function useUpdates(auto: boolean, openNews: () => void) {
         if (disposed || diagnostic) return
         try {
           const previous = localStorage.getItem("plume.version")
-          if (isUpgrade(previous, version)) openNews()
+          if (previous && isUpgrade(previous, version)) {
+            setUpgradedFrom(previous)
+            openNews()
+          }
           localStorage.setItem("plume.version", version)
         } catch {
           /* Updates also work without saved preferences. */
@@ -127,7 +131,8 @@ export function useUpdates(auto: boolean, openNews: () => void) {
       disposed = true
     }
   }, [])
-  return { offer, status, check, install, error }
+  const dismissNews = () => setUpgradedFrom("")
+  return { offer, status, check, install, error, upgradedFrom, dismissNews }
 }
 
 function Summary({ note }: { note: Note }) {
@@ -150,21 +155,32 @@ type UpdateProps = {
 }
 export function Updates({ updates, auto, setAuto, tracking, close }: UpdateProps) {
   const { t, size } = useI18n()
-  const { status, offer, check, install, error } = updates
+  const { status, offer, check, install, error, upgradedFrom } = updates
   const installing = status === "installing"
   const running = installing || status === "checking"
   const autoLabel = t("Vérifier au démarrage", "Check at startup")
   const [linkError, setLinkError] = useState(false)
   return (
     <Dialog
-      title={t("Mises à jour", "Updates")}
-      close={installing ? () => {} : close}
+      title={
+        upgradedFrom
+          ? t("Mise à jour réussie", "Update complete")
+          : t("Mises à jour", "Updates")
+      }
+      close={() => {
+        if (installing) return
+        updates.dismissNews()
+        close()
+      }}
       lock={installing}
     >
       <div className="updateSheet">
         <div className="row updateRow">
           <div>
-            <b>Plume {version}</b>
+            <b>
+              Plume {upgradedFrom ? upgradedFrom + " → " : ""}
+              {version}
+            </b>
             <small>Windows x64</small>
           </div>
           <i />

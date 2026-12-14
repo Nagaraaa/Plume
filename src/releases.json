@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.8.1",
+    "fr": [
+      "Au redémarrage, Plume confirme la mise à jour et affiche les deux numéros de version."
+    ],
+    "en": [
+      "After restarting, Plume confirms the update and shows the previous and current versions."
+    ]
+  },
+  {
     "version": "0.8.0",
     "fr": [
       "Vérifie les mises à jour depuis les réglages ou au démarrage.",

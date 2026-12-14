@@ -1,5 +1,9 @@
 # Historique
 
+## 0.8.1 · 14 décembre 2026
+
+- Au premier lancement après une mise à jour, Plume affiche les numéros des deux versions au-dessus des nouveautés. Le message disparaît à la fermeture de la fenêtre.
+
 ## 0.8.0 · 14 décembre 2026
 
 - **Réglages → Mises à jour** permet de vérifier les nouvelles versions, préversions comprises. La vérification au démarrage est facultative.

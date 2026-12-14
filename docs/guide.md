@@ -10,7 +10,7 @@ Les profils existants restent en français. Au premier lancement sur un nouveau 
 
 ## Mettre à jour Plume
 
-**Tu utilises la 0.7.0 ?** Ferme Plume et [télécharge la 0.8.0 sur GitHub](https://github.com/Nagaraaa/Plume/releases/tag/v0.8.0). Tu peux lancer `Plume.exe` seul ou extraire `Plume-v0.8.0-windows-x64.zip` dans un nouveau dossier pour obtenir aussi les guides. Plume lit lui-même le fichier `plume-update.json` lors des vérifications suivantes.
+**Tu utilises la 0.7.0 ou une version antérieure ?** Ferme Plume et [télécharge la 0.8.1 sur GitHub](https://github.com/Nagaraaa/Plume/releases/tag/v0.8.1). Tu peux lancer `Plume.exe` seul ou extraire `Plume-v0.8.1-windows-x64.zip` dans un nouveau dossier pour obtenir aussi les guides. Plume lit lui-même le fichier `plume-update.json` lors des vérifications suivantes.
 
 À partir de la 0.8.0, utilise **Réglages → Mises à jour**.
 
