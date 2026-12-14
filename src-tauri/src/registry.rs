@@ -158,7 +158,7 @@ fn orphan_saved(it: &Item) -> bool {
             && key.get_value::<u32, _>("SystemComponent").ok() == Some(1)
     })
 }
-fn can_flag(key: &RegKey) -> bool {
+pub(crate) fn can_flag(key: &RegKey) -> bool {
     let absent = |k: &str| matches!(key.get_raw_value(k),Err(e) if e.kind()==ErrorKind::NotFound);
     if !absent("SystemComponent")
         || !absent(OWNER)
@@ -175,7 +175,7 @@ fn can_flag(key: &RegKey) -> bool {
         && matches!(std::fs::metadata(file),Err(e) if e.kind()==ErrorKind::NotFound)
 }
 pub fn include_orphan(items: &mut Vec<Item>, a: &App) {
-    if !a.missing || a.kind != "EXE" || orphan_leaf(&a.key).is_none() {
+    if !a.can_hide || !a.missing || a.kind != "EXE" || orphan_leaf(&a.key).is_none() {
         return;
     }
     let entry = Item {

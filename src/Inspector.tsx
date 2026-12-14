@@ -16,7 +16,7 @@ import {
   LoaderCircle,
 } from "lucide-react"
 import { Btn, Detail, Logo } from "./components"
-import { AppInfo, displayDate, formatSize, Mode } from "./model"
+import { AppInfo, displayDate, formatSize, manualReview, Mode } from "./model"
 
 type Props = {
   item: AppInfo
@@ -155,7 +155,7 @@ export function Inspector({
               <ScanLine />
               Recherche approfondie
             </button>
-            {a.kind !== "Store" && (
+            {manualReview(a) && !a.protected && (
               <button onClick={() => analyze("force")}>
                 <Wrench />
                 Retrait manuel
@@ -172,13 +172,13 @@ export function Inspector({
           />
           <Btn
             icon={ChevronDown}
-            title="Options de recherche et retrait manuel"
+            title="Options de recherche"
             action={() => toggleLevels(!levelMenu)}
           />
         </div>
         {a.protected ? (
-          a.missing ? (
-            <Btn label="Retrait manuel" icon={Wrench} action={() => analyze("force")} />
+          manualReview(a) ? (
+            <Btn label="Examiner l’entrée orpheline" icon={Wrench} action={() => analyze("force")} />
           ) : (
             <Btn label="Gérer dans Windows" icon={ArrowUpRight} action={openSettings} />
           )

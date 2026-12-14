@@ -17,6 +17,8 @@ pub struct App {
     pub family: String,
     pub protected: bool,
     pub missing: bool,
+    #[serde(rename = "canHide")]
+    pub can_hide: bool,
     pub repairable: bool,
     pub kind: String,
     pub scope: String,
@@ -103,7 +105,8 @@ pub fn desktop() -> Vec<App> {
                 && plan.as_ref().is_ok_and(|(file, _)| {
                     file.eq_ignore_ascii_case(&system().join("msiexec.exe").display().to_string())
                 });
-            let protected = flag(&key, "NoRemove") || plan.is_err() || missing;
+            let protected =
+                key.get_value::<u32, _>("NoRemove").unwrap_or(0) != 0 || plan.is_err() || missing;
             if let Ok((exe, _)) = plan {
                 if !exe.to_lowercase().ends_with("msiexec.exe") {
                     if location.is_empty()
@@ -152,6 +155,10 @@ pub fn desktop() -> Vec<App> {
                 uninstall: raw,
                 protected,
                 missing,
+                can_hide: missing
+                    && tag == "HKCU"
+                    && kind == "EXE"
+                    && crate::registry::can_flag(&key),
                 repairable,
                 ..Default::default()
             });

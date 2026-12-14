@@ -203,11 +203,17 @@ pub fn extend(out: &mut Vec<Item>, a: &crate::inventory::App, mode: &str) {
     let programs = local.join("Programs");
     let p = programs.join(name);
     if p.is_dir() && is_program_folder(&p) {
+        let eligible = mode == "force"
+            && !a.protected
+            && a.kind != "Store"
+            && (a.location.is_empty()
+                || Path::new(&a.location.to_lowercase())
+                    == Path::new(&p.to_string_lossy().to_lowercase()));
         if let Some(it) = out
             .iter_mut()
             .find(|it| it.path.eq_ignore_ascii_case(&p.display().to_string()))
         {
-            if !it.partial && mode == "force" {
+            if !it.partial && eligible {
                 it.movable = true;
                 it.category = "Programme local".into();
                 it.note = "Retrait manuel · ne lance pas l’assistant de l’éditeur".into();
@@ -217,12 +223,12 @@ pub fn extend(out: &mut Vec<Item>, a: &crate::inventory::App, mode: &str) {
                 out,
                 p,
                 "Programme local",
-                if mode == "force" {
+                if eligible {
                     "Retrait manuel · programme de la session"
                 } else {
                     "Programme local · lecture seule"
                 },
-                mode == "force",
+                eligible,
             );
         }
     }
@@ -324,6 +330,31 @@ pub fn extend(out: &mut Vec<Item>, a: &crate::inventory::App, mode: &str) {
     }
 }
 
+/// A cached registration can change while its details are open.
+pub fn protect_registration(
+    items: &mut [Item],
+    app: &crate::inventory::App,
+    current: Option<&crate::inventory::App>,
+) {
+    let reason = if app.protected || current.is_some_and(|a| a.protected) {
+        "Application protégée · lecture seule"
+    } else if current.is_some_and(|a| {
+        a.name != app.name
+            || a.version != app.version
+            || a.location != app.location
+            || a.uninstall != app.uninstall
+            || a.publisher != app.publisher
+    }) {
+        "Application modifiée · actualisez la liste"
+    } else {
+        return;
+    };
+    for it in items.iter_mut().filter(|i| i.movable) {
+        it.movable = false;
+        it.note = reason.into();
+    }
+}
+
 /// A distinct registration under the candidate folder makes ownership ambiguous.
 pub fn protect_shared(items: &mut [Item], other: &[&crate::inventory::App]) {
     for it in items.iter_mut().filter(|i| {
@@ -350,6 +381,34 @@ pub fn protect_shared(items: &mut [Item], other: &[&crate::inventory::App]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn protected_and_changed_entries_keep_files_read_only() {
+        use crate::inventory::App;
+        let app = App {
+            name: "Example".into(),
+            ..App::default()
+        };
+        let locked = App {
+            protected: true,
+            ..app.clone()
+        };
+        let changed = App {
+            version: "2.0".into(),
+            ..app.clone()
+        };
+        for (original, current, expected) in [
+            (&app, Some(&app), true),
+            (&locked, None, false),
+            (&app, Some(&locked), false),
+            (&app, Some(&changed), false),
+        ] {
+            let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+            let mut rows = ["Raccourci", "Programme local", "Dossier"]
+                .map(|category| inspect(fixture.clone(), category, "", true).unwrap());
+            protect_registration(&mut rows, original, current);
+            assert!(rows.iter().all(|i| i.movable == expected));
+        }
+    }
     #[test]
     fn safe_profile_names() {
         for s in ["Default", "Profile 1", "Profile 204"] {

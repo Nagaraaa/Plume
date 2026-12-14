@@ -514,7 +514,9 @@ pub fn restore(it: &Item) -> Res<()> {
     {
         return Err("Destination non autorisée.".into());
     }
-    if src.is_dir() && measure(&src).1 {
+    if it.category == "Programme local" {
+        verify_saved_content(it, &src)?;
+    } else if src.is_dir() && measure(&src).1 {
         return Err("Le dossier contient un lien ou des éléments inaccessibles.".into());
     }
     move_once(&src, p)
@@ -532,9 +534,12 @@ fn prepare_recycle(it: &Item) -> Res<PathBuf> {
     if entries.count() != 2 {
         return Err("Le dossier de quarantaine a changé.".into());
     }
-    let actual =
-        inspect(dir.join("contenu"), &it.category, "", false).ok_or("Contenu inaccessible.")?;
-    if (it.category == crate::trace::CATEGORY && !crate::trace::verify(it, &dir.join("contenu")))
+    verify_saved_content(it, &dir.join("contenu"))?;
+    Ok(dir)
+}
+fn verify_saved_content(it: &Item, src: &Path) -> Res<()> {
+    let actual = inspect(src.to_owned(), &it.category, "", false).ok_or("Contenu inaccessible.")?;
+    if (it.category == crate::trace::CATEGORY && !crate::trace::verify(it, src))
         || actual.partial
         || actual.bytes != it.bytes
         || actual.modified != it.modified
@@ -543,7 +548,7 @@ fn prepare_recycle(it: &Item) -> Res<PathBuf> {
             "Le contenu a changé depuis sa mise en quarantaine. Contrôlez le dossier.".into(),
         );
     }
-    Ok(dir)
+    Ok(())
 }
 pub fn recycle(it: &Item) -> Res<()> {
     crate::native::recycle(&prepare_recycle(it)?)
@@ -747,6 +752,26 @@ mod tests {
         let mut force = vec![];
         crate::scope::extend(&mut force, &fake, "force");
         assert_eq!(force.len(), 1);
+        assert!(force[0].movable);
+        for restricted in [
+            App {
+                protected: true,
+                ..fake.clone()
+            },
+            App {
+                kind: "Store".into(),
+                ..fake.clone()
+            },
+            App {
+                location: parent.join("Elsewhere").display().to_string(),
+                ..fake.clone()
+            },
+        ] {
+            let mut rows = vec![];
+            crate::scope::extend(&mut rows, &restricted, "force");
+            assert!(!rows.is_empty());
+            assert!(!rows.iter().any(|i| i.movable));
+        }
         let mut ambiguous = force.clone();
         crate::scope::protect_shared(
             &mut ambiguous,
@@ -768,5 +793,15 @@ mod tests {
         hold(&force[0]).unwrap();
         restore(&saved().unwrap()[0]).unwrap();
         assert_eq!(fs::read(bin.join("app.sample")).unwrap(), b"test");
+        hold(&force[0]).unwrap();
+        let item = &saved().unwrap()[0];
+        let altered = vault()
+            .unwrap()
+            .join(&item.id)
+            .join("contenu")
+            .join("new.txt");
+        fs::write(&altered, b"unexpected file").unwrap();
+        assert!(restore(item).unwrap_err().contains("changé"));
+        assert!(altered.is_file() && !bin.exists());
     }
 }

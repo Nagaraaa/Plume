@@ -57,6 +57,7 @@ import {
   displayDate,
   formatSize,
   labels,
+  manualReview,
   refine,
   normalize,
 } from "./model"
@@ -96,6 +97,7 @@ type ScanRequest = {
   title: string
   mode: Mode
   removed?: boolean
+  allowManual?: boolean
   kind?: AppInfo["kind"]
   fields: {
     id?: string
@@ -439,7 +441,14 @@ function App() {
     })
   }
   function analyze(a: AppInfo, mode: Mode = pref.mode, removed = false) {
-    return loadScan({ title: a.name, kind: a.kind, mode, removed, fields: { id: a.id } })
+    return loadScan({
+      title: a.name,
+      kind: a.kind,
+      mode,
+      removed,
+      allowManual: manualReview(a),
+      fields: { id: a.id },
+    })
   }
   function clean(scope: Source, mode: Mode, query?: string, days?: number, types?: string[]) {
     return loadScan({
@@ -699,7 +708,9 @@ function App() {
                 >
                   <option value="standard">Recherche ciblée</option>
                   <option value="deep">Recherche approfondie</option>
-                  {currentScan.kind !== "Store" && <option value="force">Retrait manuel</option>}
+                  {(currentScan.allowManual || currentScan.fields.query) && (
+                    <option value="force">Retrait manuel</option>
+                  )}
                 </select>
               )}
               <Btn title="Réanalyser · F5" icon={RefreshCw} action={() => loadScan(currentScan)} />
@@ -1245,7 +1256,7 @@ function App() {
             </div>
             <div className="item info">
               <img src={mark} width="25" alt="" />
-              Plume <span>0.3.1</span>
+              Plume <span>0.3.2</span>
               <i />
               Windows x64 · MIT
             </div>

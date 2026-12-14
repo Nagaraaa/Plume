@@ -1,5 +1,5 @@
 import { it, expect } from "vitest"
-import { AppInfo, refine, formatSize, displayDate } from "./model"
+import { AppInfo, refine, formatSize, displayDate, manualReview } from "./model"
 const apps = [
   { name: "Éditeur 10", publisher: "Alpha", kind: "Store", version: "2", bytes: 1056 },
   { name: "Éditeur 2", publisher: "Alpha", kind: "MSI", version: "3", bytes: 9 },
@@ -11,6 +11,14 @@ it("recherche sur plusieurs champs, sans accents", () =>
     "Éditeur 10",
   ]))
 it("sépare les paquets Store", () => expect(refine(apps, "", 2, "name", false)).toEqual([apps[0]]))
+it("réserve le retrait manuel aux programmes admissibles et aux entrées orphelines vérifiées", () => {
+  const missing = { ...apps[2], protected: true, missing: true }
+  expect(manualReview(apps[0])).toBe(false)
+  expect(manualReview(apps[2])).toBe(true)
+  expect(manualReview(missing)).toBe(false)
+  expect(manualReview({ ...missing, canHide: true })).toBe(true)
+  expect(manualReview({ ...missing, canHide: true, kind: "MSI" })).toBe(false)
+})
 it("garde les tailles inconnues à la fin", () =>
   expect(refine(apps, "", 0, "bytes", true).map((a) => a.bytes)).toEqual([1056, 9, 0]))
 it("préserve les données sources et les valeurs manquantes", () => {

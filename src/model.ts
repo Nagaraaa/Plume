@@ -7,6 +7,7 @@ export type AppInfo = {
   family: string
   protected: boolean
   missing?: boolean
+  canHide?: boolean
   repairable?: boolean
   kind: "EXE" | "MSI" | "Store"
   scope: string
@@ -15,6 +16,9 @@ export type AppInfo = {
   key: string
   uninstall: string
   icon: string
+}
+export function manualReview(a: AppInfo) {
+  return a.kind !== "Store" && (!a.protected || (a.kind === "EXE" && !!a.missing && !!a.canHide))
 }
 export type Finding = {
   id: string

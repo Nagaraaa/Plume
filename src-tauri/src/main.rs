@@ -273,9 +273,6 @@ async fn scan(
         if level != "standard" && a.kind != "Store" {
             associations::extend(&mut out, &a);
         }
-        if level == "force" && !manual {
-            registry::include_orphan(&mut out, &a);
-        }
         let removed = !manual
             && a.kind != "Store"
             && REMOVED
@@ -284,6 +281,7 @@ async fn scan(
                 .get(&a.id)
                 .is_some_and(|r| r.app.name == a.name && r.app.version == a.version);
         let current = inventory::desktop();
+        let fresh = current.iter().find(|b| b.id == a.id);
         let other = current.iter().filter(|b| b.id != a.id).collect::<Vec<_>>();
         scope::protect_shared(&mut out, &other);
         if removed
@@ -302,6 +300,11 @@ async fn scan(
                     snapshot.extend(&mut out)
                 }
             }
+        }
+        scope::protect_registration(&mut out, &a, fresh);
+        // The orphan flag is separately verified against the live HKCU entry.
+        if level == "force" && !manual && fresh.is_some_and(|b| b.can_hide) {
+            registry::include_orphan(&mut out, &a);
         }
         out
     } else {
