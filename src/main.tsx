@@ -102,6 +102,7 @@ type ScanRequest = {
   fields: {
     id?: string
     query?: string | null
+    target?: string
     source?: Source | null
     days?: number
     types?: string[] | null
@@ -450,12 +451,20 @@ function App() {
       fields: { id: a.id },
     })
   }
-  function clean(scope: Source, mode: Mode, query?: string, days?: number, types?: string[]) {
+  function clean(
+    scope: Source,
+    mode: Mode,
+    query?: string,
+    days?: number,
+    types?: string[],
+    target?: string,
+  ) {
     return loadScan({
       title: query || scanLabels[scope],
       mode,
       fields: {
         query: query ?? null,
+        target,
         source: ["manual", "temp"].includes(scope) ? null : scope,
         days: days ?? 7,
         types: types ?? null,
@@ -512,7 +521,9 @@ function App() {
         const left = items.length - index - 1
         if (left > 0)
           report.push(
-            left === 1 ? "Une désinstallation non lancée." : left + " désinstallations non lancées.",
+            left === 1
+              ? "Une désinstallation non lancée."
+              : left + " désinstallations non lancées.",
           )
         break
       }
@@ -540,7 +551,10 @@ function App() {
       })
       if (marked.some((a) => a.category === "Registre") && result.done.length) refresh()
       if (restore) aux(3)
-      else setScan((old) => old && { ...old, hits: old.hits.filter((x) => !result.done.includes(x.id)) })
+      else
+        setScan(
+          (old) => old && { ...old, hits: old.hits.filter((x) => !result.done.includes(x.id)) },
+        )
       markFiles([])
       if (result.done.length)
         notify(
@@ -576,7 +590,12 @@ function App() {
             key={format}
             onClick={() =>
               work("Export", async () => {
-                const message = await invoke<string>("export_list", { ids, format, source, columns })
+                const message = await invoke<string>("export_list", {
+                  ids,
+                  format,
+                  source,
+                  columns,
+                })
                 if (message) notify(message)
               })
             }
@@ -824,7 +843,9 @@ function App() {
                   {(Object.keys(labels) as Column[]).slice(1).map((k) => (
                     <button
                       key={k}
-                      onClick={() => settings({ columns: { ...pref.columns, [k]: !pref.columns[k] } })}
+                      onClick={() =>
+                        settings({ columns: { ...pref.columns, [k]: !pref.columns[k] } })
+                      }
                     >
                       <Check style={{ opacity: pref.columns[k] ? 1 : 0 }} />
                       {labels[k]}
@@ -878,7 +899,9 @@ function App() {
             )}
             <section
               className={
-                "browser " + (pref.layout === "grid" ? "mosaic " : "") + (active ? "inspecting" : "")
+                "browser " +
+                (pref.layout === "grid" ? "mosaic " : "") +
+                (active ? "inspecting" : "")
               }
             >
               <div className="sheet">
@@ -908,7 +931,9 @@ function App() {
                         : match
                           ? "Aucune installation associée"
                           : "Aucune application trouvée"}
-                      {!loading && !storeLoading && <Btn label="Réinitialiser" action={resetTerms} />}
+                      {!loading && !storeLoading && (
+                        <Btn label="Réinitialiser" action={resetTerms} />
+                      )}
                     </Empty>
                   ) : (
                     shown.map((a) => (
@@ -967,7 +992,8 @@ function App() {
                                       e.key === "ArrowDown"
                                         ? row?.nextElementSibling
                                         : row?.previousElementSibling
-                                    const node = sibling?.querySelector<HTMLButtonElement>(".entryHit")
+                                    const node =
+                                      sibling?.querySelector<HTMLButtonElement>(".entryHit")
                                     node?.focus()
                                     if (active) node?.click()
                                   }}
@@ -976,7 +1002,8 @@ function App() {
                                 </button>
                                 {(active || pref.layout === "grid") && (
                                   <small className="ellipsis">
-                                    {a.publisher && a.publisher.toLowerCase() !== a.name.toLowerCase()
+                                    {a.publisher &&
+                                    a.publisher.toLowerCase() !== a.name.toLowerCase()
                                       ? a.publisher
                                       : a.version || a.kind}
                                   </small>
@@ -1030,8 +1057,8 @@ function App() {
                       <i />
                       {!term && !match && !problemOnly && group === 0 && !storeError && (
                         <span>
-                          {catalog.length - totals} classiques <em>·</em> {storeLoading ? "…" : totals}{" "}
-                          Microsoft Store
+                          {catalog.length - totals} classiques <em>·</em>{" "}
+                          {storeLoading ? "…" : totals} Microsoft Store
                         </span>
                       )}
                     </>
@@ -1116,15 +1143,23 @@ function App() {
                     <Btn title="Copier le chemin" icon={Copy} action={() => copy(a.path)} />
                   </div>
                 ))}
-              {!shortcuts.some((a) => normalize(a.name + " " + a.path).includes(normalize(filter))) &&
-                !starts.some((a) => normalize(a.name + " " + a.command).includes(normalize(filter))) && (
-                  <Empty icon={Power}>Aucune entrée correspondante</Empty>
-                )}
+              {!shortcuts.some((a) =>
+                normalize(a.name + " " + a.path).includes(normalize(filter)),
+              ) &&
+                !starts.some((a) =>
+                  normalize(a.name + " " + a.command).includes(normalize(filter)),
+                ) && <Empty icon={Power}>Aucune entrée correspondante</Empty>}
             </div>
           </>
         )}
         {page === 2 && !scan && (
-          <Cleaner scan={clean} checkpoint={checkpoint} open={tool} notify={notify} level={pref.mode} />
+          <Cleaner
+            scan={clean}
+            checkpoint={checkpoint}
+            open={tool}
+            notify={notify}
+            level={pref.mode}
+          />
         )}
         {(currentScan || page === 3) && (
           <Findings
@@ -1256,7 +1291,7 @@ function App() {
             </div>
             <div className="item info">
               <img src={mark} width="25" alt="" />
-              Plume <span>0.3.2</span>
+              Plume <span>0.4.0</span>
               <i />
               Windows x64 · MIT
             </div>
@@ -1272,13 +1307,18 @@ function App() {
           {context.app.location && (
             <button
               role="menuitem"
-              onClick={() => invoke("open_app", { id: context.app.id }).catch((e) => notify(String(e)))}
+              onClick={() =>
+                invoke("open_app", { id: context.app.id }).catch((e) => notify(String(e)))
+              }
             >
               <FolderOpen />
               Ouvrir le dossier
             </button>
           )}
-          <button role="menuitem" onClick={() => copy(context.app.name + " " + context.app.version)}>
+          <button
+            role="menuitem"
+            onClick={() => copy(context.app.name + " " + context.app.version)}
+          >
             <Copy />
             Copier le nom et la version
           </button>
@@ -1311,7 +1351,9 @@ function App() {
       {modal === "uninstall" && (
         <Dialog
           title={
-            queue.length === 1 ? "Désinstaller cette application ?" : "Désinstaller ces applications ?"
+            queue.length === 1
+              ? "Désinstaller cette application ?"
+              : "Désinstaller ces applications ?"
           }
           close={() => show("")}
         >
@@ -1329,8 +1371,8 @@ function App() {
             ))}
           </div>
           <p>
-            Chaque désinstallation demande confirmation. Les données supprimées par le désinstalleur ne
-            passent pas par la quarantaine.
+            Chaque désinstallation demande confirmation. Les données supprimées par le désinstalleur
+            ne passent pas par la quarantaine.
           </p>
           <div className="row pointRow">
             <CheckBox

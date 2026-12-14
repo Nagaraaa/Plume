@@ -232,6 +232,13 @@ pub fn extend(out: &mut Vec<Item>, a: &crate::inventory::App, mode: &str) {
             );
         }
     }
+    for row in out
+        .iter_mut()
+        .filter(|r| r.category == "Programme local" && r.movable && r.bytes > 512 * 1024 * 1024)
+    {
+        row.movable = false;
+        row.note = "Programme de plus de 512 Mio · lecture seule".into();
+    }
     let shortcut = roaming
         .join(r"Microsoft\Windows\Start Menu\Programs")
         .join(format!("{name}.lnk"));
@@ -240,8 +247,8 @@ pub fn extend(out: &mut Vec<Item>, a: &crate::inventory::App, mode: &str) {
             out,
             shortcut,
             "Raccourci",
-            "Menu Démarrer · nom exact",
-            true,
+            "Menu Démarrer · nom seul · lecture seule",
+            false,
         )
     }
     if mode == "standard" {
@@ -283,6 +290,7 @@ pub fn extend(out: &mut Vec<Item>, a: &crate::inventory::App, mode: &str) {
     for base in [
         roaming,
         local,
+        envpath("USERPROFILE").join(r"AppData\LocalLow"),
         envpath("PROGRAMDATA"),
         envpath("ProgramFiles"),
         envpath("ProgramFiles(x86)"),
@@ -355,6 +363,30 @@ pub fn protect_registration(
     }
 }
 
+/// Re-check registrations after the native prompt. Orphan flags have their own live check.
+pub fn recheck(
+    chosen: &[&Item],
+    source: &crate::inventory::App,
+    current: &[crate::inventory::App],
+) -> Res<()> {
+    let mut files: Vec<_> = chosen
+        .iter()
+        .filter(|row| row.category != "Registre")
+        .map(|row| (*row).clone())
+        .collect();
+    let fresh = current.iter().find(|app| app.id == source.id);
+    protect_registration(&mut files, source, fresh);
+    let others = current
+        .iter()
+        .filter(|app| app.id != source.id)
+        .collect::<Vec<_>>();
+    protect_shared(&mut files, &others);
+    if files.iter().any(|row| !row.movable) {
+        return Err("Une application a changé. Relancez l’analyse.".into());
+    }
+    Ok(())
+}
+
 /// A distinct registration under the candidate folder makes ownership ambiguous.
 pub fn protect_shared(items: &mut [Item], other: &[&crate::inventory::App]) {
     for it in items.iter_mut().filter(|i| {
@@ -367,11 +399,11 @@ pub fn protect_shared(items: &mut [Item], other: &[&crate::inventory::App]) {
         let folder = PathBuf::from(it.path.to_lowercase());
         if other.iter().any(|b| {
             let at = PathBuf::from(b.location.to_lowercase());
-            let same_name = it
-                .name
-                .trim_end_matches(".lnk")
-                .eq_ignore_ascii_case(&b.name);
-            same_name || (!b.location.is_empty() && at.starts_with(&folder))
+            let same_name = [b.name.as_str(), basic_name(&b.name)]
+                .iter()
+                .any(|n| it.name.trim_end_matches(".lnk").eq_ignore_ascii_case(n));
+            same_name
+                || (!b.location.is_empty() && (at.starts_with(&folder) || folder.starts_with(&at)))
         }) {
             it.movable = false;
             it.note = "Autre application inscrite · lecture seule".into();
@@ -381,6 +413,43 @@ pub fn protect_shared(items: &mut [Item], other: &[&crate::inventory::App]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn new_registration_during_confirmation_blocks_moving_shared_files() {
+        use crate::inventory::App;
+        let mut item = inspect(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
+            "Programme local",
+            "",
+            true,
+        )
+        .unwrap();
+        item.path = r"C:\Example\Studio".into();
+        item.name = "Studio".into();
+        let source = App {
+            id: "original".into(),
+            name: item.name.clone(),
+            ..App::default()
+        };
+        assert!(recheck(&[&item], &source, &[]).is_ok());
+        for path in [
+            r"C:\Example\Studio\Beta",
+            r"C:\Example",
+            r"C:\Example\Studio",
+        ] {
+            let other = App {
+                id: "another".into(),
+                location: path.into(),
+                ..App::default()
+            };
+            assert!(recheck(&[&item], &source, &[other]).is_err());
+        }
+        let other = App {
+            id: "another".into(),
+            location: r"C:\Example\Studio2".into(),
+            ..App::default()
+        };
+        assert!(recheck(&[&item], &source, &[other]).is_ok());
+    }
     #[test]
     fn protected_and_changed_entries_keep_files_read_only() {
         use crate::inventory::App;

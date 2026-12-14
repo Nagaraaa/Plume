@@ -538,7 +538,13 @@ select:focus-visible {
 .manual > small {
   margin-top: 10px;
 }
+.manual .pickedPath {
+  display: block;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
 .manual .queryBox {
+  min-width: 0;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 7px;

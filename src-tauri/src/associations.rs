@@ -16,7 +16,7 @@ const MAX_EXTENSIONS: usize = 2_048;
 const MAX_RESULTS: usize = 192;
 
 fn product_names(a: &App) -> Vec<String> {
-    if !matches!(a.kind.as_str(), "EXE" | "") {
+    if !matches!(a.kind.as_str(), "EXE" | "MSI" | "") {
         return vec![];
     }
     let display = a.name.trim();

@@ -21,6 +21,7 @@ export function manualReview(a: AppInfo) {
   return a.kind !== "Store" && (!a.protected || (a.kind === "EXE" && !!a.missing && !!a.canHide))
 }
 export type Finding = {
+  digest?: string
   id: string
   name: string
   path: string

@@ -3,12 +3,16 @@
 mod actions;
 mod associations;
 mod cleanup;
+mod fingerprint;
 mod inventory;
 mod maintenance;
+mod manual;
 mod native;
+mod references;
 mod registry;
 mod reports;
 mod scope;
+mod shortcuts;
 mod startup;
 mod trace;
 use cleanup::Item;
@@ -48,6 +52,12 @@ impl Drop for ScanGuard {
     }
 }
 static SCAN: Mutex<Vec<Item>> = Mutex::new(Vec::new());
+// SCAN and its source are updated under the operation guard.
+struct ScanOrigin {
+    app: App,
+    was_registered: bool,
+}
+static SCAN_APP: Mutex<Option<ScanOrigin>> = Mutex::new(None);
 static ACTION: Mutex<()> = Mutex::new(());
 fn data() -> Res<PathBuf> {
     let d = cleanup::envpath("LOCALAPPDATA").join("Plume-Data");
@@ -241,6 +251,7 @@ async fn scan(
     source: Option<String>,
     days: Option<u64>,
     types: Option<Vec<String>>,
+    target: Option<String>,
 ) -> Res<Vec<Item>> {
     let _guard = operation()?;
     CANCEL.store(false, Ordering::Release);
@@ -249,6 +260,10 @@ async fn scan(
     let level = mode.as_deref().unwrap_or("standard");
     if !matches!(level, "standard" | "deep" | "force") {
         return Err("Niveau inconnu.".into());
+    }
+    let mut origin = None;
+    if target.is_some() && (query.is_none() || id.is_some() || source.is_some()) {
+        return Err("Sélection incohérente.".into());
     }
     let mut result = if let Some(source) = source {
         crate::scope::browse(&source)?
@@ -263,6 +278,10 @@ async fn scan(
                     .map(|r| r.app.clone())
                     .ok_or("Rechargez la liste.")
             })?,
+            None if target.is_some() => manual::resolve(
+                target.as_deref().unwrap_or_default(),
+                query.as_deref().unwrap_or_default(),
+            )?,
             None => App {
                 name: query.unwrap_or_default().trim().to_owned(),
                 ..App::default()
@@ -270,8 +289,13 @@ async fn scan(
         };
         let mut out = cleanup::leftovers(&a, manual, level != "standard")?;
         crate::scope::extend(&mut out, &a, level);
+        if target.is_some() {
+            manual::constrain(&mut out, &a);
+        }
         if level != "standard" && a.kind != "Store" {
             associations::extend(&mut out, &a);
+            references::extend(&mut out, &a);
+            shortcuts::extend(&mut out, &a);
         }
         let removed = !manual
             && a.kind != "Store"
@@ -306,6 +330,10 @@ async fn scan(
         if level == "force" && !manual && fresh.is_some_and(|b| b.can_hide) {
             registry::include_orphan(&mut out, &a);
         }
+        origin = Some(ScanOrigin {
+            app: a,
+            was_registered: fresh.is_some(),
+        });
         out
     } else {
         cleanup::temps(days.unwrap_or(7), types.as_deref())?
@@ -318,6 +346,7 @@ async fn scan(
         row.id = format!("{seq}-{i}");
     }
     *SCAN.lock().unwrap() = result.clone();
+    *SCAN_APP.lock().unwrap() = origin;
     Ok(result)
 }
 #[tauri::command]
@@ -388,6 +417,12 @@ async fn change_files(ids: Vec<String>, restore: bool, recycle: Option<bool>) ->
         "Envoyer la sélection à la Corbeille ? La restauration dans Plume ne sera plus possible. Si Windows annonce une suppression définitive, annulez pour conserver ces données."
     } else if any_keys && !restore {
         "Les clés admissibles seront renommées. Les entrées sans désinstalleur seront masquées. Les fichiers cochés seront déplacés, ce qui peut réinitialiser des réglages. Fermez les applications concernées."
+    } else if restore
+        && chosen
+            .iter()
+            .any(|i| i.category == "Programme local" && i.digest.is_empty())
+    {
+        "Ancienne quarantaine sans empreinte SHA-256. Seules la taille et les métadonnées du programme peuvent être vérifiées. Restaurer à l’emplacement d’origine ?"
     } else if restore {
         "Les éléments reprendront leur emplacement d’origine."
     } else {
@@ -424,6 +459,15 @@ async fn change_files(ids: Vec<String>, restore: bool, recycle: Option<bool>) ->
     }
     let mut done = vec![];
     let mut errors = vec![];
+    if !restore {
+        if let Some(source) = SCAN_APP.lock().unwrap().as_ref() {
+            let current = inventory::desktop();
+            if source.was_registered != current.iter().any(|a| a.id == source.app.id) {
+                return Err("L’installation a changé. Relancez l’analyse.".into());
+            }
+            scope::recheck(&chosen, &source.app, &current)?;
+        }
+    }
     for it in chosen {
         match if bin {
             cleanup::recycle(it)
@@ -546,7 +590,7 @@ fn main() {
             maintenance::checkpoint,
             maintenance::repair,
             maintenance::inspect_install,
-            maintenance::pick_folder,
+            manual::pick_target,
             maintenance::export_application,
             maintenance::startup_files,
             inventory_list,

@@ -54,14 +54,29 @@ export function Findings({
 }: Props) {
   const [term, search] = useState(""),
     [only, setOnly] = useState("all")
+  const actionable = useMemo(
+    () =>
+      new Set(
+        allowedRows(
+          items.filter((f) => !isSharedValue(f)),
+          ignored,
+          saved,
+        ).map((f) => f.id),
+      ),
+    [items, ignored, saved],
+  )
+  const hasMix = !saved && actionable.size > 0 && actionable.size < items.length
+  const filter = only === "available" && !hasMix ? "all" : only
   const visible = useMemo(
     () =>
       items.filter(
         (f) =>
-          (only === "all" || (only === "reg") === isRegistry(f)) &&
+          (filter === "available"
+            ? actionable.has(f.id)
+            : filter === "all" || (filter === "reg") === isRegistry(f)) &&
           normalize(f.path + " " + f.note + " " + f.category).includes(normalize(term)),
       ),
-    [items, only, term],
+    [items, filter, term, actionable],
   )
   // Shared class mappings are informational, even if a future scanner marks one movable.
   const entries = visible.filter((f) => !isSharedValue(f))
@@ -118,16 +133,22 @@ export function Findings({
           }}
         />
         <i />
-        {hasKeys && (
+        {(hasKeys || hasMix) && (
           <div className="seg">
             {[
               ["all", "Tout"],
-              ["files", "Fichiers"],
-              ["reg", "Registre"],
+              ...(hasKeys
+                ? [
+                    ["files", "Fichiers"],
+                    ["reg", "Registre"],
+                  ]
+                : []),
+              ...(hasMix ? [["available", "Déplaçables"]] : []),
             ].map(([key, title]) => (
               <button
                 key={key}
-                className={only === key ? "on" : ""}
+                className={filter === key ? "on" : ""}
+                aria-pressed={filter === key}
                 onClick={() => {
                   setOnly(key)
                   clearSelection()
@@ -140,7 +161,7 @@ export function Findings({
         )}
         {exportMenu(visible.map((f) => f.id))}
       </div>
-      {force && !saved && (
+      {force && !saved && eligible.length > 0 && (
         <div className="warningLine">
           <TriangleAlert />
           Vérifiez les chemins avant de déplacer les fichiers.
@@ -243,7 +264,12 @@ export function Findings({
                       action={off && !exact ? manage : () => ignore(f)}
                     />
                   )}
-                  <Btn title="Copier le chemin" icon={Copy} style="flat" action={() => copy(f.path)} />
+                  <Btn
+                    title="Copier le chemin"
+                    icon={Copy}
+                    style="flat"
+                    action={() => copy(f.path)}
+                  />
                   {!saved && (
                     <Btn
                       title={reg ? "Sauvegarder la clé en .reg" : "Afficher dans l’Explorateur"}
@@ -259,7 +285,7 @@ export function Findings({
           {shared.length > 6 ? (
             <details open={only === "reg" || !!term || !entries.length}>
               <summary style={{ paddingInline: 17 }}>
-                Associations de fichiers ({shared.length}) · lecture seule
+                Références du registre ({shared.length}) · lecture seule
               </summary>
               {associations}
             </details>
@@ -280,7 +306,12 @@ export function Findings({
           <Btn
             icon={Trash2}
             label="Corbeille"
-            disabled={!chosen.length || chosen.some((f) => f.category === "Registre")}
+            disabled={
+              !chosen.length ||
+              chosen.some(
+                (f) => f.category === "Registre" || (f.category === "Programme local" && !f.digest),
+              )
+            }
             action={() => change(true, chosen, true)}
           />
         )}

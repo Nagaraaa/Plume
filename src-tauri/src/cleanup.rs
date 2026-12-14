@@ -425,9 +425,13 @@ pub fn hold(it: &Item) -> Res<()> {
     if it.category != "Registre" {
         check_source(it)?;
     }
+    let mut saved = it.clone();
+    if it.category == "Programme local" {
+        saved.digest = crate::fingerprint::program(Path::new(&it.path))?;
+        check_source(it)?;
+    }
     let dir = vault()?.join(stamp());
     fs::create_dir(&dir).map_err(|e| e.to_string())?;
-    let mut saved = it.clone();
     saved.id = dir.file_name().unwrap().to_string_lossy().into();
     saved.date = chrono::Local::now().format("%d/%m/%Y %H:%M").to_string();
     use std::io::Write;
@@ -522,6 +526,11 @@ pub fn restore(it: &Item) -> Res<()> {
     move_once(&src, p)
 }
 fn prepare_recycle(it: &Item) -> Res<PathBuf> {
+    if it.category == "Programme local" && it.digest.is_empty() {
+        return Err(
+            "Ancienne quarantaine sans empreinte. Seule la restauration est disponible.".into(),
+        );
+    }
     let dir = vault()?.join(&it.id);
     if it.category == "Registre"
         || get_saved(&dir).as_ref() != Some(it)
@@ -543,6 +552,9 @@ fn verify_saved_content(it: &Item, src: &Path) -> Res<()> {
         || actual.partial
         || actual.bytes != it.bytes
         || actual.modified != it.modified
+        || (it.category == "Programme local"
+            && !it.digest.is_empty()
+            && crate::fingerprint::program(src)? != it.digest)
     {
         return Err(
             "Le contenu a changé depuis sa mise en quarantaine. Contrôlez le dossier.".into(),
@@ -753,6 +765,12 @@ mod tests {
         crate::scope::extend(&mut force, &fake, "force");
         assert_eq!(force.len(), 1);
         assert!(force[0].movable);
+        let versioned = App {
+            name: "StudioPlume 1.2.3".into(),
+            id: "other".into(),
+            ..App::default()
+        };
+        assert!(crate::scope::recheck(&[&force[0]], &fake, &[versioned]).is_err());
         for restricted in [
             App {
                 protected: true,
@@ -795,6 +813,27 @@ mod tests {
         assert_eq!(fs::read(bin.join("app.sample")).unwrap(), b"test");
         hold(&force[0]).unwrap();
         let item = &saved().unwrap()[0];
+        assert_eq!(item.digest.len(), 64);
+        let held_file = vault()
+            .unwrap()
+            .join(&item.id)
+            .join("contenu")
+            .join("app.sample");
+        let original_time = fs::metadata(&held_file).unwrap().modified().unwrap();
+        let replace = |value: &[u8]| {
+            fs::write(&held_file, value).unwrap();
+            fs::OpenOptions::new()
+                .write(true)
+                .open(&held_file)
+                .unwrap()
+                .set_modified(original_time)
+                .unwrap();
+        };
+        replace(b"edit");
+        assert!(restore(item).unwrap_err().contains("changé"));
+        assert!(prepare_recycle(item).is_err());
+        replace(b"test");
+        assert!(prepare_recycle(item).is_ok());
         let altered = vault()
             .unwrap()
             .join(&item.id)

@@ -6,6 +6,8 @@ import {
   ScanLine,
   SlidersHorizontal,
   FolderOpen,
+  AppWindow,
+  X,
   Files,
   Globe,
   Timer,
@@ -25,7 +27,14 @@ export function Cleaner({
   notify,
   level,
 }: {
-  scan: (scope: Source, mode: Mode, query?: string, days?: number, types?: string[]) => void
+  scan: (
+    scope: Source,
+    mode: Mode,
+    query?: string,
+    days?: number,
+    types?: string[],
+    target?: string,
+  ) => void
   open: (id: string) => void
   checkpoint: () => void
   notify: (s: string) => void
@@ -36,10 +45,15 @@ export function Cleaner({
   const [days, setDays] = useState(7),
     [name, setName] = useState(""),
     [mode, setMode] = useState<Mode>(level)
-  async function folder() {
+  type Choice = { name: string; path: string; token: string }
+  const [picked, setPicked] = useState<Choice | null>(null)
+  async function choose(executable: boolean) {
     try {
-      const dir = await invoke<string | null>("pick_folder")
-      if (dir) setName(dir)
+      const item = await invoke<Choice | null>("pick_target", { executable })
+      if (item) {
+        setName(item.name)
+        setPicked(item)
+      }
     } catch (e) {
       notify(String(e))
     }
@@ -55,18 +69,44 @@ export function Cleaner({
           className="row"
           onSubmit={(e) => {
             e.preventDefault()
-            if (name.trim().length >= 3) scan("manual", mode, name.trim())
+            if (name.trim().length >= 3)
+              scan("manual", mode, name.trim(), undefined, undefined, picked?.token)
           }}
         >
           <div className="queryBox">
             <input
               placeholder="Nom de l’application"
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => {
+                setName(e.target.value)
+                setPicked(null)
+              }}
               aria-label="Nom de l’application"
               maxLength={150}
             />
-            <Btn title="Utiliser le nom d’un dossier" icon={FolderOpen} action={folder} style="flat" />
+            {picked && (
+              <Btn
+                title="Effacer la cible"
+                icon={X}
+                action={() => {
+                  setName("")
+                  setPicked(null)
+                }}
+                style="flat"
+              />
+            )}
+            <Btn
+              title="Choisir un fichier .exe"
+              icon={AppWindow}
+              action={() => choose(true)}
+              style="flat"
+            />
+            <Btn
+              title="Choisir un dossier"
+              icon={FolderOpen}
+              action={() => choose(false)}
+              style="flat"
+            />
           </div>
           <select
             aria-label="Mode de recherche"
@@ -81,11 +121,12 @@ export function Cleaner({
             Rechercher
           </button>
         </form>
-        {mode === "force" && (
-          <small>
-            Inclut les installations de la session au nom exact. Aucun désinstalleur ne sera lancé.
+        {picked && (
+          <small className="pickedPath" title={picked.path}>
+            {picked.path}
           </small>
         )}
+        {mode === "force" && !picked && <small>Aucun désinstalleur ne sera lancé.</small>}
       </div>
       <div className="sweep">
         <div className="row cleanLine">

@@ -55,21 +55,6 @@ pub async fn inspect_install(id: String) -> Res<Value> {
     Ok(json!({"bytes":bytes,"partial":partial}))
 }
 #[tauri::command]
-pub async fn pick_folder() -> Res<Option<String>> {
-    let Some(dir) = rfd::FileDialog::new()
-        .set_title("Utiliser le nom du dossier")
-        .pick_folder()
-    else {
-        return Ok(None);
-    };
-    let name = dir
-        .file_name()
-        .and_then(|p| p.to_str())
-        .filter(|s| cleanup::allowed_name(s))
-        .ok_or("Sélectionnez le dossier précis d’une application.")?;
-    Ok(Some(name.to_string()))
-}
-#[tauri::command]
 pub async fn export_application(id: String) -> Res<String> {
     let a = app(&id)?;
     if a.key.is_empty() {

@@ -4,7 +4,11 @@ const { chromium } = require("playwright"),
   assert = require("node:assert/strict")
 const scale = Number(process.env.PLUME_QA_SCALE || 1)
 assert([1, 1.25, 1.5].includes(scale))
-const out = path.join(__dirname, "output/playwright", scale === 1 ? "" : "dpi" + Math.round(100 * scale))
+const out = path.join(
+  __dirname,
+  "output/playwright",
+  scale === 1 ? "" : "dpi" + Math.round(100 * scale),
+)
 fs.mkdirSync(out, { recursive: true })
 ;(async () => {
   const b = await chromium.launch({ headless: true })
@@ -155,6 +159,14 @@ fs.mkdirSync(out, { recursive: true })
           }
           if (cmd === "export_list") return "Rapport enregistré."
           if (cmd === "diagnostic_mode") return false
+          if (cmd === "pick_target")
+            return {
+              name: "StudioPlume",
+              token: opt.executable ? "choice-exe" : "choice-folder",
+              path:
+                "C:\\Profil\\AppData\\Local\\Programs\\StudioPlume" +
+                (opt.executable ? "\\Studio.exe" : ""),
+            }
           if (cmd === "startup_files") return []
           if (cmd === "inspect_install") return { bytes: 54525952, partial: false }
           if (cmd === "checkpoint") throw new Error("Point refusé pour le test")
@@ -167,7 +179,9 @@ fs.mkdirSync(out, { recursive: true })
             return { done: opt.ids, errors: [] }
           }
           if (cmd === "inventory_list")
-            return apps.filter((a) => a.id !== window.removedId && (a.kind === "Store") === opt.store)
+            return apps.filter(
+              (a) => a.id !== window.removedId && (a.kind === "Store") === opt.store,
+            )
           if (cmd === "rendered") return
           if (cmd === "icons") return icons
           if (cmd === "scan" && opt.query === "SlowMock")
@@ -187,7 +201,8 @@ fs.mkdirSync(out, { recursive: true })
                 ...hits[1],
                 id: "shared" + i,
                 movable: i === 0, // A contradictory flag must never enable a shared value.
-                path: "HKCU\\Software\\Classes\\.ext" + i + "\\OpenWithProgids → StudioPlume.ext" + i,
+                path:
+                  "HKCU\\Software\\Classes\\.ext" + i + "\\OpenWithProgids → StudioPlume.ext" + i,
                 category: "Valeur de registre",
                 note: "Association partagée · lecture seule",
               })),
@@ -202,7 +217,9 @@ fs.mkdirSync(out, { recursive: true })
                 path: "C:\\Profil\\AppData\\Local\\Programs\\Boreal Notes",
                 movable: opt.mode === "force",
                 note:
-                  opt.mode === "force" ? "Programme de la session" : "Programme local · lecture seule",
+                  opt.mode === "force"
+                    ? "Programme de la session"
+                    : "Programme local · lecture seule",
               },
               {
                 ...hits[1],
@@ -269,7 +286,9 @@ fs.mkdirSync(out, { recursive: true })
     }
     const check = async () => {
       const bad = await p.evaluate(() =>
-        Array.from(document.querySelectorAll("main, .grid, .row, .sheet, .browser, .item, .inspector"))
+        Array.from(
+          document.querySelectorAll("main, .grid, .row, .sheet, .browser, .item, .inspector"),
+        )
           .filter((el) => el.clientWidth + 3 < el.scrollWidth)
           .map((e) => [e.className, e.scrollWidth, e.clientWidth]),
       )
@@ -368,6 +387,26 @@ fs.mkdirSync(out, { recursive: true })
     await btn("Annuler").waitFor()
     await p.keyboard.press("Escape")
     await p.getByText("Analyse annulée.").waitFor()
+    await btn("Choisir un fichier .exe").click()
+    await p.getByText(/StudioPlume\\Studio\.exe/).waitFor()
+    await p.getByLabel("Mode de recherche").selectOption("deep")
+    await btn("Rechercher").click()
+    await btn("Déplaçables").click()
+    assert.equal(await p.locator(".results .file").count(), 1)
+    assert.equal(await btn("Sauvegarder la clé en .reg").count(), 0)
+    await p.keyboard.press("F5")
+    await p.waitForFunction(
+      () =>
+        window.calls.filter((x) => x.cmd === "scan" && x.opt.target === "choice-exe").length === 2,
+    )
+    await btn("Retour").click()
+    await btn("Choisir un dossier").click()
+    await btn("Effacer la cible").click()
+    assert(await btn("Rechercher").isDisabled())
+    await btn("Choisir un dossier").click()
+    await btn("Effacer la cible").waitFor()
+    await p.getByLabel("Nom de l’application").fill("StudioPlumeX")
+    assert.equal(await btn("Effacer la cible").count(), 0)
     await p.getByLabel("Nom de l’application").fill("StudioPlume")
     await p.getByLabel("Mode de recherche").selectOption("force")
     await btn("Rechercher").click()
@@ -396,7 +435,8 @@ fs.mkdirSync(out, { recursive: true })
       window.calls.filter((x) => x.cmd === "scan").map((x) => x.opt),
     )
     assert(requests.some((r) => r.days === 90 && r.types.length === 5 && !r.types.includes("bak")))
-    assert(requests.some((r) => r.query === "StudioPlume" && r.mode === "force"))
+    assert(requests.some((r) => r.query === "StudioPlume" && r.mode === "force" && !r.target))
+    assert(requests.filter((r) => r.target === "choice-exe").every((r) => r.mode === "deep"))
     for (const source of ["browsers", "office", "recent"])
       assert(requests.some((r) => r.source === source))
     await btn("Applications").click()
@@ -452,7 +492,10 @@ fs.mkdirSync(out, { recursive: true })
       const result = p.getByRole("dialog", { name: "Résultat" })
       await result.getByText("Une désinstallation non lancée.").waitFor()
       if (scenario === "restart") await result.getByText(/Redémarrage demandé/).waitFor()
-      assert.equal(await p.evaluate(() => window.calls.filter((x) => x.cmd === "uninstall").length), 1)
+      assert.equal(
+        await p.evaluate(() => window.calls.filter((x) => x.cmd === "uninstall").length),
+        1,
+      )
       await result.getByRole("button", { name: "Fermer", exact: true }).last().click()
     }
     await btn("Identifier une application").click()
@@ -472,7 +515,9 @@ fs.mkdirSync(out, { recursive: true })
       await check()
     }
     await btn("Gérer").click()
-    await p.getByLabel("Chemin à exclure").fill("C:\\Profil\\AppData\\Roaming\\Atlas Studio\\Projets")
+    await p
+      .getByLabel("Chemin à exclure")
+      .fill("C:\\Profil\\AppData\\Roaming\\Atlas Studio\\Projets")
     await btn("Ajouter").click()
     await p.waitForTimeout(200)
     await audit("exclusions")
