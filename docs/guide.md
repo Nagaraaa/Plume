@@ -30,7 +30,11 @@ Le bouton **Identifier** accepte un fichier EXE ou une fenêtre. Un programme po
 
 ## Retrait manuel
 
-Depuis **Nettoyage**, cherche un nom précis. Le sélecteur de dossier reprend uniquement le dernier nom du chemin. Une correspondance de nom peut désigner des documents ou une autre application.
+Depuis **Nettoyage**, cherche un nom précis ou choisis un dossier ou un fichier EXE. Le chemin sélectionné apparaît sous le champ. En modifiant le nom, tu repasses à une recherche par nom. Une correspondance de nom peut désigner des documents ou une autre application.
+
+Avec un EXE, Plume examine son dossier parent. Seuls les dossiers de programme admissibles directement sous `%LOCALAPPDATA%\Programs` peuvent être déplacés en retrait manuel. Les autres emplacements choisis sont consultatifs. Le filtre **Déplaçables** apparaît si la liste mélange les deux types de résultats.
+
+La recherche approfondie lit les cibles locales des raccourcis du Bureau et du menu Démarrer sans les ouvrir. Les références du registre et les raccourcis ainsi identifiés restent en lecture seule. La recherche est limitée aux emplacements pris en charge.
 
 Dans la fiche d’une application protégée, les fichiers restent en lecture seule. Si un désinstalleur EXE du compte courant est introuvable et que l’enregistrement est admissible, **Examiner l’entrée orpheline** permet de vérifier l’entrée avant de la masquer. La quarantaine permet de la rétablir. Masquer une entrée ne désinstalle pas son programme.
 
@@ -39,6 +43,7 @@ Dans la fiche d’une application protégée, les fichiers restent en lecture se
 - Dans **Réglages**, ajoute les chemins à protéger. Les exclusions s’appliquent aux sélections de Plume, y compris les parents et sous-dossiers concernés. Elles ne s’appliquent pas aux assistants tiers.
 - Vérifie les chemins, coche les éléments et choisis **Mettre en quarantaine**. Plume déplace les fichiers sur le même lecteur. L’espace reste occupé. Les clés utilisateur admissibles sont renommées et les entrées orphelines sont masquées.
 - Dans **Quarantaine**, coche les éléments puis choisis **Restaurer**. Le dossier parent doit exister et la destination doit être libre. Si elle a été recréée, conserve séparément les deux versions. Si un dossier de programme a changé en quarantaine, Plume bloque son retour. Garde son contenu et son manifeste pour inspection.
+- Pour un dossier **Programme local**, Plume vérifie aussi le contenu des fichiers par SHA-256. La limite est de 512 Mio, 8 192 entrées et 64 niveaux. Une ancienne quarantaine sans empreinte reste restaurable après avertissement. Son envoi à la Corbeille est bloqué.
 - **Corbeille** s’applique aux fichiers et dossiers. Elle retire aussi leur manifeste de Plume. Si Windows propose une suppression définitive, annule pour préserver les données. Pour revenir depuis la Corbeille Windows, restaure le dossier entier, puis rouvre la quarantaine.
 
 ## Nettoyage et données locales

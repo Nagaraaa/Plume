@@ -53,8 +53,9 @@ $p.ExitCode
 | Sujet | Fichiers |
 | --- | --- |
 | Catalogue et vérification après désinstallation | [inventory.rs](src-tauri/src/inventory.rs), [presence.rs](src-tauri/src/presence.rs), [store.ps1](src-tauri/src/store.ps1) |
-| Limites des recherches et copies temporaires | [scope.rs](src-tauri/src/scope.rs), [trace.rs](src-tauri/src/trace.rs), [associations.rs](src-tauri/src/associations.rs) |
-| Quarantaine et registre | [cleanup.rs](src-tauri/src/cleanup.rs), [registry.rs](src-tauri/src/registry.rs) |
+| Limites des recherches et copies temporaires | [scope.rs](src-tauri/src/scope.rs), [manual.rs](src-tauri/src/manual.rs), [trace.rs](src-tauri/src/trace.rs) |
+| Références en lecture seule | [references.rs](src-tauri/src/references.rs), [shortcuts.rs](src-tauri/src/shortcuts.rs), [associations.rs](src-tauri/src/associations.rs) |
+| Quarantaine et registre | [cleanup.rs](src-tauri/src/cleanup.rs), [fingerprint.rs](src-tauri/src/fingerprint.rs), [registry.rs](src-tauri/src/registry.rs) |
 | Parcours et règles de l’interface | [main.tsx](src/main.tsx), [model.ts](src/model.ts), [Findings.tsx](src/Findings.tsx) |
 
 Garde les contrôles d’admissibilité dans le moteur Rust. Pour une nouvelle opération de modification, couvre aussi le refus, l’annulation, les destinations occupées et la restauration. Utilise des fichiers d’essai isolés. Évite les journaux, les captures de profil et les exports réels dans les contributions.

@@ -1,5 +1,12 @@
 # Historique
 
+## 0.4.0 · 14 décembre 2026
+
+- Dans **Nettoyage**, une sélection par dossier ou par EXE conserve le chemin choisi pour les réanalyses. Le filtre **Déplaçables** masque les références en lecture seule.
+- La recherche approfondie examine les raccourcis locaux du Bureau et des menus Démarrer, les chemins d’applications enregistrés, les commandes de démarrage et les dossiers LocalLow.
+- Les fichiers de programme sont vérifiés par SHA-256 lors de la mise en quarantaine et avant la restauration ou le transfert à la Corbeille.
+- Plume recontrôle les inscriptions des programmes classiques après la confirmation de l’utilisateur. Un nouvel occupant du dossier bloque le déplacement.
+
 ## 0.3.2 · 14 décembre 2026
 
 - Les applications protégées restent en lecture seule pendant la recherche de fichiers. Le masquage d’une entrée orpheline exige une vérification distincte.

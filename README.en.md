@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Nagaraaa/Plume/releases/download/v0.3.2/Plume-v0.3.2-windows-x64.zip"><strong>Download for Windows x64</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases/tag/v0.3.2">Preview 0.3.2</a> · <a href="docs/guide.md">French user guide</a>
+  <a href="#build-on-windows"><strong>Build Plume 0.4.0</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases">Published releases</a> · <a href="docs/guide.md">French user guide</a>
 </p>
 
 ![Plume showing installed applications and comparing reported size with folder size](docs/images/detail.png)
@@ -19,20 +19,21 @@ Plume runs the publisher’s uninstaller and checks that the Windows registratio
 
 ## First run
 
-Compare the ZIP file’s SHA-256 checksum with the one on the [release page](https://github.com/Nagaraaa/Plume/releases/tag/v0.3.2), then extract the archive. You can also [build Plume from source](#build-on-windows).
+Extract the portable ZIP or [build Plume from source](#build-on-windows).
 
 Run `Plume.exe` as your regular user. You need WebView2 and Windows PowerShell 5.1. Press <kbd>Ctrl</kbd> + <kbd>F</kbd>, open an application and choose **Rechercher les résidus** to inspect paths without moving anything.
 
 > [!IMPORTANT]
-> **Unsigned preview 0.3.2.** Use a test environment for uninstalls. Quarantine can restore items moved by Plume. It cannot undo changes made by a publisher’s uninstaller. Quarantined files still occupy disk space.
+> **Unsigned preview 0.4.0.** Use a test environment for uninstalls. Quarantine can restore items moved by Plume. It cannot undo changes made by a publisher’s uninstaller. Quarantined files still occupy disk space.
 
 ## Reading the results
 
 | French control | What it does |
 | --- | --- |
 | **Recherche ciblée** | Checks common application folders and registry keys. |
-| **Recherche approfondie** | Adds file associations and checks for a newly created temporary copy of the uninstaller by SHA-256. |
-| **Retrait manuel** | Reviews eligible per-user program folders and orphaned entries. Files from protected applications remain read-only. |
+| **Recherche approfondie** | Checks file associations, startup entries, registered paths and local shortcut targets. Looks for a newly created temporary copy of the uninstaller by SHA-256. |
+| **Retrait manuel** | Select an EXE or folder to inspect per-user program folders and orphaned entries. Files from protected applications remain read-only. |
+| **Déplaçables** | Shows only the results eligible for quarantine when a scan includes read-only items. |
 | **Quarantaine → Restaurer** | Restores eligible items if the original parent exists and the destination is free. |
 
 Only the program folder can be selected in this example. File associations are read-only. Press <kbd>F5</kbd> to scan again without running the uninstaller again.
