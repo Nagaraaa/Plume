@@ -93,3 +93,15 @@ button.cleanLine span:not(.recentDate) {
 .scanChoice [role="alert"] {
   color: var(--danger);
 }
+.afterUninstall {
+  justify-content: space-between;
+  padding: 6px 0;
+  font-weight: 500;
+}
+.afterUninstall select {
+  min-width: 185px;
+}
+.removedTitle.previewTitle small,
+.scanTarget .pendingIcon {
+  color: var(--secondary);
+}

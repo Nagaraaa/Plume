@@ -1,5 +1,13 @@
 # Historique
 
+## 0.9.2 · 14 décembre 2026
+
+- Quand tu confirmes une désinstallation individuelle, choisis **Me demander**, **Recherche ciblée**, **Recherche approfondie** ou **Ne pas analyser**.
+- Si Windows répertorie encore l’application, les deux recherches restent en lecture seule. Tu as jusqu’à cinq minutes pour cliquer sur **Vérifier à nouveau** sans relancer le désinstalleur. Une fois le retrait confirmé, Plume te redonne le choix.
+- **Nettoyage → Résidus d’applications → Désinstallations non confirmées** permet de revoir les applications correspondantes en lecture seule, même après avoir relancé Plume.
+- Le suivi d’installation précise quand lancer la comparaison des fichiers et du registre et comment vérifier les ajouts après la désinstallation.
+- Plume retrouve certains dossiers dont le nom diffère du nom affiché quand les chemins du programme et du désinstalleur concordent. Ils restent en lecture seule.
+
 ## 0.9.1 · 14 décembre 2026
 
 - Les confirmations des actions sensibles suivent le thème clair ou sombre de Plume. **Annuler** reste le choix par défaut. Appuie sur **Échap** ou ferme la fenêtre pour annuler.

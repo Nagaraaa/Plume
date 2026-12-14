@@ -86,6 +86,13 @@ module.exports = async function englishPreview({ p, btn, check, snap }) {
   await p.getByLabel("App name").waitFor()
   await btn("Light theme").click()
   await btn("Tracking").click()
+  await p.getByRole("heading", { name: "See what changes during installation" }).waitFor()
+  await p
+    .getByText(
+      "Start tracking before installation to compare files and registry entries afterward.",
+      { exact: true },
+    )
+    .waitFor()
   await btn("Start tracking").click()
   await btn("Settings").click()
   await btn("Français").click()
@@ -96,9 +103,17 @@ module.exports = async function englishPreview({ p, btn, check, snap }) {
   await btn("English").click()
   await language("en")
   await p.getByRole("button", { name: /Tracking in progress/ }).click()
+  await p.getByRole("heading", { name: "Install the app" }).waitFor()
+  await p
+    .getByText("Keep Plume open and click Compare when the installation finishes.", { exact: true })
+    .waitFor()
   await btn("Compare").click()
   await p.getByText("boreal.exe", { exact: true }).waitFor()
   await shot("tracking")
+  assert.equal(
+    await btn("Verify additions").getAttribute("title"),
+    "Check which paths still exist after uninstalling the app.",
+  )
   await btn("Verify additions").click()
   await btn("Still present").click()
   assert.equal(await btn("Copy path").count(), 1)

@@ -478,6 +478,16 @@ pub fn leftovers(a: &App, manual: bool, deep: bool) -> Res<Vec<Item>> {
     if a.kind != "Store" {
         profile_hints(&mut out, exact, deep);
     }
+    if !manual {
+        if let Some(folder) = crate::inventory::ReferenceTarget::product_folder_hint(a) {
+            if let Some(leaf) = folder.file_name() {
+                for root in ["APPDATA", "LOCALAPPDATA", "PROGRAMDATA"] {
+                    profile_hint(&mut out, envpath(root).join(leaf));
+                }
+            }
+            profile_hint(&mut out, folder);
+        }
+    }
     Ok(out)
 }
 

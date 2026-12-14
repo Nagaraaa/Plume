@@ -1,6 +1,6 @@
 # Sécurité
 
-L’exécutable de Plume 0.9.1 ne porte pas de signature Windows Authenticode. Pour le premier téléchargement, utilise la [publication officielle](https://github.com/Nagaraaa/Plume/releases/tag/v0.9.1). Sauvegarde tes données avant de tester une désinstallation. Privilégie un environnement isolé et un compte standard. Vérifie la commande du désinstalleur avant de l’autoriser.
+L’exécutable de Plume 0.9.2 ne porte pas de signature Windows Authenticode. Pour le premier téléchargement, utilise la [publication officielle](https://github.com/Nagaraaa/Plume/releases/tag/v0.9.2). Sauvegarde tes données avant de tester une désinstallation. Privilégie un environnement isolé et un compte standard. Vérifie la commande du désinstalleur avant de l’autoriser.
 
 Les confirmations des actions sensibles suivent le thème de Plume. **Annuler** est le choix par défaut. Appuie sur **Échap** ou ferme la fenêtre pour annuler. En mode contraste élevé ou si la confirmation de Plume ne peut pas s’afficher, Plume utilise une boîte de dialogue Windows. Les demandes d’élévation de privilèges (UAC) restent distinctes.
 
@@ -26,7 +26,9 @@ La présence d’un chemin ne prouve ni l’identité du fichier ni son apparten
 
 ## Accès système et liens externes
 
-Les références de désinstallation qui permettent de reprendre une analyse restent en mémoire jusqu’à la fermeture de Plume. Une demande de redémarrage ne donne pas de référence réutilisable. Le journal permet une recherche par nom, sans rétablir les autorisations de la session précédente. Vérifie les chemins, surtout si tu as réinstallé l’application.
+Si Windows répertorie encore l’application, les deux recherches proposées sont en lecture seule. **Vérifier à nouveau** concerne uniquement la dernière tentative, pendant cinq minutes au maximum. Plume vérifie le retrait sans relancer le désinstalleur. Une nouvelle tentative de désinstallation ou la fermeture de Plume met fin à ce délai.
+
+Les références de retrait confirmé restent en mémoire jusqu’à la fermeture de Plume. Une demande de redémarrage ne donne pas de référence réutilisable. Le journal seul ne confirme aucun retrait et ne rétablit aucune autorisation. Après avoir relancé Plume, tu peux rechercher par nom un retrait confirmé ou examiner une désinstallation non confirmée en lecture seule. Vérifie les chemins, surtout si tu as réinstallé l’application.
 
 La recherche approfondie consulte les services, pilotes et tâches planifiées en lecture seule. Si nécessaire, Plume interroge le Planificateur de tâches local via l’interface COM de Windows. Le rapport indique le nombre de correspondances par source sans exposer les arguments des commandes.
 

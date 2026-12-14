@@ -187,7 +187,7 @@ fs.mkdirSync(out, { recursive: true })
             if (window.simulate === "update-signature") throw "signature"
             if (window.simulate !== "update-available") return null
             return {
-              version: "0.9.2",
+              version: "0.9.3",
               fr: ["Un détail corrigé."],
               en: ["One fix."],
               size: 12345678,
@@ -195,7 +195,10 @@ fs.mkdirSync(out, { recursive: true })
             }
           }
           if (cmd === "install_update") return false // Native confirmation cancelled.
-          if (cmd === "plugin:window|is_minimized") return !!window.minimized
+          if (cmd === "plugin:window|is_minimized") {
+            if (window.failWindowCheck) throw new Error("Window unavailable")
+            return !!window.minimized
+          }
           if (cmd === "plugin:window|unminimize") {
             window.minimized = false
             return
@@ -236,9 +239,18 @@ fs.mkdirSync(out, { recursive: true })
               })
             if (window.simulate === "restart") return { gone: true, restart: true }
             if (window.simulate === "cancel") throw new Error("Operation cancelled by user")
-            if (window.simulate === "present") return { gone: false, restart: false }
+            if (window.simulate === "present")
+              return { gone: false, restart: false, pending: "trial-" + opt.id }
             throw new Error("Unexpected uninstall")
           }
+          if (cmd === "recheck_uninstall") {
+            if (opt.pending !== "trial-" + opt.id) throw "Invalid reference"
+            if (window.recheck === "expired") throw "Vérification expirée. Actualisez la liste des applications."
+            if (window.recheck === "success") return removed(opt.id)
+            return { gone: false, restart: false, pending: opt.pending }
+          }
+          if (cmd === "scan" && opt.preview)
+            return { hits: [{ ...hits[0], path: profile + "\\AppData\\Roaming\\Boreal Notes", movable: false }], incomplete: [] }
           if (cmd === "watch_state")
             return { active: window.watchActive ?? null, report: window.watchReport ?? null }
           if (cmd === "watch_start") {
@@ -1323,16 +1335,23 @@ fs.mkdirSync(out, { recursive: true })
     )
     await resetApps()
     await btn("Suivi").click()
+    await p.getByRole("heading", { name: "Repérer les changements d’une installation" }).waitFor()
     await p
-      .getByText("Démarrez le suivi avant d’ouvrir l’installateur.", { exact: true })
+      .getByText(
+        "Démarrez le suivi avant l’installation pour comparer ensuite les fichiers et le registre.",
+        { exact: true },
+      )
       .waitFor()
     await snap("suivi")
     await btn("Démarrer le suivi").click()
     await btn("Comparer").waitFor()
     await btn("Applications").click()
     await p.getByRole("button", { name: /Suivi en cours/ }).click()
+    await p.getByRole("heading", { name: "Installez l’application" }).waitFor()
     await p
-      .getByText("Gardez Plume ouvert. Comparez après l’installation.", { exact: true })
+      .getByText("Gardez Plume ouvert et cliquez sur « Comparer » à la fin de l’installation.", {
+        exact: true,
+      })
       .waitFor()
     assert.equal(await p.locator(".watchStart small").count(), 0)
     await snap("suivi-actif")
@@ -1365,6 +1384,10 @@ fs.mkdirSync(out, { recursive: true })
     await p.setViewportSize({ width: 1216, height: 780 })
     await p.getByText("7 sur 7", { exact: true }).waitFor()
     await snap("suivi-rapport")
+    assert.equal(
+      await btn("Vérifier les ajouts").getAttribute("title"),
+      "Vérifier quels chemins existent encore après la désinstallation.",
+    )
     await btn("Vérifier les ajouts").click()
     await p.getByText("Invérifiable", { exact: true }).waitFor()
     assert.equal(await p.getByText("Absent", { exact: true }).count(), 3)
@@ -1416,6 +1439,7 @@ fs.mkdirSync(out, { recursive: true })
     assert.deepEqual(errors, [])
     await tutorialPreview({ p, btn, check, snap })
     await require("./residue.cjs")({ p, btn, check, snap })
+    await require("./unconfirmed.cjs")({ p, btn, check, snap })
     assert.deepEqual(errors, [])
     console.log("Scale " + scale + ", axe-core, " + checked + " audits", JSON.stringify(issues))
     console.log(

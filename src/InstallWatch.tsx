@@ -102,18 +102,18 @@ export function InstallWatch({ state, run, retry, ...actions }: Props) {
       </div>
       <h2>
         {active
-          ? t("Lancez l’installation", "Run the installer")
-          : t("Comparer avant et après", "Compare before and after")}
+          ? t("Installez l’application", "Install the app")
+          : t("Repérer les changements d’une installation", "See what changes during installation")}
       </h2>
       <p>
         {active
           ? t(
-              "Gardez Plume ouvert. Comparez après l’installation.",
-              "Keep Plume open. Compare when the installation finishes.",
+              "Gardez Plume ouvert et cliquez sur « Comparer » à la fin de l’installation.",
+              "Keep Plume open and click Compare when the installation finishes.",
             )
           : t(
-              "Démarrez le suivi avant d’ouvrir l’installateur.",
-              "Start tracking before you open the installer.",
+              "Démarrez le suivi avant l’installation pour comparer ensuite les fichiers et le registre.",
+              "Start tracking before installation to compare files and registry entries afterward.",
             )}
       </p>
       {active && (
@@ -307,15 +307,20 @@ function Changes({
         </span>
         <i />
         {report.items.some((row) => row.change === "added") && (
-          <Btn
-            label={
-              verification
-                ? t("Revérifier", "Check again")
-                : t("Vérifier les ajouts", "Verify additions")
-            }
-            icon={SearchCheck}
-            action={() => run("verify")}
-          />
+          <button
+            type="button"
+            className="btn"
+            title={t(
+              "Vérifier quels chemins existent encore après la désinstallation.",
+              "Check which paths still exist after uninstalling the app.",
+            )}
+            onClick={() => run("verify")}
+          >
+            <SearchCheck />
+            {verification
+              ? t("Revérifier", "Check again")
+              : t("Vérifier les ajouts", "Verify additions")}
+          </button>
         )}
         <Btn
           label={t("Nouveau suivi", "New tracking session")}

@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://nagaraaa.github.io/Plume/?lang=fr"><strong>Essayer la démo</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases/tag/v0.9.1"><strong>Télécharger 0.9.1</strong></a><br>
+  <a href="https://nagaraaa.github.io/Plume/?lang=fr"><strong>Essayer la démo</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases/tag/v0.9.2"><strong>Télécharger 0.9.2</strong></a><br>
   Windows x64 · <strong>Préversion non signée</strong>
 </p>
 
@@ -26,7 +26,7 @@ Quand tu retires une application, ses réglages et ses caches peuvent rester sur
 
 Mesure un dossier sans rien désinstaller. Plume nécessite WebView2 et Windows PowerShell 5.1.
 
-1. Extrais le ZIP portable (`Plume-v0.9.1-windows-x64.zip`) puis lance `Plume.exe` avec ton compte habituel.
+1. Extrais le ZIP portable (`Plume-v0.9.2-windows-x64.zip`) puis lance `Plume.exe` avec ton compte habituel.
    Sur un nouveau profil, tu peux choisir **Passer** et revoir les quatre étapes du tutoriel dans **Réglages** ou **Quarantaine**.
 2. Dans **Applications**, clique sur le nom d’une application dont la fiche indique un **Emplacement**.
 3. Sous **Sur le disque**, clique sur **Mesurer**. Compare le résultat à la **Taille déclarée**. Le signe `≥` indique une mesure partielle.
@@ -55,13 +55,13 @@ Appuie sur <kbd>Ctrl</kbd> + <kbd>F</kbd> pour rechercher une application. La lo
 
 ## Mettre à jour Plume
 
-Si tu utilises la 0.7.0 ou une version antérieure, [télécharge la 0.9.1 manuellement](https://github.com/Nagaraaa/Plume/releases/tag/v0.9.1). Dès la 0.8.0, ouvre **Réglages → Mises à jour** et choisis **Vérifier maintenant**. L’option **Vérifier au démarrage** est désactivée par défaut.
+Si tu utilises la 0.7.0 ou une version antérieure, [télécharge la 0.9.2 manuellement](https://github.com/Nagaraaa/Plume/releases/tag/v0.9.2). Dès la 0.8.0, ouvre **Réglages → Mises à jour** et choisis **Vérifier maintenant**. L’option **Vérifier au démarrage** est désactivée par défaut.
 
 Lis les nouveautés, puis choisis **Installer et relancer**. Plume vérifie la mise à jour et garde l’ancien exécutable dans le même dossier. Exporte ton rapport de suivi avant le redémarrage.
 
 ## Suivre une installation
 
-Dans **Suivi**, choisis **Démarrer le suivi** avant de lancer toi-même l’installateur. Garde Plume ouvert, puis clique sur **Comparer** une fois l’installation terminée.
+Dans **Suivi**, choisis **Démarrer le suivi** avant de lancer l’installateur. Garde Plume ouvert. Une fois l’installation terminée, clique sur **Comparer** pour voir les changements dans les fichiers et le registre.
 
 ![Suivi d’installation avec les changements relevés entre les deux mesures](docs/images/suivi.png)
 
@@ -71,11 +71,13 @@ Si le suivi repère une nouvelle application inscrite dans Windows, Plume protè
 
 ## Que faire des résidus ?
 
-Après le retrait confirmé d’une seule application sans redémarrage, choisis **Recherche ciblée**, **Recherche approfondie** ou **Plus tard**. Pour automatiser l’analyse des retraits individuels, active **Analyse automatique après désinstallation** dans **Réglages**.
+Quand tu confirmes le retrait d’une seule application, règle **Résidus après désinstallation** sur **Me demander**, **Recherche ciblée**, **Recherche approfondie** ou **Ne pas analyser**. Avec **Me demander**, tu peux choisir une recherche ou **Plus tard** une fois le retrait confirmé.
 
 ![Choix de la recherche après la désinstallation de Boreal Notes](docs/images/choix-recherche.png)
 
-Dans **Nettoyage → Résidus d’applications**, retrouve jusqu’à 20 désinstallations récentes. Après avoir relancé Plume, le journal permet seulement une recherche par nom. Vérifie les chemins avant de déplacer un fichier.
+Si Windows répertorie encore l’application, les deux recherches restent en lecture seule. Tu as jusqu’à cinq minutes pour cliquer sur **Vérifier à nouveau** sans relancer le désinstalleur. Si le retrait est confirmé, Plume te redonne le choix.
+
+Retrouve les retraits récents dans **Nettoyage → Résidus d’applications**. Après avoir relancé Plume, vérifie chaque chemin lors des recherches par nom. Sous **Désinstallations non confirmées**, choisis **Examiner** pour revoir les applications correspondantes en lecture seule.
 
 | Mode | Usage |
 | --- | --- |

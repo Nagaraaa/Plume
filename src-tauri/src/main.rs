@@ -12,6 +12,7 @@ mod isolated;
 mod maintenance;
 mod manual;
 mod native;
+mod pending;
 mod prior;
 mod references;
 mod registry;
@@ -128,6 +129,7 @@ async fn inventory_list(store: bool) -> Res<Vec<App>> {
         inventory::label_msi_scopes(&mut apps);
         shared::annotate(&mut apps);
     }
+    pending::observe(store, &apps);
     // A reinstall invalidates the previous removal even if Windows reuses
     // the same key, product name and version.
     {
@@ -210,6 +212,11 @@ fn confirmed_candidate(item: &App) -> Res<App> {
     } else {
         inventory::desktop()
     };
+    pending::observe(item.kind == "Store", &current);
+    candidate_from(item, &current)
+}
+
+fn candidate_from(item: &App, current: &[App]) -> Res<App> {
     let mut fresh = current
         .iter()
         .find(|a| a.id == item.id)
@@ -226,7 +233,7 @@ fn confirmed_candidate(item: &App) -> Res<App> {
     {
         return Err("L’application a changé. Actualisez la liste.".into());
     }
-    fresh.shared = shared::peers(&fresh, &current);
+    fresh.shared = shared::peers(&fresh, current);
     Ok(fresh)
 }
 
@@ -268,6 +275,7 @@ async fn uninstall(id: String) -> Res<Value> {
 
 // The caller holds ACTION, has refreshed the catalogue and obtained native confirmation.
 fn run_uninstaller(fresh: App) -> Res<Value> {
+    pending::clear();
     let (exe, _) = fresh.plan()?;
     let snapshot = if fresh.kind == "EXE" {
         trace::Snapshot::capture(Path::new(&exe))
@@ -280,7 +288,15 @@ fn run_uninstaller(fresh: App) -> Res<Value> {
         .inspect_err(|_| log(&fresh.name, "Désinstallation interrompue"))?;
     let gone = inventory::wait_removed(&fresh)
         .inspect_err(|_| log(&fresh.name, "Vérification impossible"))?;
-    let receipt = record_removal(&mut REMOVED.lock().unwrap(), &fresh, snapshot, status, gone);
+    let restart = status == inventory::Outcome::RestartRequested;
+    let (receipt, pending) = if !gone && !restart {
+        (None, Some(pending::remember(&fresh, snapshot)?))
+    } else {
+        (
+            record_removal(&mut REMOVED.lock().unwrap(), &fresh, snapshot, status, gone),
+            None,
+        )
+    };
     log(
         &fresh.name,
         if gone {
@@ -289,11 +305,16 @@ fn run_uninstaller(fresh: App) -> Res<Value> {
             "Entrée toujours présente"
         },
     );
-    let restart = status == inventory::Outcome::RestartRequested;
     if restart {
         log(&fresh.name, "Redémarrage demandé");
     }
-    Ok(json!({"gone":gone,"restart":restart,"receipt":receipt}))
+    Ok(json!({"gone":gone,"restart":restart,"receipt":receipt,"pending":pending}))
+}
+
+#[tauri::command]
+async fn recheck_uninstall(id: String, pending: String) -> Res<Value> {
+    let _guard = operation()?;
+    pending::recheck(&id, &pending)
 }
 
 fn record_removal(
@@ -378,6 +399,34 @@ struct ScanReport {
     incomplete: Vec<&'static str>,
 }
 
+const PREVIEW_UNAVAILABLE: &str = "Aperçu indisponible. Actualisez la liste des applications.";
+
+fn validate_preview(
+    id: Option<&str>,
+    level: &str,
+    receipt: Option<&str>,
+    query: Option<&str>,
+    source: Option<&str>,
+    target: Option<&str>,
+) -> Res<()> {
+    if id.is_none_or(|key| key.trim().is_empty())
+        || !matches!(level, "standard" | "deep")
+        || receipt.is_some()
+        || query.is_some()
+        || source.is_some()
+        || target.is_some()
+    {
+        return Err("Sélection incohérente.".into());
+    }
+    Ok(())
+}
+
+fn protect_preview(items: &mut [Item]) {
+    for item in items {
+        item.movable = false;
+    }
+}
+
 fn removal_scan_action(
     removed: &HashMap<String, Removal>,
     source: &ScanOrigin,
@@ -411,6 +460,7 @@ async fn scan(
     types: Option<Vec<String>>,
     target: Option<String>,
     receipt: Option<String>,
+    preview: Option<bool>,
 ) -> Res<ScanReport> {
     let mut incomplete = vec![];
     let _guard = operation()?;
@@ -418,6 +468,20 @@ async fn scan(
     SCANNING.store(true, Ordering::Release);
     let _scan = ScanGuard;
     let level = mode.as_deref().unwrap_or("standard");
+    let preview = preview.unwrap_or(false);
+    if preview {
+        // A failed preview must not leave movable rows from an earlier scan.
+        SCAN.lock().unwrap().clear();
+        *SCAN_APP.lock().unwrap() = None;
+        validate_preview(
+            id.as_deref(),
+            level,
+            receipt.as_deref(),
+            query.as_deref(),
+            source.as_deref(),
+            target.as_deref(),
+        )?;
+    }
     if !matches!(level, "standard" | "deep" | "force") {
         return Err("Niveau inconnu.".into());
     }
@@ -449,6 +513,15 @@ async fn scan(
             },
         };
         let current = inventory::desktop();
+        pending::observe(false, &current);
+        if preview {
+            a = if a.kind == "Store" {
+                confirmed_candidate(&a)
+            } else {
+                candidate_from(&a, &current)
+            }
+            .map_err(|_| PREVIEW_UNAVAILABLE)?;
+        }
         a.shared = shared::peers(&a, &current);
         let mut out = cleanup::leftovers(&a, manual, level != "standard")?;
         crate::scope::extend(&mut out, &a, level);
@@ -503,6 +576,14 @@ async fn scan(
             registry::include_orphan(&mut out, &a);
         }
         prior::protect(&mut out, &a);
+        if preview {
+            if !inventory::exact_registration(&a)? {
+                pending::note_absence(&a.id);
+                return Err(PREVIEW_UNAVAILABLE.into());
+            }
+            // Apply this last so no detector or later mode can promote a preview row.
+            protect_preview(&mut out);
+        }
         origin = Some(ScanOrigin {
             app: a,
             was_registered: fresh.is_some(),
@@ -912,6 +993,7 @@ fn main() {
             open_app,
             identify,
             uninstall,
+            recheck_uninstall,
             recent_removals,
             scan,
             reveal,
@@ -937,6 +1019,64 @@ mod removal_tests {
             name: format!("Demo {index}"),
             kind: "EXE".into(),
             ..App::default()
+        }
+    }
+
+    #[test]
+    fn preview_requires_a_current_registration_and_cannot_use_another_source() {
+        let app = example(1);
+        let id = Some(app.id.as_str());
+        for level in ["standard", "deep"] {
+            assert!(validate_preview(id, level, None, None, None, None).is_ok());
+        }
+        for (key, mode, receipt, query, source, target) in [
+            (None, "deep", None, None, None, None),
+            (Some(" "), "deep", None, None, None, None),
+            (id, "force", None, None, None, None),
+            (id, "standard", Some("token"), None, None, None),
+            (id, "deep", None, Some("name"), None, None),
+            (id, "deep", None, None, Some("recent"), None),
+            (id, "deep", None, None, None, Some("pick")),
+        ] {
+            assert!(validate_preview(key, mode, receipt, query, source, target).is_err());
+        }
+        assert!(candidate_from(&app, std::slice::from_ref(&app)).is_ok());
+        assert!(candidate_from(&app, &[]).is_err());
+        let changed = App {
+            version: "new".into(),
+            ..app.clone()
+        };
+        assert!(candidate_from(&app, &[changed]).is_err());
+    }
+
+    #[test]
+    fn preview_never_promotes_or_moves_rows_and_preserves_notes() {
+        let mut rows = [
+            "Dossier",
+            "Programme local",
+            "Registre",
+            "Référence système",
+        ]
+        .into_iter()
+        .map(|category| Item {
+            id: category.into(),
+            category: category.into(),
+            name: String::new(),
+            path: String::new(),
+            bytes: 42,
+            partial: false,
+            movable: category != "Référence système",
+            modified: 0,
+            note: format!("Note · {category}"),
+            date: String::new(),
+            digest: String::new(),
+        })
+        .collect::<Vec<_>>();
+        let expected = rows.clone();
+        protect_preview(&mut rows);
+        for (mut before, after) in expected.into_iter().zip(rows) {
+            before.movable = false;
+            assert_eq!(after, before);
         }
     }
 

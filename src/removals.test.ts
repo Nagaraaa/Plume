@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { preferenceData, type AppInfo, type Log } from "./model"
-import { recentTargets } from "./removals"
+import { recentTargets, unconfirmedTargets } from "./removals"
 
 const name = "PolarisNotes 3.12.4-127"
 const app = { id: "app1", name, family: "sample" } as AppInfo
@@ -56,5 +56,107 @@ describe("post-uninstall scan", () => {
     const rows = recentTargets([], logs, [])
     expect(rows).toHaveLength(20)
     expect(rows.at(-1)?.name).toBe("Sample 19")
+  })
+})
+
+describe("unconfirmed uninstalls", () => {
+  const installed = { ...app, protected: false, kind: "EXE" as const, version: "3.12.4" }
+  const present = { ...entry, action: "Entrée toujours présente" }
+  const live = { name, preview: installed, pending: "in-memory-check" }
+
+  it("uses only the current inventory for a journal preview", () => {
+    const forged = {
+      ...present,
+      name: " " + name.toLowerCase() + " ",
+      removal,
+      completed: true,
+      preview: { ...installed, id: "another" },
+      pending: "from-log",
+      receipt: "from-log",
+    }
+    const rows = unconfirmedTargets(null, [forged, present], [installed])
+    expect(rows).toEqual([{ name, preview: installed, date: present.date }])
+    expect(rows[0].preview).toBe(installed)
+  })
+
+  it("requires one exact, unprotected match and counts all namesakes", () => {
+    for (const inventory of [
+      [],
+      [{ ...installed, protected: true }],
+      [{ ...installed, missing: true, canHide: true }],
+      [{ ...installed, name: name + " Plus" }],
+      [installed, { ...installed, id: "second", name: name.toUpperCase() }],
+      [installed, { ...installed, id: "protected", protected: true }],
+    ])
+      expect(unconfirmedTargets(undefined, [present], inventory)).toEqual([])
+  })
+
+  it("only considers the latest uninstall event for each name, even in the same minute", () => {
+    for (const action of [
+      "Désinstallation demandée",
+      "Désinstallation interrompue",
+      "Désinstallation annulée",
+      "Désinstallation annulée.",
+      "Vérification impossible",
+      "Entrée retirée de Windows",
+      "Redémarrage demandé",
+    ]) {
+      const later = { ...entry, name: name.toUpperCase(), action }
+      expect(unconfirmedTargets(null, [later, present], [installed])).toEqual([])
+      expect(unconfirmedTargets(null, [present, later], [installed])).toHaveLength(1)
+    }
+    const unrelated = { ...entry, action: "Démarrage suspendu" }
+    expect(unconfirmedTargets(null, [unrelated, present, entry], [installed])).toHaveLength(1)
+  })
+
+  it("ignores malformed history and never promotes it to a pending check", () => {
+    const malformed = [null, {}, { ...present, action: 42 }, { ...present, date: null }]
+    expect(unconfirmedTargets(null, malformed as unknown as Log[], [installed])).toEqual([])
+    expect(unconfirmedTargets({ ...live, pending: " " }, [], [installed])).toEqual([])
+    expect(unconfirmedTargets({ ...live, name: "Other" }, [], [installed])).toEqual([])
+  })
+
+  it("keeps a live check first, without a receipt, with or without a journal", () => {
+    const current = { ...installed, bytes: 42 }
+    const other = { ...installed, name: "Sample 2", id: "second", family: "" }
+    const older = { ...present, name: other.name }
+    const rows = unconfirmedTargets(
+      { ...live, removal, completed: true },
+      [older, present, present],
+      [current, other],
+    )
+    expect(rows).toEqual([
+      { ...live, preview: current },
+      { name: other.name, preview: other, date: older.date },
+    ])
+    expect(rows[0].preview).toBe(current)
+    expect(unconfirmedTargets(live, [], [installed])).toEqual([live])
+  })
+
+  it("retains a check for an absent app but blocks replacements and stale suggestions", () => {
+    expect(unconfirmedTargets(live, [], [])).toEqual([live])
+    expect(unconfirmedTargets(null, [present], [])).toEqual([])
+    for (const replacement of [
+      { ...installed, version: "4" },
+      { ...installed, name: "New name", family: "" },
+      { ...installed, id: "another", family: "" },
+      { ...installed, id: "another", name: "Same family" },
+      { ...installed, protected: true },
+    ])
+      expect(unconfirmedTargets(live, [present], [replacement])).toEqual([])
+    const protectedApp = { ...installed, protected: true }
+    expect(unconfirmedTargets({ ...live, preview: protectedApp }, [], [])).toEqual([])
+  })
+
+  it("limits the section to five distinct previews including the live check", () => {
+    const apps = Array.from({ length: 8 }, (_, i) => ({
+      ...installed,
+      id: "demo-" + i,
+      name: "Sample " + i,
+      family: "",
+    }))
+    const history = apps.map((item) => ({ ...present, name: item.name }))
+    const rows = unconfirmedTargets(live, history, [installed, ...apps])
+    expect(rows.map((item) => item.name)).toEqual([name, "Sample 0", "Sample 1", "Sample 2", "Sample 3"])
   })
 })

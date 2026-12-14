@@ -17,7 +17,13 @@ import {
 } from "lucide-react"
 import { Btn, toggle } from "./components"
 import { scanLabels, type AppInfo, type Log, type Source, type Mode } from "./model"
-import { recentTargets, type Removal, type SearchTarget } from "./removals"
+import {
+  recentTargets,
+  unconfirmedTargets,
+  type RecentTarget,
+  type Removal,
+  type SearchTarget,
+} from "./removals"
 import "./cleanup.css"
 import { useI18n } from "./i18n"
 
@@ -26,6 +32,7 @@ export function Cleaner({
   scan,
   catalog,
   review,
+  pending,
   files,
   setFiles,
   notify,
@@ -41,6 +48,7 @@ export function Cleaner({
   ) => void
   catalog: AppInfo[]
   review: (target: SearchTarget) => void
+  pending?: SearchTarget | null
   files: boolean
   setFiles: (files: boolean) => void
   notify: (s: string) => void
@@ -66,7 +74,11 @@ export function Cleaner({
       active = false
     }
   }, [])
-  const recentApps = recentTargets(session, history, catalog)
+  const unconfirmed = unconfirmedTargets(pending, history, catalog)
+  const reviewing = new Set(unconfirmed.map((row) => row.name.trim().toLowerCase()))
+  const recentApps = recentTargets(session, history, catalog).filter(
+    (row) => !reviewing.has(row.name.trim().toLowerCase()),
+  )
   const recent = t(
     "Les fichiers consultés depuis moins de 24 h sont exclus.",
     "Files accessed in the last 24 hours are excluded.",
@@ -88,6 +100,41 @@ export function Cleaner({
     } catch (e) {
       notify(String(e))
     }
+  }
+  function removalSection(title: string, rows: RecentTarget[]) {
+    if (!rows.length) return null
+    return (
+      <section className="recentApps" aria-label={title}>
+        <h3>{title}</h3>
+        {rows.map(({ date: when, ...item }) => (
+          <button
+            type="button"
+            key={item.name}
+            className="row"
+            onClick={() => review(item)}
+            aria-description={
+              item.preview
+                ? t("Aperçu en lecture seule", "Read-only preview")
+                : t("Rechercher les résidus", "Scan for leftovers")
+            }
+          >
+            {item.preview ? <ScanLine /> : <History />}
+            <b className="flex ellipsis" title={item.name}>
+              {item.name}
+            </b>
+            <span className="recentDate">{when && date(when)}</span>
+            <span className="recentAction">
+              {item.preview
+                ? t("Examiner", "Review")
+                : item.removal
+                  ? t("Analyser", "Scan")
+                  : t("Par nom", "By name")}
+            </span>
+            <ChevronRight />
+          </button>
+        ))}
+      </section>
+    )
   }
   return (
     <div className="generic scroll cleanPage">
@@ -174,30 +221,11 @@ export function Cleaner({
               {t("Historique incomplet.", "Some recent uninstalls are unavailable.")}
             </p>
           )}
-          {recentApps.length > 0 && (
-            <section className="recentApps">
-              <h3>{t("Désinstallations récentes", "Recent uninstalls")}</h3>
-              {recentApps.map((item) => (
-                <button
-                  type="button"
-                  key={item.name}
-                  className="row"
-                  onClick={() => review(item)}
-                  aria-description={t("Rechercher les résidus", "Scan for leftovers")}
-                >
-                  <History />
-                  <b className="flex ellipsis" title={item.name}>
-                    {item.name}
-                  </b>
-                  <span className="recentDate">{item.date && date(item.date)}</span>
-                  <span className="recentAction">
-                    {item.removal ? t("Analyser", "Scan") : t("Par nom", "By name")}
-                  </span>
-                  <ChevronRight />
-                </button>
-              ))}
-            </section>
+          {removalSection(
+            t("Désinstallations non confirmées", "Unconfirmed uninstalls"),
+            unconfirmed,
           )}
+          {removalSection(t("Désinstallations récentes", "Recent uninstalls"), recentApps)}
         </>
       ) : (
         <div className="sweep">

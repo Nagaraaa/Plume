@@ -1,4 +1,11 @@
-import { Check, ChevronRight, FolderSearch, ScanSearch } from "lucide-react"
+import {
+  Check,
+  ChevronRight,
+  FolderSearch,
+  RefreshCw,
+  ScanSearch,
+  TriangleAlert,
+} from "lucide-react"
 import { Btn, Dialog } from "./components"
 import { useI18n } from "./i18n"
 import type { SearchTarget } from "./removals"
@@ -6,39 +13,53 @@ import type { SearchTarget } from "./removals"
 export function ScanChoice({
   target,
   start,
+  recheck,
   close,
   error,
 }: {
   target: SearchTarget
   start: (mode: "standard" | "deep") => void
+  recheck: () => void
   close: () => void
   error: string
 }) {
   const { t } = useI18n()
-  const store = target.removal?.app.kind === "Store"
+  const store = (target.preview || target.removal?.app)?.kind === "Store"
   return (
     <Dialog
       title={
-        target.completed
-          ? t("Désinstallation terminée", "Uninstall complete")
-          : t("Rechercher les résidus", "Scan for leftovers")
+        target.preview
+          ? t("Désinstallation non confirmée", "Uninstall not confirmed")
+          : target.completed
+            ? t("Désinstallation terminée", "Uninstall complete")
+            : t("Rechercher les résidus", "Scan for leftovers")
       }
       close={close}
     >
       <div className="scanChoice">
         <div className="row scanTarget">
           {target.completed && <Check />}
+          {target.preview && <TriangleAlert className="pendingIcon" />}
           <b className="ellipsis" title={target.name}>
             {target.name}
           </b>
         </div>
-        {!target.removal && (
+        {target.preview ? (
           <p>
             {t(
-              "Recherche par nom. Vérifiez les chemins avant de déplacer des fichiers.",
-              "Searching by name. Check the paths before moving files.",
+              "Windows répertorie encore cette application. Les recherches sont en lecture seule.",
+              "Windows still lists this app. Scans are read-only.",
             )}
           </p>
+        ) : (
+          !target.removal && (
+            <p>
+              {t(
+                "Recherche par nom. Vérifiez les chemins avant de déplacer des fichiers.",
+                "Searching by name. Check the paths before moving files.",
+              )}
+            </p>
+          )
         )}
         {(["standard", "deep"] as const).map((mode) => {
           const standard = mode === "standard"
@@ -49,7 +70,7 @@ export function ScanChoice({
             ? t("Dossiers de l’application et registre", "App folders and registry")
             : store
               ? t("Inclut les dossiers de noms proches", "Includes similarly named folders")
-              : target.removal
+              : target.removal || target.preview
                 ? t(
                     "Inclut les raccourcis et les références système",
                     "Includes shortcuts and system references",
@@ -79,9 +100,21 @@ export function ScanChoice({
       <div className="row footer">
         <i />
         <Btn
-          label={target.completed ? t("Plus tard", "Later") : t("Annuler", "Cancel")}
+          label={
+            target.completed || target.preview
+              ? t("Plus tard", "Later")
+              : t("Annuler", "Cancel")
+          }
           action={close}
         />
+        {target.preview && target.pending && (
+          <Btn
+            icon={RefreshCw}
+            label={t("Vérifier à nouveau", "Check again")}
+            action={recheck}
+            style="primary"
+          />
+        )}
       </div>
     </Dialog>
   )

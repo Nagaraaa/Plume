@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://nagaraaa.github.io/Plume/?lang=en"><strong>Try the demo</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases/tag/v0.9.1"><strong>Download 0.9.1</strong></a><br>
+  <a href="https://nagaraaa.github.io/Plume/?lang=en"><strong>Try the demo</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases/tag/v0.9.2"><strong>Download 0.9.2</strong></a><br>
   Windows x64 · <strong>Unsigned preview</strong>
 </p>
 
@@ -26,7 +26,7 @@ Plume is an open-source uninstaller for Windows. It runs the app’s own uninsta
 
 Try measuring a folder without uninstalling anything. Plume requires WebView2 and Windows PowerShell 5.1.
 
-1. Extract the portable ZIP (`Plume-v0.9.1-windows-x64.zip`) and run `Plume.exe` with your usual Windows account.
+1. Extract the portable ZIP (`Plume-v0.9.2-windows-x64.zip`) and run `Plume.exe` with your usual Windows account.
    On a new profile, you can **Skip** the four-step tutorial and reopen it from **Settings** or **Quarantine**.
 2. In **Apps**, click an app’s name. Choose one that shows a **Location** in its details.
 3. Under **On disk**, select **Measure**. Compare the folder size with **Reported size**. The `≥` symbol means the measurement is incomplete.
@@ -55,13 +55,13 @@ Press <kbd>Ctrl</kbd> + <kbd>F</kbd> to search. Use the magnifying glass to choo
 
 ## Update Plume
 
-Using 0.7.0 or earlier? [Download 0.9.1 manually](https://github.com/Nagaraaa/Plume/releases/tag/v0.9.1). From 0.8.0 onward, open **Settings → Updates** and select **Check now**. **Check at startup** is off by default.
+Using 0.7.0 or earlier? [Download 0.9.2 manually](https://github.com/Nagaraaa/Plume/releases/tag/v0.9.2). From 0.8.0 onward, open **Settings → Updates** and select **Check now**. **Check at startup** is off by default.
 
 Review the changes, then select **Install and restart**. Plume verifies the update and keeps the previous executable in the same folder. Export any tracking report before restarting.
 
 ## Track an installation
 
-Open **Tracking** and select **Start tracking** before running the installer. Keep Plume open. Once the installation finishes, select **Compare** to see what changed.
+In **Tracking**, select **Start tracking** before running the installer. Keep Plume open. When installation finishes, select **Compare** to see changes to files and registry entries.
 
 ![Installation report showing changes between two snapshots](docs/images/en/tracking.png)
 
@@ -71,11 +71,13 @@ When Plume detects a new app registration, it protects the folders and registry 
 
 ## Reading the results
 
-When Plume confirms a single uninstall with no restart required, choose **Targeted scan**, **Deep scan** or **Later**. To enable automatic scans for single apps, select **Settings → Scan automatically after uninstall**.
+When confirming a single uninstall, set **Leftovers after uninstall** to **Ask me**, **Targeted scan**, **Deep scan** or **Skip scan**. With **Ask me**, you can choose a scan or select **Later** once Plume confirms removal.
 
 ![Scan options after uninstalling Boreal Notes](docs/images/en/uninstall-complete.png)
 
-Open **Cleanup → App leftovers** to revisit up to 20 recent uninstalls. After restarting Plume, history entries only let you search by name. Check each path before moving files.
+If Windows still lists the app, both scans are read-only. You have up to five minutes to select **Check again** without rerunning the uninstaller. If Plume confirms removal, it asks which scan to run.
+
+Open **Cleanup → App leftovers** to revisit recent uninstalls. After restarting Plume, check each path when searching by name. Under **Unconfirmed uninstalls**, choose **Review** to inspect matching apps in read-only mode.
 
 | Control | What it does |
 | --- | --- |

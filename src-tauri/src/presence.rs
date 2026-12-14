@@ -10,6 +10,7 @@ use std::{
 use winreg::{enums::KEY_QUERY_VALUE, RegKey, HKEY};
 
 const LIMIT: Duration = Duration::from_secs(13);
+const RETRY_LIMIT: Duration = Duration::from_secs(5);
 const INTERVAL: Duration = Duration::from_millis(500);
 const CLEANUP_GRACE: Duration = Duration::from_secs(2);
 const UNKNOWN: &str = "Désinstallation non vérifiée. Actualisez la liste des applications.";
@@ -43,18 +44,20 @@ fn desktop_present(id: &str) -> Res<bool> {
     key_present(catalogue.open_subkey_with_flags(leaf, KEY_QUERY_VALUE | view))
 }
 
-fn store_present(a: &App, budget: Duration) -> Res<bool> {
+fn store_present(a: &App, budget: Duration, exact: bool) -> Res<bool> {
     let package =
         a.id.strip_prefix("store:")
             .filter(|s| !s.is_empty())
             .ok_or(UNKNOWN)?;
     // Check the family too. A concurrent update can change the full package name.
-    // Only the two explicit exit codes count as successful probes.
+    // A replacement in the same family still blocks removal. For a retry or
+    // a preview, it cannot stand in for the original package.
     let script = r#"$ErrorActionPreference='Stop'
         $hits = @(Get-AppxPackage -PackageTypeFilter Main -ErrorAction Stop | Where-Object {
             $_.PackageFullName -eq $env:PLUME_TARGET -or
             ($env:PLUME_FAMILY -and $_.PackageFamilyName -eq $env:PLUME_FAMILY)
         })
+        if (@($hits | Where-Object { $_.PackageFullName -ne $env:PLUME_TARGET }).Count) { exit 73 }
         if ($hits.Count) { exit 71 }
         exit 72"#;
     let start = Instant::now();
@@ -78,7 +81,8 @@ fn store_present(a: &App, budget: Duration) -> Res<bool> {
         match child.try_wait() {
             Ok(Some(status)) => {
                 return match status.code() {
-                    Some(71) => Ok(true),
+                    Some(73) if exact => Err("L’application a changé. Actualisez la liste.".into()),
+                    Some(71 | 73) => Ok(true),
                     Some(72) => Ok(false),
                     _ => Err(UNKNOWN.into()),
                 }
@@ -142,10 +146,54 @@ fn poll(
 
 pub(super) fn registered(a: &App) -> Res<bool> {
     if a.kind == "Store" {
-        store_present(a, LIMIT)
+        store_present(a, LIMIT, false)
     } else {
         desktop_present(&a.id)
     }
+}
+
+pub(super) fn exact_registration(a: &App, budget: Duration) -> Res<bool> {
+    if a.kind == "Store" {
+        store_present(a, budget, true)
+    } else {
+        desktop_present(&a.id)
+    }
+}
+
+fn retry(
+    mut present: impl FnMut(Duration) -> Res<bool>,
+    elapsed: impl Fn() -> Duration,
+    pause: impl FnOnce(Duration),
+) -> Res<bool> {
+    let found = present(RETRY_LIMIT)?;
+    if elapsed() >= RETRY_LIMIT {
+        return Err(UNKNOWN.into());
+    }
+    if found {
+        return Ok(false);
+    }
+    pause(INTERVAL);
+    let remaining = RETRY_LIMIT.saturating_sub(elapsed());
+    if remaining.is_zero() {
+        return Err(UNKNOWN.into());
+    }
+    if present(remaining)? {
+        // Never keep a pending attempt alive across an observed reinstallation.
+        return Err("L’application a changé. Actualisez la liste.".into());
+    }
+    if elapsed() >= RETRY_LIMIT {
+        return Err(UNKNOWN.into());
+    }
+    Ok(true)
+}
+
+pub(super) fn recheck_removed(a: &App) -> Res<bool> {
+    let start = Instant::now();
+    retry(
+        |budget| exact_registration(a, budget),
+        || start.elapsed(),
+        std::thread::sleep,
+    )
 }
 
 pub(super) fn wait_removed(a: &App) -> Res<bool> {
@@ -153,7 +201,7 @@ pub(super) fn wait_removed(a: &App) -> Res<bool> {
     poll(
         |budget| {
             if a.kind == "Store" {
-                store_present(a, budget)
+                store_present(a, budget, false)
             } else {
                 desktop_present(&a.id)
             }
@@ -179,6 +227,44 @@ mod tests {
             |d| time.set(time.get() + d),
         );
         (result, time.get())
+    }
+
+    #[test]
+    fn retry_checks_present_once_and_requires_two_consecutive_absences() {
+        let simulate = |values: Vec<Res<bool>>, delay: Duration| {
+            let time = Cell::new(Duration::ZERO);
+            let mut values = values.into_iter();
+            let result = retry(
+                |budget| {
+                    assert_eq!(budget, RETRY_LIMIT - time.get());
+                    time.set(time.get() + delay);
+                    values.next().expect("unexpected probe")
+                },
+                || time.get(),
+                |pause| time.set(time.get() + pause),
+            );
+            (result, time.get())
+        };
+        assert_eq!(
+            simulate(vec![Ok(true)], Duration::ZERO),
+            (Ok(false), Duration::ZERO)
+        );
+        assert_eq!(
+            simulate(vec![Ok(false), Ok(false)], Duration::ZERO),
+            (Ok(true), INTERVAL)
+        );
+        assert!(simulate(vec![Ok(false), Ok(true)], Duration::ZERO)
+            .0
+            .is_err());
+        assert!(
+            simulate(vec![Ok(false), Err("unavailable".into())], Duration::ZERO)
+                .0
+                .is_err()
+        );
+        assert!(simulate(vec![Ok(false)], RETRY_LIMIT).0.is_err());
+        assert!(simulate(vec![Ok(false), Ok(false)], RETRY_LIMIT / 2)
+            .0
+            .is_err());
     }
 
     #[test]

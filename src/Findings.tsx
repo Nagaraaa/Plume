@@ -49,6 +49,7 @@ function ReadOnly({ note }: { note: string }) {
 
 type Props = {
   appScan: boolean
+  preview?: boolean
   deepScan?: () => void
   incomplete?: string[]
   saved: boolean
@@ -65,6 +66,7 @@ type Props = {
 }
 export function Findings({
   appScan,
+  preview,
   deepScan,
   incomplete = [],
   saved,
@@ -408,17 +410,19 @@ export function Findings({
             action={() => change(true, chosen, true)}
           />
         )}
-        <Btn
-          icon={saved ? RotateCcw : Archive}
-          label={
-            saved
-              ? t("Restaurer", "Restore")
-              : t("Mettre en quarantaine", "Move to quarantine")
-          }
-          style="primary"
-          disabled={!chosen.length}
-          action={() => change(saved, chosen, false)}
-        />
+        {!preview && (
+          <Btn
+            icon={saved ? RotateCcw : Archive}
+            label={
+              saved
+                ? t("Restaurer", "Restore")
+                : t("Mettre en quarantaine", "Move to quarantine")
+            }
+            style="primary"
+            disabled={!chosen.length}
+            action={() => change(saved, chosen, false)}
+          />
+        )}
       </div>
     </>
   )

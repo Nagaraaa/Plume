@@ -111,6 +111,51 @@ pub(crate) enum ReferenceTarget {
 }
 
 impl ReferenceTarget {
+    // InstallLocation may be empty even when DisplayIcon and UninstallString
+    // independently identify the same product. Only use this for read-only hints.
+    pub(crate) fn product_folder_hint(app: &App) -> Option<PathBuf> {
+        if app.kind != "EXE"
+            || !app.location.is_empty()
+            || app.inferred_metadata
+            || !app.shared.is_empty()
+            || app.protected
+            || app.missing
+        {
+            return None;
+        }
+        let exe = Self::icon_executable(&app.icon)?;
+        let folder = exe.parent()?;
+        let leaf = folder.file_name()?.to_str()?;
+        let label = app.name.trim();
+        let base = label.strip_suffix('+').unwrap_or(label).trim_end();
+        if !crate::scope::profile_product(base) {
+            return None;
+        }
+        let product = compact(&label.replace('+', "plus"));
+        if leaf != product
+            || exe.file_stem()?.to_str()? != product
+            || !Self::dedicated(folder, leaf)
+        {
+            return None;
+        }
+        let (uninstaller, _) = app.plan().ok()?;
+        let other = reference_path(&uninstaller)?;
+        if other == exe || other.parent()? != folder {
+            return None;
+        }
+        let parent = folder.parent()?;
+        let root = |name| reference_path(&crate::cleanup::envpath(name).to_string_lossy());
+        [
+            root("ProgramFiles"),
+            root("ProgramFiles(x86)"),
+            root("LOCALAPPDATA").map(|p| p.join("programs")),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|path| path == parent)
+        .then(|| folder.to_owned())
+    }
+
     pub(crate) fn for_shortcut(app: &App) -> Option<Self> {
         if !app.location.is_empty() {
             return Self::identify(app);
@@ -510,6 +555,14 @@ pub fn registered(a: &App) -> Res<bool> {
     presence::registered(a)
 }
 
+pub fn recheck_removed(a: &App) -> Res<bool> {
+    presence::recheck_removed(a)
+}
+
+pub fn exact_registration(a: &App) -> Res<bool> {
+    presence::exact_registration(a, std::time::Duration::from_secs(5))
+}
+
 // A per-user MSI may be listed in the machine's 32-bit registry view.
 // Query on inventory refresh only. Keep the actual key for all operations.
 pub fn label_msi_scopes(apps: &mut [App]) {
@@ -730,6 +783,65 @@ mod tests {
             "C:relative/path",
         ] {
             assert!(!local(Path::new(&install_path(path))));
+        }
+    }
+
+    #[test]
+    fn compact_folder_requires_the_product_name_and_both_declared_executables() {
+        let dir = crate::cleanup::envpath("ProgramFiles").join("PolarisStudioPlus");
+        let app = App {
+            kind: "EXE".into(),
+            name: "Polaris Studio+".into(),
+            icon: format!(r"{}\PolarisStudioPlus.exe,0", dir.display()),
+            uninstall: format!(
+                r#""{}\PolarisStudioPlus_helper.exe" --remove"#,
+                dir.display()
+            ),
+            ..App::default()
+        };
+        assert_eq!(
+            ReferenceTarget::product_folder_hint(&app),
+            reference_path(&dir.to_string_lossy())
+        );
+        for invalid in [
+            App {
+                name: "Polaris Studio".into(),
+                ..app.clone()
+            },
+            App {
+                name: "Polaris Studio++".into(),
+                ..app.clone()
+            },
+            App {
+                icon: format!(r"{}\Other.exe", dir.display()),
+                ..app.clone()
+            },
+            App {
+                uninstall: format!(r#""{}\PolarisStudioPlus.exe""#, dir.display()),
+                ..app.clone()
+            },
+            App {
+                uninstall: r"C:\Other\remove.exe".into(),
+                ..app.clone()
+            },
+            App {
+                inferred_metadata: true,
+                ..app.clone()
+            },
+            App {
+                shared: "Second".into(),
+                ..app.clone()
+            },
+            App {
+                protected: true,
+                ..app.clone()
+            },
+            App {
+                location: dir.to_string_lossy().into(),
+                ..app.clone()
+            },
+        ] {
+            assert!(ReferenceTarget::product_folder_hint(&invalid).is_none());
         }
     }
 

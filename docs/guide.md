@@ -22,7 +22,7 @@ Plume utilise une boîte de dialogue Windows si le contraste élevé est activé
 
 ## Mettre à jour Plume
 
-**Tu utilises la 0.7.0 ou une version antérieure ?** Ferme Plume et [télécharge la 0.9.1 sur GitHub](https://github.com/Nagaraaa/Plume/releases/tag/v0.9.1). Tu peux lancer `Plume.exe` seul ou extraire `Plume-v0.9.1-windows-x64.zip` dans un nouveau dossier pour obtenir aussi les guides. Plume lit lui-même le fichier `plume-update.json` lors des vérifications suivantes.
+**Tu utilises la 0.7.0 ou une version antérieure ?** Ferme Plume et [télécharge la 0.9.2 sur GitHub](https://github.com/Nagaraaa/Plume/releases/tag/v0.9.2). Tu peux lancer `Plume.exe` seul ou extraire `Plume-v0.9.2-windows-x64.zip` dans un nouveau dossier pour obtenir aussi les guides. Plume lit lui-même le fichier `plume-update.json` lors des vérifications suivantes.
 
 À partir de la 0.8.0, utilise **Réglages → Mises à jour**.
 
@@ -60,9 +60,9 @@ Quand plusieurs logiciels partagent un dossier, vérifie les noms dans la fiche 
 
 ## Suivre une installation
 
-1. Dans **Suivi**, clique sur **Démarrer le suivi**. Attends que Plume affiche **Lancez l’installation**.
+1. Avant d’installer l’application, ouvre **Suivi** et clique sur **Démarrer le suivi**. Attends que Plume affiche **Installez l’application**.
 2. Lance toi-même l’installateur. Garde Plume ouvert et évite d’installer ou de mettre à jour d’autres applications en même temps.
-3. Une fois l’assistant terminé, clique sur **Comparer**. Filtre les **Ajouts**, **Modifications** ou **Retraits** et exporte les lignes visibles si tu souhaites les conserver.
+3. Une fois l’assistant terminé, clique sur **Comparer** pour voir les changements dans les fichiers et le registre. Filtre les **Ajouts**, **Modifications** ou **Retraits** et exporte les lignes visibles si tu souhaites les conserver.
 4. Après une désinstallation, reviens dans **Suivi** et choisis **Vérifier les ajouts**. Le filtre **Encore présents** isole les chemins retrouvés. Les chemins absents et ceux que Plume ne peut pas vérifier restent distincts. Le rapport et son export conservent les ajouts initiaux.
 
 Le relevé couvre une partie des dossiers de programmes et de données, le menu Démarrer et certaines clés du registre. Plume signale les relevés incomplets et les listes tronquées. Un autre logiciel peut avoir créé ou remplacé un élément au même chemin. Le suivi ne permet ni de déplacer ces éléments ni d’annuler l’installation.
@@ -72,13 +72,22 @@ Si une nouvelle inscription apparaît, Plume protège les dossiers et clés rele
 ## Désinstaller et contrôler le résultat
 
 1. Sauvegarde les données à conserver et ferme les applications concernées. Pour tes premiers essais, privilégie un système de test.
-2. Choisis **Désinstaller**. Si tu demandes un point de restauration et que Plume ne peut pas le vérifier, le lot s’arrête avant la première application.
-3. Vérifie le produit et la commande affichés dans la confirmation de Plume. L’assistant de l’éditeur peut demander des droits supplémentaires, supprimer les préférences ou redémarrer Windows.
-4. Attends la fin de l’assistant. Certains désinstalleurs passent la main à un autre processus. Plume vérifie deux fois que l’entrée a disparu de Windows.
-5. Si tu as désinstallé une seule application et que Plume confirme son retrait sans redémarrage, choisis **Recherche ciblée** pour les dossiers et clés habituels, **Recherche approfondie** pour examiner aussi les raccourcis, associations et références système, ou **Plus tard**.
-6. Vérifie les chemins trouvés. Dans les résultats, **F5** relance l’analyse sans relancer le désinstalleur. Une réinstallation détectée invalide l’analyse précédente. Ouvre alors la nouvelle fiche.
+2. Choisis **Désinstaller**. Pour une seule application, règle **Résidus après désinstallation** avant de cliquer sur **Continuer**. Ce choix vaut pour cette opération.
+3. Si tu demandes un point de restauration et que Plume ne peut pas le vérifier, le lot s’arrête avant la première application. Vérifie le produit et la commande dans la confirmation de Plume.
+4. Attends la fin de l’assistant de l’éditeur. Il peut demander des droits supplémentaires, supprimer les préférences ou redémarrer Windows. Plume vérifie deux fois que l’entrée a disparu de Windows.
 
-Si tu viens d’une version antérieure à la 0.9.0, Plume te redonne ce choix même si tu avais activé l’analyse automatique. Pour la réactiver, ouvre **Réglages**, choisis le mode de recherche puis active **Analyse automatique après désinstallation**. Elle ne s’applique qu’au retrait d’une seule application.
+| Résidus après désinstallation | Après un retrait confirmé sans redémarrage |
+| --- | --- |
+| **Me demander** | Choisir le mode de recherche ou **Plus tard**. |
+| **Recherche ciblée** | Rechercher les dossiers et clés habituels. |
+| **Recherche approfondie** | Examiner aussi les raccourcis, associations et références système. |
+| **Ne pas analyser** | Afficher le résultat du retrait sans lancer de recherche. |
+
+Pour présélectionner un mode à chaque retrait individuel, ouvre **Réglages**, choisis le mode puis active **Analyse automatique après désinstallation**.
+
+Si Windows répertorie encore l’application, **Désinstallation non confirmée** propose les deux recherches en lecture seule. Termine l’assistant, puis clique sur **Vérifier à nouveau**. Tu as jusqu’à cinq minutes pour vérifier la dernière tentative sans relancer le désinstalleur. Si Plume confirme alors le retrait, il te demande toujours quelle recherche lancer. Tu peux choisir **Plus tard**.
+
+Vérifie les chemins trouvés. Dans les résultats, **F5** relance l’analyse sans relancer le désinstalleur. Une réinstallation détectée invalide l’analyse précédente. Ouvre alors la nouvelle fiche.
 
 **Arrêter après celle-ci** laisse finir l’assistant déjà lancé. Un refus, une erreur, une demande de redémarrage ou une entrée toujours présente interrompt la file.
 
@@ -96,10 +105,11 @@ Plume garde en lecture seule les dossiers McAfee et les dossiers partagés Autod
 
 ## Reprendre une recherche de résidus
 
-Si tu as choisi **Plus tard** ou fermé les résultats, ouvre **Nettoyage → Résidus d’applications**.
+Ouvre **Nettoyage → Résidus d’applications** pour reprendre une recherche.
 
 - **Pendant la session**, choisis l’un des 20 derniers retraits confirmés sans redémarrage pour en relancer l’analyse. Le journal indique le mode, le nombre de résultats et si l’analyse était partielle.
-- **Pour un retrait plus ancien**, utilise le nom conservé dans le journal. Quand tu fermes Plume, les références de désinstallation expirent. Après un redémarrage, seule la recherche par nom reste possible depuis le journal. Vérifie chaque chemin car une autre application peut utiliser le même nom.
+- **Pour un retrait confirmé plus ancien**, utilise le nom conservé dans le journal. Quand tu fermes Plume, les références de désinstallation expirent. Vérifie chaque chemin car une autre application peut utiliser le même nom.
+- Sous **Désinstallations non confirmées**, choisis **Examiner** pour lancer une recherche ciblée ou approfondie en lecture seule. Après avoir relancé Plume, cette option reste disponible si le nom du journal correspond à une seule application admissible de la liste. Le journal seul ne permet ni de confirmer le retrait ni de déplacer ces résultats.
 
 Si le nom d’une application comporte un numéro de version, Plume peut repérer son dossier de profil sans ce numéro. Une recherche approfondie peut aussi repérer le dossier de son outil de mise à jour. Ces correspondances restent en lecture seule.
 

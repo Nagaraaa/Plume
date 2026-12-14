@@ -126,6 +126,7 @@ fn search(mode: &str, receipt: Option<&str>) -> Res<Vec<Item>> {
         None,
         None,
         receipt.map(str::to_owned),
+        None,
     ))
     .map(|response| response.hits)
 }
@@ -402,6 +403,64 @@ fn private_orphan() {
         assert!(cleanup::hold(orphan).is_err());
         assert_eq!(inventory::desktop().len(), 1);
     })
+}
+
+#[test]
+fn private_recheck_completed_later() {
+    test_process("private_recheck_completed_later", |root, user| {
+        let app = fixture(root, user, false);
+        let token = pending::remember(&app, None).unwrap();
+        let check = || tauri::async_runtime::block_on(recheck_uninstall(ID.into(), token.clone()));
+        let waiting = check().unwrap();
+        assert_eq!(waiting["gone"], false);
+        assert!(waiting["receipt"].is_null());
+        assert!(REMOVED.lock().unwrap().is_empty());
+
+        let preview = |mode: &str| {
+            tauri::async_runtime::block_on(scan(
+                Some(ID.into()),
+                None,
+                Some(mode.into()),
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(true),
+            ))
+        };
+        let settings = root.join("Roaming").join(NAME);
+        fs::create_dir_all(&settings).unwrap();
+        assert!(search("standard", None).unwrap().iter().any(|i| i.movable));
+        let report = preview("standard").unwrap();
+        assert!(!report.hits.is_empty());
+        assert!(report.hits.iter().all(|i| !i.movable));
+        assert!(SCAN.lock().unwrap().iter().all(|i| !i.movable));
+        assert!(preview("force").is_err());
+        assert!(settings.is_dir());
+
+        // Simulate the worker finishing only after the first verification.
+        // Only this test process sees these two private registry keys.
+        let catalog = user
+            .open_subkey_with_flags(CATALOG, KEY_ALL_ACCESS)
+            .unwrap();
+        catalog
+            .rename_subkey("PlumeFixture", "FinishedFixture")
+            .unwrap();
+        catalog
+            .open_subkey_with_flags("FinishedFixture", KEY_ALL_ACCESS)
+            .unwrap()
+            .set_value("SystemComponent", &1u32)
+            .unwrap();
+        assert!(preview("standard").is_err());
+        let done = check().unwrap();
+        assert_eq!(done["gone"], true);
+        let receipt = done["receipt"].as_str().unwrap();
+        assert!(check().is_err());
+        assert!(search("standard", Some(&token)).is_err());
+        assert!(search("standard", Some(receipt)).is_ok());
+        assert!(settings.is_dir());
+    });
 }
 
 #[test]

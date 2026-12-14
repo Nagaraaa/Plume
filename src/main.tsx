@@ -130,19 +130,28 @@ const win = getCurrentWindow()
 async function returnFromUninstaller() {
   try {
     if (await win.isMinimized()) await win.unminimize()
-    await win.requestUserAttention(UserAttentionType.Informational)
   } catch {
-    // Window manager errors must not discard the verified scan choice.
+    // Attention can still be requested if the window state is unavailable.
   }
+  await win.requestUserAttention(UserAttentionType.Informational).catch(() => {})
+}
+type AfterUninstall = "ask" | "standard" | "deep" | "skip"
+type UninstallResult = {
+  gone: boolean
+  restart: boolean
+  receipt?: string | null
+  pending?: string | null
 }
 type ScanRequest = {
   title: string
   mode: Mode
   removed?: boolean
   allowManual?: boolean
+  review?: SearchTarget
   app?: AppInfo
   fields: {
     id?: string
+    preview?: boolean
     receipt?: string
     query?: string | null
     target?: string
@@ -297,6 +306,9 @@ function Workspace({
   const stopAfterCurrent = useRef(false)
   const [canStop, setCanStop] = useState(false)
   const [scanChoice, setScanChoice] = useState<SearchTarget | null>(null)
+  const [pending, setPending] = useState<SearchTarget | null>(null)
+  const [afterUninstall, setAfterUninstall] = useState<AfterUninstall>("ask")
+  const checking = useRef(false)
   const [filesTab, setFilesTab] = useState(false)
   const [batchMode, setBatchMode] = useState<"standard" | "deep">("standard")
   const [queue, setQueue] = useState<QueueItem[]>([]),
@@ -553,9 +565,7 @@ function Workspace({
           }),
         ])
         complete =
-          complete &&
-          results.slice(0, 2).every(Array.isArray) &&
-          Array.isArray(results[2].hits)
+          complete && results.slice(0, 2).every(Array.isArray) && Array.isArray(results[2].hits)
       } catch {
         complete = false
       }
@@ -694,6 +704,10 @@ function Workspace({
   function closeScan() {
     setScan(null)
     markFiles([])
+    if (currentScan?.review) {
+      chooseScan(currentScan.review)
+      return
+    }
     if (
       currentScan?.removed &&
       status.length > 1 &&
@@ -746,7 +760,7 @@ function Workspace({
         })
         setScan((previous) => ({
           request,
-          hits,
+          hits: request.fields.preview ? hits.map((hit) => ({ ...hit, movable: false })) : hits,
           incomplete,
           revision: (previous?.revision ?? 0) + 1,
         }))
@@ -793,8 +807,16 @@ function Workspace({
   function startScan(mode: "standard" | "deep") {
     if (!scanChoice) return
     show("")
-    const { name, removal } = scanChoice
-    if (removal) {
+    const { name, removal, preview } = scanChoice
+    if (preview) {
+      void loadScan({
+        title: preview.name,
+        mode,
+        app: preview,
+        review: scanChoice,
+        fields: { id: preview.id, preview: true },
+      })
+    } else if (removal) {
       void analyze({ ...removal.app, receipt: removal.receipt }, mode, true)
     } else {
       // Older activity is only a name suggestion. Never reconstruct a receipt or app ID.
@@ -834,11 +856,57 @@ function Workspace({
       return
     }
     setPoint(pref.checkpoint)
+    setAfterUninstall(
+      pref.after === "auto" ? (pref.mode === "deep" ? "deep" : "standard") : "ask",
+    )
     setBatchMode(pref.mode === "deep" ? "deep" : "standard")
     setResultError("")
     setQueue(items)
     setStatus([])
     show("uninstall")
+  }
+  async function recheckUninstall() {
+    if (busy || checking.current || !scanChoice?.preview || !scanChoice.pending) return
+    checking.current = true
+    const { preview: app, pending: token } = scanChoice
+    setResultError("")
+    show("")
+    setBusy(t("Vérification du retrait", "Checking removal"))
+    try {
+      const { gone, restart, receipt } = await invoke<UninstallResult>("recheck_uninstall", {
+        id: app.id,
+        pending: token,
+      })
+      await refreshKind(app.kind === "Store")
+      if (gone && !restart && receipt?.trim()) {
+        setPending(null)
+        setScan(null)
+        markFiles([])
+        setFilesTab(false)
+        chooseScan({ name: app.name, completed: true, removal: { app, receipt } })
+      } else {
+        setResultError(
+          !gone && !restart
+            ? t("Windows la répertorie toujours.", "Windows still lists this app.")
+            : t("Retrait non vérifié.", "Removal not verified."),
+        )
+        show("postScan")
+      }
+    } catch (error) {
+      const message = String(error)
+      if (
+        message.startsWith("Vérification expirée") ||
+        message.startsWith("L’application a changé")
+      ) {
+        setPending(null)
+        setScanChoice({ name: app.name, preview: app })
+      }
+      setResultError(localize(message))
+      show("postScan")
+    } finally {
+      checking.current = false
+      setBusy("")
+    }
   }
   async function remove() {
     const items = queue
@@ -859,6 +927,7 @@ function Workspace({
       }
     }
     const removed: QueueItem[] = []
+    let unconfirmed: SearchTarget | null = null
     const attempted = new Set<boolean>()
     const report: string[] = []
     let interrupted = false
@@ -882,13 +951,18 @@ function Workspace({
             "The installation changed. Check the app list.",
           )
         attempted.add(store)
-        const { gone, restart, receipt } = await invoke<{
-          gone: boolean
-          restart: boolean
-          receipt?: string
-        }>("uninstall", {
+        setPending(null)
+        const {
+          gone,
+          restart,
+          receipt,
+          pending: token,
+        } = await invoke<UninstallResult>("uninstall", {
           id: a.id,
         })
+        if (!gone && !restart) {
+          unconfirmed = { name: a.name, preview: a, pending: token || undefined }
+        }
         const message = gone
           ? t("Entrée retirée de Windows.", "Removed from the Windows app list.")
           : t("Toujours répertoriée dans Windows.", "Still listed in Windows.")
@@ -933,16 +1007,20 @@ function Workspace({
     setStatus(report)
     setBusy("")
     setQueue(removed)
-    if (removed.length) {
+    if (unconfirmed) setPending(unconfirmed)
+    if (removed.length || unconfirmed) {
       setScan(null)
       markFiles([])
       setFilesTab(false)
     }
     void returnFromUninstaller()
-    if (!interrupted && removed.length === 1 && items.length === 1) {
+    if (unconfirmed && items.length === 1) {
+      chooseScan(unconfirmed)
+    } else if (!interrupted && removed.length === 1 && items.length === 1) {
       setMatch(null)
       const item = removed[0]
-      if (pref.after === "auto") await analyze(item, pref.mode, true)
+      if (afterUninstall === "skip") show("result")
+      else if (afterUninstall !== "ask") await analyze(item, afterUninstall, true)
       else if (item.receipt)
         chooseScan({
           name: item.name,
@@ -1163,7 +1241,15 @@ function Workspace({
           {currentScan && (
             <Btn icon={ArrowLeft} label={t("Retour", "Back")} action={closeScan} />
           )}
-          {currentScan?.removed ? (
+          {currentScan?.fields.preview ? (
+            <div className="removedTitle previewTitle">
+              <h1 title={pageTitle}>{pageTitle}</h1>
+              <small role="status">
+                <ShieldCheck />
+                {t("Application encore inscrite · lecture seule", "Still listed · read-only")}
+              </small>
+            </div>
+          ) : currentScan?.removed ? (
             <div className="removedTitle">
               <h1 title={pageTitle}>{pageTitle}</h1>
               <small role="status">
@@ -1457,10 +1543,7 @@ function Workspace({
                       onClick={() => flip(k)}
                       title={
                         k === "bytes"
-                          ? t(
-                              "Taille déclarée par l’éditeur",
-                              "Size reported by the publisher",
-                            )
+                          ? t("Taille déclarée par l’éditeur", "Size reported by the publisher")
                           : columnTitle(k)
                       }
                     >
@@ -1768,6 +1851,7 @@ function Workspace({
           <Cleaner
             scan={clean}
             catalog={catalog}
+            pending={pending}
             review={chooseScan}
             files={filesTab}
             setFiles={setFilesTab}
@@ -1781,7 +1865,12 @@ function Workspace({
         {((currentScan && !scan?.error) || page === 3) && (
           <Findings
             key={page + "-" + scan?.revision}
-            appScan={page === 2 && !!(currentScan?.app || currentScan?.fields.query)}
+            appScan={
+              !!currentScan &&
+              !currentScan.fields.preview &&
+              !!(currentScan.app || currentScan.fields.query)
+            }
+            preview={currentScan?.fields.preview}
             deepScan={
               currentScan &&
               currentScan.mode === "standard" &&
@@ -2071,6 +2160,7 @@ function Workspace({
         <ScanChoice
           target={scanChoice}
           start={startScan}
+          recheck={recheckUninstall}
           close={() => show("")}
           error={resultError}
         />
@@ -2142,6 +2232,20 @@ function Workspace({
               "The uninstaller can delete data outside quarantine.",
             )}
           </p>
+          {queue.length === 1 && (
+            <label className="row afterUninstall">
+              {t("Résidus après désinstallation", "Leftovers after uninstall")}
+              <select
+                value={afterUninstall}
+                onChange={(e) => setAfterUninstall(e.target.value as AfterUninstall)}
+              >
+                <option value="ask">{t("Me demander", "Ask me")}</option>
+                <option value="standard">{t("Recherche ciblée", "Targeted scan")}</option>
+                <option value="deep">{t("Recherche approfondie", "Deep scan")}</option>
+                <option value="skip">{t("Ne pas analyser", "Skip scan")}</option>
+              </select>
+            </label>
+          )}
           <label className="row pointRow">
             <CheckBox
               checked={withPoint}
@@ -2183,7 +2287,13 @@ function Workspace({
               <p key={i}>{s}</p>
             ))}
             {modal === "result" && resultError && <p role="alert">{resultError}</p>}
-            {modal === "result" && queue.length > 0 && (
+            {modal === "result" && pending?.preview && status.length > 1 && (
+              <button className="link" onClick={() => chooseScan(pending)}>
+                <RefreshCw />
+                {t("Vérifier le retrait", "Check removal")} · {pending.name}
+              </button>
+            )}
+            {modal === "result" && queue.length > 0 && afterUninstall !== "skip" && (
               <div className="row batchLevel">
                 <b>{t("Recherche de résidus", "Leftover scan")}</b>
                 <i />
@@ -2200,6 +2310,7 @@ function Workspace({
               </div>
             )}
             {modal === "result" &&
+              afterUninstall !== "skip" &&
               queue.map((a) => (
                 <button
                   className="link"
@@ -2263,10 +2374,7 @@ function Workspace({
         <div className="overlay">
           <div className="progress">
             <Crosshair />
-            {t(
-              "Passez à la fenêtre à identifier ·",
-              "Switch to the window to identify ·",
-            )}{" "}
+            {t("Passez à la fenêtre à identifier ·", "Switch to the window to identify ·")}{" "}
             {countdown} s
             <Btn
               label={t("Annuler", "Cancel")}

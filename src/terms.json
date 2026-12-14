@@ -3,6 +3,8 @@
   "Absent": "Absent",
   "Action incorrecte.": "Invalid action.",
   "Actualisez la liste des applications.": "Refresh the application list.",
+  "Aperçu indisponible. Actualisez la liste des applications.": "Preview unavailable. Refresh the app list.",
+  "Vérification expirée. Actualisez la liste des applications.": "The check expired. Refresh the app list.",
   "Actualisez la liste.": "Refresh the list.",
   "Ajout": "Added",
   "Analyse annulée.": "Scan canceled.",
