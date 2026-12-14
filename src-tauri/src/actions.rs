@@ -94,6 +94,10 @@ fn accepted(lang: Lang, answer: rfd::MessageDialogResult) -> bool {
     matches!(answer, rfd::MessageDialogResult::Custom(text) if text == lang.text("Confirmer", "Confirm"))
 }
 pub fn confirm(lang: Lang, title: &str, description: &str) -> bool {
+    if let Some(answer) = crate::confirmation::ask(lang, title, description) {
+        return answer;
+    }
+    // Keep Windows' own dialog in High Contrast and if the themed one cannot open.
     let answer = rfd::MessageDialog::new()
         .set_title(title)
         .set_description(description)

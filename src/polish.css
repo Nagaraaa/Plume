@@ -149,6 +149,12 @@ nav button,
 .btn:disabled {
   opacity: 0.52;
 }
+#shell.dark select {
+  color-scheme: dark;
+}
+#shell.light select {
+  color-scheme: light;
+}
 select {
   appearance: none;
   font: inherit;
@@ -168,6 +174,13 @@ select {
   height: 34px;
   border-radius: 7px;
   cursor: pointer;
+}
+select option {
+  background-color: var(--card);
+  color: var(--text);
+}
+select option:checked {
+  background-color: var(--select);
 }
 select:focus-visible {
   outline: 1px solid var(--focus);

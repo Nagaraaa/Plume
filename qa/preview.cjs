@@ -172,6 +172,11 @@ fs.mkdirSync(out, { recursive: true })
         metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
         invoke: async (cmd, opt) => {
           window.calls.push({ cmd, opt })
+          if (cmd === "set_dialog_theme") {
+            if (typeof opt.dark !== "boolean") throw "invalid theme"
+            window.nativeDark = opt.dark
+            return
+          }
           if (cmd === "set_language") {
             if (window.simulate === "language-error") throw "unavailable"
             if (!["fr", "en"].includes(opt.language)) throw "invalid language"
@@ -182,7 +187,7 @@ fs.mkdirSync(out, { recursive: true })
             if (window.simulate === "update-signature") throw "signature"
             if (window.simulate !== "update-available") return null
             return {
-              version: "0.9.1",
+              version: "0.9.2",
               fr: ["Un détail corrigé."],
               en: ["One fix."],
               size: 12345678,
@@ -477,6 +482,21 @@ fs.mkdirSync(out, { recursive: true })
     })
     await p.goto("http://plume.test/")
     const btn = (name) => p.getByRole("button", { name, exact: true })
+    async function checkPickerTheme(control, theme) {
+      const colors = await control.evaluate((select) => {
+        const field = getComputedStyle(select)
+        const option = getComputedStyle(select.querySelector("option:not(:checked)"))
+        return {
+          root: getComputedStyle(document.documentElement).colorScheme,
+          scheme: field.colorScheme,
+          field: [field.backgroundColor, field.color],
+          option: [option.backgroundColor, option.color],
+        }
+      })
+      assert.equal(colors.root, theme)
+      assert.equal(colors.scheme, theme)
+      assert.deepEqual(colors.option, colors.field)
+    }
     const issues = []
     let checked = 0
     async function audit(key) {
@@ -514,6 +534,7 @@ fs.mkdirSync(out, { recursive: true })
     }
     await skipFirstTutorial(p)
     await btn("Détails de Atlas Studio").waitFor()
+    await p.waitForFunction(() => window.nativeDark === true && document.documentElement.style.colorScheme === "dark")
     await check()
     await snap("applications")
     await btn("Exporter la liste").click()
@@ -639,6 +660,14 @@ fs.mkdirSync(out, { recursive: true })
     await btn("Retirer l’exclusion").click()
     await p.getByRole("checkbox").last().click()
     assert(await btn("Mettre en quarantaine").isEnabled())
+    const exporter = btn("Exporter la liste")
+    await exporter.click()
+    await btn("Page web (.html)").focus()
+    await p.keyboard.press("Escape")
+    await btn("Page web (.html)").waitFor({ state: "hidden" })
+    assert(await exporter.evaluate((b) => b === document.activeElement))
+    assert(await p.getByRole("checkbox").last().isChecked())
+    assert(await btn("Mettre en quarantaine").isEnabled())
     await btn("Mettre en quarantaine").click()
     await btn("Quarantaine").click()
     await p.getByRole("checkbox").first().click()
@@ -680,6 +709,7 @@ fs.mkdirSync(out, { recursive: true })
     await p.getByRole("checkbox", { name: ".bak" }).uncheck()
     await p.waitForTimeout(200)
     await audit("extensions")
+    await checkPickerTheme(p.getByLabel("Ancienneté minimale"), "dark")
     await p.getByLabel("Ancienneté minimale").selectOption("90")
     await btn("Analyser").click()
     await btn("Réanalyser · F5").click()
@@ -786,6 +816,7 @@ fs.mkdirSync(out, { recursive: true })
     await btn("Vue compacte").click()
     await p.keyboard.press("Escape")
     await btn("Thème clair").click()
+    await p.waitForFunction(() => window.nativeDark === false && document.documentElement.style.colorScheme === "light")
     await p.setViewportSize({ width: 930, height: 620 })
     await check()
     await snap("compact")
@@ -919,6 +950,7 @@ fs.mkdirSync(out, { recursive: true })
     await btn("Recherche approfondie").waitFor()
     const mode = p.getByLabel("Mode de recherche")
     assert.equal(await mode.inputValue(), "standard")
+    await checkPickerTheme(mode, "light")
     await check()
     await mode.selectOption("deep")
     await p.getByText("Programme local", { exact: true }).waitFor()
@@ -973,6 +1005,17 @@ fs.mkdirSync(out, { recursive: true })
     await btn("Applications").click()
     await btn("Détails de Éditeur Pixel").click()
     await btn("Gérer dans Windows").waitFor()
+    const options = btn("Options de recherche")
+    for (const inside of [false, true]) {
+      await options.click()
+      await btn("Recherche approfondie").waitFor()
+      if (inside) await btn("Recherche approfondie").focus()
+      await p.keyboard.press("Escape")
+      await btn("Recherche approfondie").waitFor({ state: "hidden" })
+      assert(await options.evaluate((b) => b === document.activeElement))
+      assert.equal(await options.getAttribute("aria-expanded"), "false")
+      assert(await btn("Gérer dans Windows").isVisible())
+    }
     await btn("Options de recherche").click()
     assert.equal(await btn("Retrait manuel").count(), 0)
     await btn("Recherche approfondie").click()

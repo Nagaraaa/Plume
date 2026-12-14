@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://nagaraaa.github.io/Plume/?lang=fr"><strong>Essayer la démo</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases/tag/v0.9.0"><strong>Télécharger 0.9.0</strong></a><br>
+  <a href="https://nagaraaa.github.io/Plume/?lang=fr"><strong>Essayer la démo</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases/tag/v0.9.1"><strong>Télécharger 0.9.1</strong></a><br>
   Windows x64 · <strong>Préversion non signée</strong>
 </p>
 
@@ -26,7 +26,7 @@ Quand tu retires une application, ses réglages et ses caches peuvent rester sur
 
 Mesure un dossier sans rien désinstaller. Plume nécessite WebView2 et Windows PowerShell 5.1.
 
-1. Extrais le ZIP portable (`Plume-v0.9.0-windows-x64.zip`) puis lance `Plume.exe` avec ton compte habituel.
+1. Extrais le ZIP portable (`Plume-v0.9.1-windows-x64.zip`) puis lance `Plume.exe` avec ton compte habituel.
    Sur un nouveau profil, tu peux choisir **Passer** et revoir les quatre étapes du tutoriel dans **Réglages** ou **Quarantaine**.
 2. Dans **Applications**, clique sur le nom d’une application dont la fiche indique un **Emplacement**.
 3. Sous **Sur le disque**, clique sur **Mesurer**. Compare le résultat à la **Taille déclarée**. Le signe `≥` indique une mesure partielle.
@@ -38,9 +38,13 @@ Mesure un dossier sans rien désinstaller. Plume nécessite WebView2 et Windows 
 Pour changer de langue, ouvre **Réglages → Langue**. Si Plume s’ouvre en anglais, choisis **Settings → Language → Français**. Plume mémorise ton choix.
 
 <details>
-<summary>Réglage de la langue</summary>
+<summary>Langue et thème</summary>
 
 ![Réglages de Plume en français](docs/images/langue.png)
+
+Les confirmations des actions sensibles suivent le thème clair ou sombre de Plume. **Annuler** est le choix par défaut. Appuie sur <kbd>Échap</kbd> ou ferme la fenêtre pour annuler. En mode contraste élevé ou si la fenêtre de Plume est indisponible, Windows affiche sa boîte de dialogue.
+
+Les sélecteurs de fichiers, les demandes d’autorisation administrateur, les autres fenêtres de Windows et les désinstalleurs tiers gardent leur apparence.
 
 </details>
 
@@ -51,7 +55,7 @@ Appuie sur <kbd>Ctrl</kbd> + <kbd>F</kbd> pour rechercher une application. La lo
 
 ## Mettre à jour Plume
 
-Si tu utilises la 0.7.0 ou une version antérieure, [télécharge la 0.9.0 manuellement](https://github.com/Nagaraaa/Plume/releases/tag/v0.9.0). Dès la 0.8.0, ouvre **Réglages → Mises à jour** et choisis **Vérifier maintenant**. L’option **Vérifier au démarrage** est désactivée par défaut.
+Si tu utilises la 0.7.0 ou une version antérieure, [télécharge la 0.9.1 manuellement](https://github.com/Nagaraaa/Plume/releases/tag/v0.9.1). Dès la 0.8.0, ouvre **Réglages → Mises à jour** et choisis **Vérifier maintenant**. L’option **Vérifier au démarrage** est désactivée par défaut.
 
 Lis les nouveautés, puis choisis **Installer et relancer**. Plume vérifie la mise à jour et garde l’ancien exécutable dans le même dossier. Exporte ton rapport de suivi avant le redémarrage.
 
@@ -67,7 +71,7 @@ Si le suivi repère une nouvelle application inscrite dans Windows, Plume protè
 
 ## Que faire des résidus ?
 
-Après le retrait confirmé d’une seule application sans redémarrage, choisis **Recherche ciblée**, **Recherche approfondie** ou **Plus tard**. La 0.9.0 rétablit ce choix pour tous. Tu peux réactiver **Analyse automatique après désinstallation** dans **Réglages** pour les retraits individuels.
+Après le retrait confirmé d’une seule application sans redémarrage, choisis **Recherche ciblée**, **Recherche approfondie** ou **Plus tard**. Pour automatiser l’analyse des retraits individuels, active **Analyse automatique après désinstallation** dans **Réglages**.
 
 ![Choix de la recherche après la désinstallation de Boreal Notes](docs/images/choix-recherche.png)
 

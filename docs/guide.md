@@ -14,9 +14,15 @@ Dans **Réglages → Langue**, choisis **Français** ou **English**. Le changeme
 
 Les profils existants restent en français. Au premier lancement sur un nouveau profil, Plume utilise le français si la langue du système commence par « fr », sinon l’anglais. Les désinstalleurs des éditeurs et les fenêtres de Windows gardent leurs propres réglages.
 
+## Confirmer ou annuler une action
+
+Pour les actions sensibles, Plume affiche une confirmation dans son thème clair ou sombre. **Annuler** est sélectionné par défaut. Tu peux aussi appuyer sur **Échap** ou fermer la fenêtre pour annuler l’action.
+
+Plume utilise une boîte de dialogue Windows si le contraste élevé est activé ou si sa propre confirmation est indisponible. Les sélecteurs de fichiers, les demandes d’autorisation administrateur (UAC), les autres fenêtres de Windows et les désinstalleurs tiers gardent leur apparence.
+
 ## Mettre à jour Plume
 
-**Tu utilises la 0.7.0 ou une version antérieure ?** Ferme Plume et [télécharge la 0.9.0 sur GitHub](https://github.com/Nagaraaa/Plume/releases/tag/v0.9.0). Tu peux lancer `Plume.exe` seul ou extraire `Plume-v0.9.0-windows-x64.zip` dans un nouveau dossier pour obtenir aussi les guides. Plume lit lui-même le fichier `plume-update.json` lors des vérifications suivantes.
+**Tu utilises la 0.7.0 ou une version antérieure ?** Ferme Plume et [télécharge la 0.9.1 sur GitHub](https://github.com/Nagaraaa/Plume/releases/tag/v0.9.1). Tu peux lancer `Plume.exe` seul ou extraire `Plume-v0.9.1-windows-x64.zip` dans un nouveau dossier pour obtenir aussi les guides. Plume lit lui-même le fichier `plume-update.json` lors des vérifications suivantes.
 
 À partir de la 0.8.0, utilise **Réglages → Mises à jour**.
 
@@ -67,12 +73,12 @@ Si une nouvelle inscription apparaît, Plume protège les dossiers et clés rele
 
 1. Sauvegarde les données à conserver et ferme les applications concernées. Pour tes premiers essais, privilégie un système de test.
 2. Choisis **Désinstaller**. Si tu demandes un point de restauration et que Plume ne peut pas le vérifier, le lot s’arrête avant la première application.
-3. Vérifie le produit et la commande affichés dans la confirmation Windows. L’assistant de l’éditeur peut demander des droits supplémentaires, supprimer les préférences ou redémarrer Windows.
+3. Vérifie le produit et la commande affichés dans la confirmation de Plume. L’assistant de l’éditeur peut demander des droits supplémentaires, supprimer les préférences ou redémarrer Windows.
 4. Attends la fin de l’assistant. Certains désinstalleurs passent la main à un autre processus. Plume vérifie deux fois que l’entrée a disparu de Windows.
 5. Si tu as désinstallé une seule application et que Plume confirme son retrait sans redémarrage, choisis **Recherche ciblée** pour les dossiers et clés habituels, **Recherche approfondie** pour examiner aussi les raccourcis, associations et références système, ou **Plus tard**.
 6. Vérifie les chemins trouvés. Dans les résultats, **F5** relance l’analyse sans relancer le désinstalleur. Une réinstallation détectée invalide l’analyse précédente. Ouvre alors la nouvelle fiche.
 
-La 0.9.0 te propose ce choix même si tu avais activé l’analyse automatique. Pour la réactiver, ouvre **Réglages**, choisis le mode de recherche puis active **Analyse automatique après désinstallation**. Elle ne s’applique qu’au retrait d’une seule application.
+Si tu viens d’une version antérieure à la 0.9.0, Plume te redonne ce choix même si tu avais activé l’analyse automatique. Pour la réactiver, ouvre **Réglages**, choisis le mode de recherche puis active **Analyse automatique après désinstallation**. Elle ne s’applique qu’au retrait d’une seule application.
 
 **Arrêter après celle-ci** laisse finir l’assistant déjà lancé. Un refus, une erreur, une demande de redémarrage ou une entrée toujours présente interrompt la file.
 

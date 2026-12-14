@@ -1,6 +1,8 @@
 # Sécurité
 
-L’exécutable de Plume 0.9.0 ne porte pas de signature Windows Authenticode. Pour le premier téléchargement, utilise la [publication officielle](https://github.com/Nagaraaa/Plume/releases/tag/v0.9.0). Sauvegarde tes données avant de tester une désinstallation. Privilégie un environnement isolé et un compte standard. Vérifie la commande du désinstalleur avant de l’autoriser.
+L’exécutable de Plume 0.9.1 ne porte pas de signature Windows Authenticode. Pour le premier téléchargement, utilise la [publication officielle](https://github.com/Nagaraaa/Plume/releases/tag/v0.9.1). Sauvegarde tes données avant de tester une désinstallation. Privilégie un environnement isolé et un compte standard. Vérifie la commande du désinstalleur avant de l’autoriser.
+
+Les confirmations des actions sensibles suivent le thème de Plume. **Annuler** est le choix par défaut. Appuie sur **Échap** ou ferme la fenêtre pour annuler. En mode contraste élevé ou si la confirmation de Plume ne peut pas s’afficher, Plume utilise une boîte de dialogue Windows. Les demandes d’élévation de privilèges (UAC) restent distinctes.
 
 ## Signaler un problème sensible
 

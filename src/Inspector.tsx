@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import {
   PanelRightClose,
@@ -46,6 +46,8 @@ export function Inspector({
   const [metric, measure] = useState<Metric | null>(null),
     [running, run] = useState(""),
     [levelMenu, toggleLevels] = useState(false)
+  const optionsButton = useRef<HTMLButtonElement>(null)
+  const optionsTitle = t("Options de recherche", "Scan options")
   async function perform(task: string) {
     if (running) return
     run(task)
@@ -177,17 +179,21 @@ export function Inspector({
           {running === "repair" ? t("Réparation…", "Repairing…") : t("Réparer", "Repair")}
         </button>
       )}
-      <div className="bottom">
+      <div
+        className="bottom"
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget)) toggleLevels(false)
+        }}
+        onKeyDown={(e) => {
+          if (!levelMenu || e.key !== "Escape") return
+          e.preventDefault()
+          e.stopPropagation()
+          toggleLevels(false)
+          optionsButton.current?.focus({ preventScroll: true })
+        }}
+      >
         {levelMenu && (
-          <div
-            className="choices"
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                e.stopPropagation()
-                toggleLevels(false)
-              }
-            }}
-          >
+          <div className="choices">
             <button onClick={() => analyze("standard")}>
               <FolderSearch />
               {term("Recherche ciblée")}
@@ -211,11 +217,17 @@ export function Inspector({
             disabled={!!running}
             action={() => analyze(mode)}
           />
-          <Btn
-            icon={ChevronDown}
-            title={t("Options de recherche", "Scan options")}
-            action={() => toggleLevels(!levelMenu)}
-          />
+          <button
+            ref={optionsButton}
+            type="button"
+            className="btn square"
+            aria-label={optionsTitle}
+            title={optionsTitle}
+            aria-expanded={levelMenu}
+            onClick={() => toggleLevels(!levelMenu)}
+          >
+            <ChevronDown />
+          </button>
         </div>
         {a.protected ? (
           manualReview(a) ? (

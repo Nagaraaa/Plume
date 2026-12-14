@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://nagaraaa.github.io/Plume/?lang=en"><strong>Try the demo</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases/tag/v0.9.0"><strong>Download 0.9.0</strong></a><br>
+  <a href="https://nagaraaa.github.io/Plume/?lang=en"><strong>Try the demo</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases/tag/v0.9.1"><strong>Download 0.9.1</strong></a><br>
   Windows x64 · <strong>Unsigned preview</strong>
 </p>
 
@@ -26,7 +26,7 @@ Plume is an open-source uninstaller for Windows. It runs the app’s own uninsta
 
 Try measuring a folder without uninstalling anything. Plume requires WebView2 and Windows PowerShell 5.1.
 
-1. Extract the portable ZIP (`Plume-v0.9.0-windows-x64.zip`) and run `Plume.exe` with your usual Windows account.
+1. Extract the portable ZIP (`Plume-v0.9.1-windows-x64.zip`) and run `Plume.exe` with your usual Windows account.
    On a new profile, you can **Skip** the four-step tutorial and reopen it from **Settings** or **Quarantine**.
 2. In **Apps**, click an app’s name. Choose one that shows a **Location** in its details.
 3. Under **On disk**, select **Measure**. Compare the folder size with **Reported size**. The `≥` symbol means the measurement is incomplete.
@@ -38,9 +38,13 @@ Try measuring a folder without uninstalling anything. Plume requires WebView2 an
 Switch languages in **Settings → Language**. If Plume opens in French, choose **Réglages → Langue → English**. Plume remembers your choice.
 
 <details>
-<summary>Language settings</summary>
+<summary>Language and theme</summary>
 
 ![Settings with English selected](docs/images/en/settings.png)
+
+Plume’s confirmation dialogs for sensitive actions match its light or dark theme. **Cancel** is the default. Press <kbd>Esc</kbd> or close the dialog to cancel. Plume uses a Windows dialog in high contrast mode or if the themed dialog is unavailable.
+
+File pickers, User Account Control prompts, other Windows dialogs and third-party uninstallers keep their own appearance.
 
 </details>
 
@@ -51,7 +55,7 @@ Press <kbd>Ctrl</kbd> + <kbd>F</kbd> to search. Use the magnifying glass to choo
 
 ## Update Plume
 
-Using 0.7.0 or earlier? [Download 0.9.0 manually](https://github.com/Nagaraaa/Plume/releases/tag/v0.9.0). From 0.8.0 onward, open **Settings → Updates** and select **Check now**. **Check at startup** is off by default.
+Using 0.7.0 or earlier? [Download 0.9.1 manually](https://github.com/Nagaraaa/Plume/releases/tag/v0.9.1). From 0.8.0 onward, open **Settings → Updates** and select **Check now**. **Check at startup** is off by default.
 
 Review the changes, then select **Install and restart**. Plume verifies the update and keeps the previous executable in the same folder. Export any tracking report before restarting.
 
@@ -67,7 +71,7 @@ When Plume detects a new app registration, it protects the folders and registry 
 
 ## Reading the results
 
-When Plume confirms a single uninstall with no restart required, choose **Targeted scan**, **Deep scan** or **Later**. Version 0.9.0 asks even if you previously enabled automatic scans. To turn them back on for single apps, select **Settings → Scan automatically after uninstall**.
+When Plume confirms a single uninstall with no restart required, choose **Targeted scan**, **Deep scan** or **Later**. To enable automatic scans for single apps, select **Settings → Scan automatically after uninstall**.
 
 ![Scan options after uninstalling Boreal Notes](docs/images/en/uninstall-complete.png)
 

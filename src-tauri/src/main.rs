@@ -3,6 +3,7 @@
 mod actions;
 mod associations;
 mod cleanup;
+mod confirmation;
 mod fingerprint;
 mod i18n;
 mod inventory;
@@ -880,12 +881,14 @@ fn main() {
                     handle.exit(5);
                 });
             } else if let Some(window) = app.get_webview_window("main") {
+                confirmation::set_owner(window.hwnd()?.0);
                 window.show()?
             }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             rendered,
+            confirmation::set_dialog_theme,
             i18n::set_language,
             updates::check_update,
             updates::install_update,

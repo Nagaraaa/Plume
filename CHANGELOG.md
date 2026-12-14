@@ -1,5 +1,11 @@
 # Historique
 
+## 0.9.1 · 14 décembre 2026
+
+- Les confirmations des actions sensibles suivent le thème clair ou sombre de Plume. **Annuler** reste le choix par défaut. Appuie sur **Échap** ou ferme la fenêtre pour annuler.
+- Plume utilise une boîte de dialogue Windows en mode contraste élevé ou si la confirmation personnalisée est indisponible. Les sélecteurs de fichiers, l’UAC, les autres fenêtres de Windows et les désinstalleurs tiers gardent leur apparence.
+- Échap referme le menu d’export ou les options de recherche sans quitter l’analyse ni la fiche de l’application.
+
 ## 0.9.0 · 14 décembre 2026
 
 - Après le retrait confirmé d’une seule application sans redémarrage, choisis **Recherche ciblée**, **Recherche approfondie** ou **Plus tard**. Ce choix revient pour tous les profils. Tu peux réactiver **Analyse automatique après désinstallation** dans **Réglages** pour les retraits individuels.

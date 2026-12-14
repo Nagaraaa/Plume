@@ -235,6 +235,10 @@ function Workspace({
   const watchLabels = useMemo(() => progressLabels(t), [t])
   const systemTools = useMemo(() => windowsTools(t), [t])
   const dark = pref.theme === "dark" || (pref.theme === "auto" && systemDark)
+  React.useLayoutEffect(() => {
+    document.documentElement.style.colorScheme = dark ? "dark" : "light"
+    void invoke("set_dialog_theme", { dark }).catch(() => {})
+  }, [dark])
   const [catalog, setCatalog] = useState<AppInfo[]>([]),
     [loading, setLoading] = useState(true),
     [storeLoading, setStoreLoading] = useState(true),
@@ -574,6 +578,7 @@ function Workspace({
     anchor.current = ""
     setContext(null)
   }, [shown, page])
+  const popupTrigger = useRef<HTMLDivElement>(null)
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (e.key === "F5") {
@@ -599,6 +604,12 @@ function Workspace({
         return
       }
       if (modal || busy) return
+      if (e.key === "Escape" && popup) {
+        e.preventDefault()
+        popupTrigger.current?.querySelector("button")?.focus({ preventScroll: true })
+        pop("")
+        return
+      }
       if (e.key === "Escape" && currentScan) {
         closeScan()
         return
@@ -619,8 +630,7 @@ function Workspace({
         document.querySelector<HTMLInputElement>(".search input")?.focus()
       }
       if (e.key === "Escape") {
-        if (popup) pop("")
-        else if (selected) select("")
+        if (selected) select("")
         else if (match) setMatch(null)
         else {
           search("")
@@ -984,7 +994,12 @@ function Workspace({
   function menu(id: string, trigger: ReactNode, children: ReactNode) {
     return (
       <div className="menuWrap" onClick={(e) => e.stopPropagation()}>
-        <div onClick={() => pop(popup === id ? "" : id)}>{trigger}</div>
+        <div
+          ref={popup === id ? popupTrigger : null}
+          onClick={() => pop(popup === id ? "" : id)}
+        >
+          {trigger}
+        </div>
         {popup === id && <div className="menu">{children}</div>}
       </div>
     )

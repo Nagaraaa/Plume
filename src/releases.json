@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.9.1",
+    "fr": [
+      "Les confirmations des actions sensibles suivent le thème clair ou sombre de Plume.",
+      "Annuler reste le choix par défaut. Appuyez sur Échap ou fermez la fenêtre pour annuler."
+    ],
+    "en": [
+      "Confirmation dialogs for sensitive actions now match Plume’s light or dark theme.",
+      "Cancel remains the default. Press Esc or close the dialog to cancel."
+    ]
+  },
+  {
     "version": "0.9.0",
     "fr": [
       "Choisissez une recherche ciblée ou approfondie après la désinstallation.",
