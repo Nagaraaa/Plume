@@ -1,0 +1,55 @@
+name: Windows
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Récupérer les sources
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Installer Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Préparer Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          if ($LASTEXITCODE) { throw 'rustup' }
+          rustup default stable
+
+      - name: Compiler et tester
+        run: .\build.ps1
+
+      - name: Vérifier Rust
+        run: |
+          cargo.exe fmt --manifest-path src-tauri\Cargo.toml -- --check
+          if ($LASTEXITCODE) { throw 'rustfmt' }
+          cargo.exe clippy --locked --release --all-targets --manifest-path src-tauri\Cargo.toml -- -D warnings
+
+      - name: Préparer Chromium
+        run: |
+          npm.cmd ci --prefix qa
+          if ($LASTEXITCODE) { throw 'npm ci qa' }
+          .\qa\node_modules\.bin\playwright.cmd install chromium
+
+      - name: Contrôler les parcours et l’accessibilité
+        run: |
+          foreach ($scale in '1','1.25','1.5') {
+            $env:PLUME_QA_SCALE = $scale
+            node.exe qa\preview.cjs
+            if ($LASTEXITCODE) { throw "Échec de la vérification à l’échelle $scale" }
+          }
