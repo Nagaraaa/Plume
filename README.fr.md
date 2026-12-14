@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://nagaraaa.github.io/Plume/?lang=fr"><strong>Essayer la démo</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases/tag/v0.8.1"><strong>Télécharger 0.8.1</strong></a><br>
+  <a href="https://nagaraaa.github.io/Plume/?lang=fr"><strong>Essayer la démo</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases/tag/v0.8.2"><strong>Télécharger 0.8.2</strong></a><br>
   Windows x64 · <strong>Préversion non signée</strong>
 </p>
 
@@ -26,7 +26,7 @@ Quand tu retires une application, ses réglages et ses caches peuvent rester sur
 
 Mesure un dossier sans rien désinstaller. Plume nécessite WebView2 et Windows PowerShell 5.1.
 
-1. Extrais le ZIP portable (`Plume-v0.8.1-windows-x64.zip`) puis lance `Plume.exe` avec ton compte habituel.
+1. Extrais le ZIP portable (`Plume-v0.8.2-windows-x64.zip`) puis lance `Plume.exe` avec ton compte habituel.
 2. Dans **Applications**, clique sur le nom d’une application dont la fiche indique un **Emplacement**.
 3. Sous **Sur le disque**, clique sur **Mesurer**. Compare le résultat à la **Taille déclarée**. Le signe `≥` indique une mesure partielle.
 
@@ -50,7 +50,7 @@ Appuie sur <kbd>Ctrl</kbd> + <kbd>F</kbd> pour rechercher une application. La lo
 
 ## Mettre à jour Plume
 
-Si tu utilises la 0.7.0 ou une version antérieure, [télécharge la 0.8.1 manuellement](https://github.com/Nagaraaa/Plume/releases/tag/v0.8.1). Dès la 0.8.0, ouvre **Réglages → Mises à jour** et choisis **Vérifier maintenant**. L’option **Vérifier au démarrage** est désactivée par défaut.
+Si tu utilises la 0.7.0 ou une version antérieure, [télécharge la 0.8.2 manuellement](https://github.com/Nagaraaa/Plume/releases/tag/v0.8.2). Dès la 0.8.0, ouvre **Réglages → Mises à jour** et choisis **Vérifier maintenant**. L’option **Vérifier au démarrage** est désactivée par défaut.
 
 Lis les nouveautés, puis choisis **Installer et relancer**. Plume vérifie la mise à jour et garde l’ancien exécutable dans le même dossier. Exporte ton rapport de suivi avant le redémarrage.
 

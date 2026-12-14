@@ -112,7 +112,7 @@ function language() {
   get("github").innerHTML = symbol("star") + `<span>${t("Star on ", "Étoile sur ")}</span>GitHub`
   get("download").innerHTML = symbol("download") + t("Download", "Télécharger")
   document.querySelector("footer").innerHTML =
-    `Windows x64 <b>·</b> ${t("Unsigned preview", "Préversion non signée")} 0.8.1 <b>·</b> <a href="https://github.com/Nagaraaa/Plume/blob/main/LICENSE">MIT</a>`
+    `Windows x64 <b>·</b> ${t("Unsigned preview", "Préversion non signée")} 0.8.2 <b>·</b> <a href="https://github.com/Nagaraaa/Plume/blob/main/LICENSE">MIT</a>`
 }
 function inventory() {
   const apps = installed()

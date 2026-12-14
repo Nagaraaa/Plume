@@ -2,6 +2,8 @@
 
 Propose un changement par demande de fusion. Pour un correctif, ajoute le plus petit cas de test qui reproduit le problème. Pour une modification d’interface, vérifie les thèmes clair et sombre et utilise les données de démonstration pour les captures.
 
+Dans les deux langues, garde le libellé seul lorsqu’il suffit. Affiche les précisions au moment du choix. Par exemple, indique « Préversion » sur la version proposée. Garde les avertissements qui expliquent les conséquences d’une action.
+
 ## Environnement Windows x64
 
 - Node.js 24 et npm, Rust stable pour la cible MSVC avec rustfmt et Clippy.

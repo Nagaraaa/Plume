@@ -32,6 +32,10 @@ module.exports = async function updatesPreview({ p, btn, check, snap }) {
       .getByText(english ? "One fix." : "Un détail corrigé.", { exact: true })
       .waitFor()
     assert.match(await sheet.innerText(), /0\.9\.0/)
+    await sheet.getByText(english ? /Preview ·/ : /Préversion ·/).waitFor()
+    await sheet
+      .getByText((english ? "What’s new" : "Nouveautés") + " · " + version, { exact: true })
+      .waitFor()
     const install = sheet.getByRole("button", {
       name: english ? "Install and restart" : "Installer et relancer",
       exact: true,
@@ -53,6 +57,7 @@ module.exports = async function updatesPreview({ p, btn, check, snap }) {
   assert.equal(await p.evaluate(() => localStorage.getItem("plume.version")), version)
   assert.equal(await auto.getAttribute("aria-checked"), "false")
   await calls(0)
+  await snap("updates-settings")
   await btn("Vérifier maintenant").click()
   await dialog.getByText("Plume est à jour.", { exact: true }).waitFor()
   await calls(1)
@@ -121,9 +126,16 @@ module.exports = async function updatesPreview({ p, btn, check, snap }) {
       exact: true,
     })
     await news.getByText("Plume 0.8.0 → " + version, { exact: true }).waitFor()
-    await news
-      .getByText((en ? "What’s new" : "Nouveautés") + " · " + version, { exact: true })
-      .waitFor()
+    await news.getByText(en ? "What’s new" : "Nouveautés", { exact: true }).waitFor()
+    assert.doesNotMatch(await news.innerText(), /GitHub ·|Windows x64/)
+    const startup = news.getByRole("switch", {
+      name: en ? "Check at startup" : "Vérifier au démarrage",
+      exact: true,
+    })
+    assert.equal(
+      await startup.locator("..").innerText(),
+      en ? "Check at startup" : "Vérifier au démarrage",
+    )
     await snap(en ? "en-updates-current" : "updates-current")
     await news
       .getByText(en ? "Previous versions" : "Versions précédentes", { exact: true })

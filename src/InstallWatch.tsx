@@ -108,12 +108,12 @@ export function InstallWatch({ state, run, retry, ...actions }: Props) {
       <p>
         {active
           ? t(
-              "Une fois l’installation terminée, revenez ici pour comparer.",
-              "When the installation finishes, come back here to compare.",
+              "Gardez Plume ouvert. Comparez après l’installation.",
+              "Keep Plume open. Compare when the installation finishes.",
             )
           : t(
-              "Démarrez le suivi avant d’ouvrir l’installateur. Plume relève les changements dans les dossiers d’applications et le registre.",
-              "Start tracking before you open the installer. Plume checks for changes in app folders and the registry.",
+              "Démarrez le suivi avant d’ouvrir l’installateur.",
+              "Start tracking before you open the installer.",
             )}
       </p>
       {active && (
@@ -134,14 +134,6 @@ export function InstallWatch({ state, run, retry, ...actions }: Props) {
           action={() => run(active ? "finish" : "start")}
         />
       </div>
-      {active && (
-        <small>
-          {t(
-            "Gardez Plume ouvert pendant l’installation.",
-            "Keep Plume open during installation.",
-          )}
-        </small>
-      )}
     </section>
   )
 }

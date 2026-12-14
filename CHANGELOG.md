@@ -1,5 +1,9 @@
 # Historique
 
+## 0.8.2 · 14 décembre 2026
+
+- Les réglages de mise à jour et les consignes de suivi sont plus courts. La mention « Préversion » apparaît sur la version proposée.
+
 ## 0.8.1 · 14 décembre 2026
 
 - Au premier lancement après une mise à jour, Plume affiche les numéros des deux versions au-dessus des nouveautés. Le message disparaît à la fermeture de la fenêtre.

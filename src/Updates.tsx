@@ -176,13 +176,10 @@ export function Updates({ updates, auto, setAuto, tracking, close }: UpdateProps
     >
       <div className="updateSheet">
         <div className="row updateRow">
-          <div>
-            <b>
-              Plume {upgradedFrom ? upgradedFrom + " → " : ""}
-              {version}
-            </b>
-            <small>Windows x64</small>
-          </div>
+          <b>
+            Plume {upgradedFrom ? upgradedFrom + " → " : ""}
+            {version}
+          </b>
           <i />
           <Btn
             label={
@@ -237,10 +234,7 @@ export function Updates({ updates, auto, setAuto, tracking, close }: UpdateProps
           )}
         </div>
         <div className="row updateRow">
-          <div>
-            <b>{autoLabel}</b>
-            <small>{t("GitHub · préversions incluses", "GitHub · includes previews")}</small>
-          </div>
+          <b>{autoLabel}</b>
           <i />
           <Switch
             label={autoLabel}
@@ -254,7 +248,8 @@ export function Updates({ updates, auto, setAuto, tracking, close }: UpdateProps
         </div>
         <div className="releaseNotes">
           <b>
-            {t("Nouveautés", "What’s new")} · {version}
+            {t("Nouveautés", "What’s new")}
+            {offer && " · " + version}
           </b>
           <Summary note={releases[0]} />
           <details>

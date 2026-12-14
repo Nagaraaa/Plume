@@ -1,5 +1,10 @@
 [
   {
+    "version": "0.8.2",
+    "fr": ["Les écrans de mise à jour et de suivi affichent moins de texte."],
+    "en": ["Shorter labels in Updates and Installation Tracking."]
+  },
+  {
     "version": "0.8.1",
     "fr": [
       "Au redémarrage, Plume confirme la mise à jour et affiche les deux numéros de version."

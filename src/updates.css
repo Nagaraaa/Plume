@@ -6,11 +6,6 @@ dialog:has(.updateSheet) {
 .updateRow {
   padding: 18px 0;
 }
-.updateSheet small {
-  display: block;
-  color: var(--secondary);
-  margin-top: 3px;
-}
 .updateSheet b {
   font-weight: 600;
 }
