@@ -5,6 +5,7 @@ const { chromium } = require("playwright"),
 const scale = Number(process.env.PLUME_QA_SCALE || 1)
 const englishPreview = require("./language.cjs")
 const updatesPreview = require("./updates.cjs")
+const { skipFirstTutorial, tutorialPreview } = require("./tutorial.cjs")
 assert([1, 1.25, 1.5].includes(scale))
 const out = path.join(
   __dirname,
@@ -304,7 +305,7 @@ fs.mkdirSync(out, { recursive: true })
             return window.watchReport
           }
           if (cmd === "export_list") return "Rapport enregistré."
-          if (cmd === "diagnostic_mode") return false
+          if (cmd === "diagnostic_mode") return location.search === "?diagnostic=1"
           if (cmd === "pick_target")
             return {
               name: "StudioPlume",
@@ -487,6 +488,7 @@ fs.mkdirSync(out, { recursive: true })
       )
       assert.deepEqual(bad, [])
     }
+    await skipFirstTutorial(p)
     await btn("Détails de Atlas Studio").waitFor()
     await check()
     await snap("applications")
@@ -1266,6 +1268,8 @@ fs.mkdirSync(out, { recursive: true })
     await englishPreview({ p, btn, check, snap })
     assert.deepEqual(errors, [])
     await updatesPreview({ p, btn, check, snap })
+    assert.deepEqual(errors, [])
+    await tutorialPreview({ p, btn, check, snap })
     assert.deepEqual(errors, [])
     console.log("Scale " + scale + ", axe-core, " + checked + " audits", JSON.stringify(issues))
     console.log(

@@ -42,6 +42,7 @@ import {
   AppWindow,
   Boxes,
   ClipboardList,
+  CirclePlay,
   ChevronRight,
   TriangleAlert,
   FolderSearch,
@@ -77,6 +78,7 @@ import "./style.css"
 import "./polish.css"
 import { Inspector } from "./Inspector"
 import { Updates, useUpdates, version } from "./Updates"
+import { Tutorial } from "./Tutorial"
 import { Cleaner } from "./Cleaner"
 import { Findings } from "./Findings"
 import {
@@ -182,12 +184,23 @@ function windowsTools(t: Translator): [string, string, LucideIcon][] {
     ["fileoptions", t("Options de l’Explorateur", "File Explorer Options"), FolderCog],
   ]
 }
-function App({ initial }: { initial: Prefs }) {
+function firstVisit() {
+  try {
+    return (
+      localStorage.getItem("prefs") === null && localStorage.getItem("plume.version") === null
+    )
+  } catch {
+    return false
+  }
+}
+
+function App({ initial, diagnostic }: { initial: Prefs; diagnostic: boolean }) {
   const [pref, setPref] = useState(initial)
   return (
     <I18n.Provider value={locales[pref.language]}>
       <Workspace
         pref={pref}
+        diagnostic={diagnostic}
         settings={(change) => setPref((previous) => ({ ...previous, ...change }))}
       />
     </I18n.Provider>
@@ -196,9 +209,11 @@ function App({ initial }: { initial: Prefs }) {
 
 function Workspace({
   pref,
+  diagnostic,
   settings,
 }: {
   pref: Prefs
+  diagnostic: boolean
   settings: (change: Partial<Prefs>) => void
 }) {
   const [page, setPage] = useState(0),
@@ -230,12 +245,15 @@ function Workspace({
     [selected, select] = useState(""),
     [batch, setBatch] = useState<string[]>([])
   const [popup, pop] = useState(""),
-    [modal, show] = useState(""),
+    [modal, show] = useState(() => (!diagnostic && firstVisit() ? "tutorial" : "")),
     [busy, setBusy] = useState(""),
     [toast, setToast] = useState(""),
     [countdown, setCount] = useState(0)
   const notify = (message: string) => setToast(localize(message))
-  const updates = useUpdates(pref.checkUpdates, () => show((current) => current || "updates"))
+  const updates = useUpdates(pref.checkUpdates, diagnostic, () =>
+    show((current) => current || "updates"),
+  )
+  const tutorialLabel = t("Tutoriel", "Tutorial")
   const updateLabel = t("Mises à jour", "Updates")
   const [switching, setSwitching] = useState(false)
   async function switchLanguage(language: Language) {
@@ -492,45 +510,44 @@ function Workspace({
     }
   }, [])
   useEffect(() => {
+    if (diagnostic) return
     try {
       localStorage.setItem("prefs", JSON.stringify(pref))
     } catch {
       notify(t("Réglages non enregistrés.", "Couldn’t save settings."))
     }
-  }, [pref])
+  }, [pref, diagnostic])
   useEffect(() => {
-    if (loading || storeLoading) return
-    void invoke<boolean>("diagnostic_mode")
-      .then(async (diagnostic) => {
-        if (!diagnostic) return
-        let complete = !storeError
-        try {
-          const results = await Promise.all([
-            invoke("startup_list"),
-            invoke("startup_files"),
-            invoke<ScanReport>("scan", {
-              id: null,
-              query: null,
-              mode: "standard",
-              source: null,
-              days: 90,
-              types: null,
-            }),
-          ])
-          complete =
-            complete &&
-            results.slice(0, 2).every(Array.isArray) &&
-            Array.isArray(results[2].hits)
-        } catch {
-          complete = false
-        }
-        await invoke("rendered", {
-          rows: document.querySelectorAll(".entry").length,
-          complete,
-        })
+    if (!diagnostic || loading || storeLoading) return
+    async function reportDiagnostic() {
+      let complete = !storeError
+      try {
+        const results = await Promise.all([
+          invoke("startup_list"),
+          invoke("startup_files"),
+          invoke<ScanReport>("scan", {
+            id: null,
+            query: null,
+            mode: "standard",
+            source: null,
+            days: 90,
+            types: null,
+          }),
+        ])
+        complete =
+          complete &&
+          results.slice(0, 2).every(Array.isArray) &&
+          Array.isArray(results[2].hits)
+      } catch {
+        complete = false
+      }
+      await invoke("rendered", {
+        rows: document.querySelectorAll(".entry").length,
+        complete,
       })
-      .catch(() => {})
-  }, [loading, storeLoading, storeError])
+    }
+    void reportDiagnostic().catch(() => {})
+  }, [diagnostic, loading, storeLoading, storeError])
   useEffect(() => {
     if (!toast) return
     const id = setTimeout(() => notify(""), 4800)
@@ -1168,11 +1185,14 @@ function Workspace({
             />
           )}
           {page === 3 && (
-            <Btn
-              title={t("Ouvrir le dossier", "Open folder")}
-              icon={FolderOpen}
-              action={() => tool("vault")}
-            />
+            <>
+              <Btn label={tutorialLabel} icon={CirclePlay} action={() => show("tutorial")} />
+              <Btn
+                title={t("Ouvrir le dossier", "Open folder")}
+                icon={FolderOpen}
+                action={() => tool("vault")}
+              />
+            </>
           )}
           {[0, 1, 3, 4].includes(page) && (
             <Btn
@@ -1876,6 +1896,12 @@ function Workspace({
               {updates.offer && <span>Plume {updates.offer.version}</span>}
               <ChevronRight />
             </button>
+            <button type="button" className="item info" onClick={() => show("tutorial")}>
+              <CirclePlay />
+              {tutorialLabel}
+              <i />
+              <ChevronRight />
+            </button>
             <button type="button" className="item info" onClick={() => show("about")}>
               <img src={mark} width="21" alt="" />
               {t("À propos", "About")}
@@ -1956,6 +1982,7 @@ function Workspace({
           )}
         </div>
       )}
+      {modal === "tutorial" && <Tutorial close={() => show("")} />}
       {modal === "updates" && (
         <Updates
           updates={updates}
@@ -2179,9 +2206,14 @@ function Workspace({
 async function start() {
   const initial = readPrefs()
   // Set the native prompt language before the first interactive render.
-  await invoke("set_language", { language: initial.language })
+  const [diagnostic] = await Promise.all([
+    invoke<boolean>("diagnostic_mode"),
+    invoke("set_language", { language: initial.language }),
+  ])
   document.documentElement.lang = initial.language
-  createRoot(document.getElementById("root")!).render(<App initial={initial} />)
+  createRoot(document.getElementById("root")!).render(
+    <App initial={initial} diagnostic={diagnostic} />,
+  )
 }
 void start().catch(() => {
   const language = readPrefs().language

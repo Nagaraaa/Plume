@@ -2,6 +2,12 @@
 
 Plume fonctionne sans installation. Utilise une seule instance à la fois sur un compte Windows standard. Les différents exemplaires partagent le même journal et la même quarantaine.
 
+## Découvrir Plume
+
+Le tutoriel s’ouvre automatiquement au premier lancement sur un profil vierge. Ses quatre étapes illustrées montrent comment désinstaller une application, choisir les résidus à mettre en quarantaine et les restaurer. Les exemples sont fictifs et le tutoriel ne modifie aucun fichier.
+
+Clique sur **Passer** ou appuie sur **Échap** pour quitter le tutoriel. Pour le revoir, choisis **Tutoriel** dans **Réglages** ou **Quarantaine**.
+
 ## Choisir la langue
 
 Dans **Réglages → Langue**, choisis **Français** ou **English**. Le changement est immédiat. Pour revenir au français, ouvre **Settings → Language → Français**.
@@ -10,7 +16,7 @@ Les profils existants restent en français. Au premier lancement sur un nouveau 
 
 ## Mettre à jour Plume
 
-**Tu utilises la 0.7.0 ou une version antérieure ?** Ferme Plume et [télécharge la 0.8.2 sur GitHub](https://github.com/Nagaraaa/Plume/releases/tag/v0.8.2). Tu peux lancer `Plume.exe` seul ou extraire `Plume-v0.8.2-windows-x64.zip` dans un nouveau dossier pour obtenir aussi les guides. Plume lit lui-même le fichier `plume-update.json` lors des vérifications suivantes.
+**Tu utilises la 0.7.0 ou une version antérieure ?** Ferme Plume et [télécharge la 0.8.3 sur GitHub](https://github.com/Nagaraaa/Plume/releases/tag/v0.8.3). Tu peux lancer `Plume.exe` seul ou extraire `Plume-v0.8.3-windows-x64.zip` dans un nouveau dossier pour obtenir aussi les guides. Plume lit lui-même le fichier `plume-update.json` lors des vérifications suivantes.
 
 À partir de la 0.8.0, utilise **Réglages → Mises à jour**.
 

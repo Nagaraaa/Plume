@@ -1,0 +1,203 @@
+import { useEffect, useRef, useState } from "react"
+import {
+  Archive,
+  ArrowRight,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  FileText,
+  Folder,
+  FolderOpen,
+  AudioLines,
+  MousePointer2,
+  RotateCcw,
+  Settings2,
+  Trash2,
+} from "lucide-react"
+import { useI18n } from "./i18n"
+import "./tutorial.css"
+
+// The illustrations are local examples. They have no controls or access to the inventory.
+function Selection({ step }: { step: number }) {
+  const { t } = useI18n()
+  const apps = step === 0
+  const restore = step === 3
+  const Action = apps ? Trash2 : restore ? RotateCcw : Archive
+  const label = apps
+    ? t("Désinstaller", "Uninstall")
+    : restore
+      ? t("Restaurer", "Restore")
+      : t("Mettre en quarantaine", "Move to quarantine")
+
+  return (
+    <div className={restore ? "tourList tourRestore" : "tourList"}>
+      <div className="tourItem tourChosen">
+        <span className="tourBox">
+          <Check />
+        </span>
+        {apps ? <FileText /> : <Folder />}
+        <div>
+          {apps ? "Boreal Notes" : "Cache"}
+          {restore && <div className="tourOrigin">Boreal Notes</div>}
+        </div>
+        <span>{apps ? t("38 Mo", "38 MB") : t("12 Mo", "12 MB")}</span>
+      </div>
+      {!restore && (
+        <div className="tourItem">
+          <span className="tourBox" />
+          {apps ? <AudioLines /> : <Settings2 />}
+          {apps ? "Cadence" : t("Préférences", "Preferences")}
+          <span>{apps ? t("91 Mo", "91 MB") : t("4 Ko", "4 KB")}</span>
+        </div>
+      )}
+      <div className="tourActions">
+        {restore && (
+          <span>
+            <Trash2 />
+            {t("Corbeille", "Recycle Bin")}
+          </span>
+        )}
+        <span className={apps ? "tourTarget tourRemove" : "tourTarget"}>
+          <Action />
+          {label}
+        </span>
+      </div>
+      <MousePointer2 className="tourPointer" />
+    </div>
+  )
+}
+
+function Transfer() {
+  const { t } = useI18n()
+  return (
+    <div className="tourTransfer">
+      <div>
+        <FolderOpen />
+        Cache
+      </div>
+      <div className="tourPath">
+        <ArrowRight />
+        <span>
+          <FileText />
+        </span>
+      </div>
+      <div className="tourVault">
+        <Archive />
+        {t("Quarantaine", "Quarantine")}
+      </div>
+    </div>
+  )
+}
+
+export function Tutorial({ close }: { close: () => void }) {
+  const { t } = useI18n()
+  const ref = useRef<HTMLDialogElement>(null)
+  const [step, setStep] = useState(0)
+  const [play, setPlay] = useState(0)
+  const steps = [
+    [
+      t("Désinstaller une application", "Uninstall an app"),
+      t(
+        "Cochez l’application, puis choisissez « Désinstaller ».",
+        "Select the app, then choose Uninstall.",
+      ),
+    ],
+    [
+      t("Vérifier les résidus", "Review leftovers"),
+      t(
+        "Cochez uniquement les éléments à mettre de côté.",
+        "Select only the items you want to set aside.",
+      ),
+    ],
+    [
+      t("Mettre en quarantaine", "Move to quarantine"),
+      t(
+        "Les fichiers restent sur le disque et peuvent être restaurés.",
+        "Files stay on disk so you can restore them later.",
+      ),
+    ],
+    [
+      t("Restaurer un fichier", "Restore a file"),
+      t(
+        "Dans Quarantaine, cochez le fichier et choisissez « Restaurer ».",
+        "In Quarantine, select the file and choose Restore.",
+      ),
+    ],
+  ]
+  const last = step === steps.length - 1
+  useEffect(() => {
+    const dialog = ref.current!
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
+
+  return (
+    <dialog
+      className="tour"
+      ref={ref}
+      aria-label={t("Tutoriel", "Tutorial")}
+      aria-describedby="tourCopy"
+      onCancel={(event) => {
+        event.preventDefault()
+        close()
+      }}
+      onKeyDown={(event) => {
+        if (event.altKey || event.ctrlKey || event.metaKey) return
+        if (event.key === "ArrowRight" && !last) setStep(step + 1)
+        if (event.key === "ArrowLeft" && step > 0) setStep(step - 1)
+      }}
+    >
+      <div className="row tourTop">
+        <div className="tourProgress" aria-hidden="true">
+          {steps.map((_, n) => (
+            <span key={n} className={n <= step ? "filled" : ""} />
+          ))}
+        </div>
+        <span>
+          {step + 1} / {steps.length}
+        </span>
+        <i />
+        <button type="button" className="btn flat" onClick={close}>
+          {t("Passer", "Skip")}
+        </button>
+      </div>
+      <div className="tourFrame">
+        <div key={step + "-" + play} className="tourScene" aria-hidden="true">
+          {step === 2 ? <Transfer /> : <Selection step={step} />}
+        </div>
+        <button
+          type="button"
+          className="btn flat square tourReplay"
+          title={t("Rejouer l’animation", "Replay animation")}
+          onClick={() => setPlay(play + 1)}
+        >
+          <RotateCcw />
+        </button>
+      </div>
+      <div id="tourCopy" aria-live="polite" aria-atomic="true">
+        <h2>{steps[step][0]}</h2>
+        <p>{steps[step][1]}</p>
+      </div>
+      <div className="row tourNav">
+        <button
+          type="button"
+          className="btn flat"
+          disabled={step === 0}
+          onClick={() => setStep(step - 1)}
+        >
+          <ChevronLeft />
+          {t("Précédent", "Back")}
+        </button>
+        <i />
+        <button
+          type="button"
+          className="btn primary"
+          onClick={() => (last ? close() : setStep(step + 1))}
+        >
+          {last ? t("Terminer", "Finish") : t("Suivant", "Next")}
+          {last ? <Check /> : <ChevronRight />}
+        </button>
+      </div>
+    </dialog>
+  )
+}

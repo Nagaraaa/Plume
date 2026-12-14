@@ -1,5 +1,10 @@
 [
   {
+    "version": "0.8.3",
+    "fr": ["Un tutoriel animé est disponible dans Réglages et Quarantaine."],
+    "en": ["Replay the animated tutorial in Settings or Quarantine."]
+  },
+  {
     "version": "0.8.2",
     "fr": ["Les écrans de mise à jour et de suivi affichent moins de texte."],
     "en": ["Shorter labels in Updates and Installation Tracking."]

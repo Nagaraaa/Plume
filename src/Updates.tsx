@@ -72,7 +72,7 @@ function message(t: Translator, reason: string) {
   }
 }
 
-export function useUpdates(auto: boolean, openNews: () => void) {
+export function useUpdates(auto: boolean, diagnostic: boolean, openNews: () => void) {
   const [upgradedFrom, setUpgradedFrom] = useState("")
   const [offer, setOffer] = useState<Offer | null>(null)
   const [status, setStatus] = useState<Status>("idle")
@@ -110,26 +110,18 @@ export function useUpdates(auto: boolean, openNews: () => void) {
     }
   }
   useEffect(() => {
-    let disposed = false
-    void invoke<boolean>("diagnostic_mode")
-      .then((diagnostic) => {
-        if (disposed || diagnostic) return
-        try {
-          const previous = localStorage.getItem("plume.version")
-          if (previous && isUpgrade(previous, version)) {
-            setUpgradedFrom(previous)
-            openNews()
-          }
-          localStorage.setItem("plume.version", version)
-        } catch {
-          /* Updates also work without saved preferences. */
-        }
-        if (auto) void check()
-      })
-      .catch(() => {})
-    return () => {
-      disposed = true
+    if (diagnostic) return
+    try {
+      const previous = localStorage.getItem("plume.version")
+      if (previous && isUpgrade(previous, version)) {
+        setUpgradedFrom(previous)
+        openNews()
+      }
+      localStorage.setItem("plume.version", version)
+    } catch {
+      /* Updates also work without saved preferences. */
     }
+    if (auto) void check()
   }, [])
   const dismissNews = () => setUpgradedFrom("")
   return { offer, status, check, install, error, upgradedFrom, dismissNews }

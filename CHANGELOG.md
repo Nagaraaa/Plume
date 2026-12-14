@@ -1,5 +1,9 @@
 # Historique
 
+## 0.8.3 · 14 décembre 2026
+
+- Un tutoriel en quatre étapes illustrées présente la désinstallation et la quarantaine avec des exemples fictifs. Il s’ouvre au premier lancement sur un profil vierge et reste accessible dans **Réglages** et **Quarantaine**.
+
 ## 0.8.2 · 14 décembre 2026
 
 - Les réglages de mise à jour et les consignes de suivi sont plus courts. La mention « Préversion » apparaît sur la version proposée.
