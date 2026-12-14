@@ -10,6 +10,10 @@ const NAME: &str = "Plume Fixture Suite";
 const ID: &str = "HKCU:PlumeFixture";
 
 fn test_process(case: &str, run: fn(&Path, &RegKey)) {
+    with_hives(case, |root, user, _| run(root, user))
+}
+
+fn with_hives(case: &str, run: impl FnOnce(&Path, &RegKey, &RegKey)) {
     let parent = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("target")
         .join("qa");
@@ -76,7 +80,7 @@ fn test_process(case: &str, run: fn(&Path, &RegKey)) {
     let user = bind(HKEY_CURRENT_USER, "User");
     let classes = bind(HKEY_CLASSES_ROOT, "Classes");
     assert!(inventory::desktop().is_empty());
-    run(&root, &user);
+    run(&root, &user, &machine);
     for predefined in [HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
         assert_eq!(
             unsafe { RegOverridePredefKey(predefined, std::ptr::null_mut()) },
@@ -123,6 +127,175 @@ fn search(mode: &str, receipt: Option<&str>) -> Res<Vec<Item>> {
         None,
         receipt.map(str::to_owned),
     ))
+    .map(|response| response.hits)
+}
+
+#[test]
+fn private_system_references() {
+    with_hives("private_system_references", |root, user, machine| {
+        let app = fixture(root, user, false);
+        let dir = app.location.trim_end_matches('\\');
+        let tasks = root.join(r"Local\FixtureTasks\Example");
+        fs::create_dir_all(&tasks).unwrap();
+        // Only inert metadata under the private hive and a temporary directory.
+        // No service registration, scheduled task or executable is created.
+        for (prefix, folder) in [
+            ("match", dir.to_owned()),
+            ("neighbor", format!("{dir} Beta")),
+        ] {
+            for (name, kind, image) in [
+                (
+                    "agent",
+                    16u32,
+                    format!(r#""{folder}\example.exe" --private"#),
+                ),
+                ("driver", 1u32, format!(r"{folder}\example.sys")),
+            ] {
+                let key = machine
+                    .create_subkey(format!(
+                        r"SYSTEM\CurrentControlSet\Services\{prefix}-{name}"
+                    ))
+                    .unwrap()
+                    .0;
+                key.set_value("Type", &kind).unwrap();
+                key.set_value("ImagePath", &image).unwrap();
+            }
+            let folder = folder.replace('&', "&amp;");
+            let xml = format!(
+                r#"<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Actions><Exec><Command>{folder}\example.exe</Command><Arguments>--private</Arguments></Exec></Actions></Task>"#
+            );
+            fs::write(tasks.join(prefix), xml).unwrap();
+        }
+        let category = |item: &Item| item.category == "Référence système";
+        assert!(!search("standard", None).unwrap().iter().any(category));
+        for level in ["deep", "force"] {
+            let refs = search(level, None)
+                .unwrap()
+                .into_iter()
+                .filter(category)
+                .collect::<Vec<_>>();
+            assert_eq!(refs.len(), 3);
+            for row in &refs {
+                assert!(!row.movable && !row.partial);
+                assert_eq!(row.note, "1 référence · lecture seule");
+            }
+            let json = serde_json::to_string(&refs).unwrap();
+            assert!(
+                !json.contains("--private")
+                    && !json.contains("example.exe")
+                    && !json.contains(NAME)
+            );
+        }
+    });
+}
+
+#[test]
+fn private_tracked_reinstall() {
+    test_process("private_tracked_reinstall", |root, user| {
+        let data = root.join("Local").join(NAME);
+        fs::create_dir(&data).unwrap();
+        fs::write(data.join("settings.ini"), b"keep").unwrap();
+        let key = user.create_subkey(format!(r"Software\{NAME}")).unwrap().0;
+        key.set_value("Preference", &"keep").unwrap();
+        tauri::async_runtime::block_on(tracking::watch_start()).unwrap();
+
+        let app = fixture(root, user, false);
+        let new_folder = root.join("Roaming").join(NAME);
+        fs::create_dir(&new_folder).unwrap();
+        fs::write(new_folder.join("cache.dat"), b"new").unwrap();
+        let install = tauri::async_runtime::block_on(tracking::watch_finish()).unwrap();
+        let current = search("deep", None).unwrap();
+        assert!(current
+            .iter()
+            .any(|it| it.path == data.to_string_lossy() && !it.movable));
+        assert!(current
+            .iter()
+            .any(|it| it.path == new_folder.to_string_lossy() && it.movable));
+
+        // Simulate the publisher's unregistration in this private hive.
+        let catalog = user
+            .open_subkey_with_flags(CATALOG, KEY_ALL_ACCESS)
+            .unwrap();
+        catalog
+            .rename_subkey("PlumeFixture", "NotInstalled")
+            .unwrap();
+        catalog
+            .open_subkey_with_flags("NotInstalled", KEY_ALL_ACCESS)
+            .unwrap()
+            .set_value("SystemComponent", &1u32)
+            .unwrap();
+        assert!(!inventory::registered(&app).unwrap());
+        let receipt = stamp();
+        REMOVED.lock().unwrap().insert(
+            ID.into(),
+            Removal {
+                app: app.clone(),
+                receipt: receipt.clone(),
+                snapshot: None,
+            },
+        );
+        let result = tauri::async_runtime::block_on(tracking::watch_verify(install.id)).unwrap();
+        let check = result.verification.unwrap();
+        let state = |p: &str| {
+            let i = result
+                .report
+                .items
+                .iter()
+                .position(|row| row.path.eq_ignore_ascii_case(p))
+                .unwrap();
+            check.states[i]
+        };
+        assert_eq!(state(&app.key), Some("absent"));
+        assert_eq!(state(new_folder.to_str().unwrap()), Some("present"));
+        for mode in ["standard", "deep", "force"] {
+            let rows = search(mode, Some(&receipt)).unwrap();
+            let prior: Vec<_> = rows
+                .iter()
+                .filter(|row| row.note.starts_with("Présent avant"))
+                .collect();
+            assert_eq!(prior.len(), 2);
+            assert!(prior.iter().all(|row| !row.movable));
+            assert!(prior::recheck(&prior, &app).is_err());
+            assert!(rows
+                .iter()
+                .any(|row| row.path == new_folder.to_string_lossy() && row.movable));
+        }
+        assert_eq!(fs::read(data.join("settings.ini")).unwrap(), b"keep");
+        assert_eq!(inventory::value(&key, "Preference"), "keep");
+    });
+}
+
+#[test]
+fn private_compatibility_store() {
+    test_process("private_compatibility_store", |root, user| {
+        let app = fixture(root, user, false);
+        let key = user.create_subkey(r"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Compatibility Assistant\Store").unwrap().0;
+        for n in 0..600 {
+            key.set_value(format!(r"C:\Programs\Neighbor\mock{n}.exe"), &0u32)
+                .unwrap();
+        }
+        let file = Path::new(&app.location)
+            .join("unins000.exe")
+            .display()
+            .to_string();
+        key.set_value(&file, &"private-sentinel").unwrap();
+        let store = |row: &Item| row.path.ends_with(r"\Compatibility Assistant\Store");
+        assert!(!search("standard", None).unwrap().iter().any(store));
+        let results = search("deep", None).unwrap();
+        let row = results.iter().find(|row| store(row)).unwrap();
+        assert_eq!(row.category, "Valeur de registre");
+        assert_eq!(
+            row.note,
+            "Compatibilité Windows · 1 référence · lecture seule"
+        );
+        assert!(!row.movable && !row.partial);
+        let json = serde_json::to_string(row).unwrap();
+        assert!(!json.contains("unins000") && !json.contains("private-sentinel"));
+        assert_eq!(
+            key.get_value::<String, _>(&file).unwrap(),
+            "private-sentinel"
+        );
+    });
 }
 
 #[test]

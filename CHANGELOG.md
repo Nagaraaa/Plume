@@ -1,5 +1,13 @@
 # Historique
 
+## 0.6.0 · 14 décembre 2026
+
+- **Suivi** compare deux relevés avant et après installation. Tu peux filtrer et exporter les changements, puis vérifier si les chemins ajoutés existent encore.
+- Pour une application nouvellement inscrite, les dossiers et clés observés avant l’installation restent en lecture seule lors de l’analyse des résidus tant que le dernier rapport est en mémoire.
+- La recherche approfondie compte les références aux programmes dans les services, les pilotes et les tâches planifiées. Les vérifications incomplètes sont signalées séparément.
+- Plume retrouve aussi les références du journal de compatibilité Windows. La limite passe de 512 à 8 192 noms par clé de compatibilité.
+- La confirmation affiche des précautions et des guides officiels pour certains produits Adobe, McAfee, Norton et Autodesk. Plume protège les dossiers McAfee et les dossiers partagés Autodesk reconnus.
+
 ## 0.5.2 · 14 décembre 2026
 
 - Avant de désinstaller Riot Vanguard, VALORANT ou League of Legends, une note indique les jeux qui utilisent encore Vanguard et donne accès au guide de Riot. Elle apparaît une seule fois par lot.

@@ -8,6 +8,7 @@ import {
   selectRange,
   sameInstallation,
   scanMatchesInventory,
+  uninstallNotes,
   vanguardNote,
 } from "./model"
 
@@ -48,6 +49,95 @@ it("ne cite que les jeux Riot qui restent hors du lot", () => {
   expect(vanguardNote(all, all)).not.toContain("besoin")
   expect(vanguardNote(all, all)).toEqual(vanguardNote([...all].reverse(), all))
   expect(vanguardNote([valorant, league], all)).toContain("Si Vanguard reste installé")
+})
+
+const vendorApp = (name: string, publisher: string) => ({
+  id: name,
+  name,
+  publisher,
+  kind: "MSI" as const,
+})
+const creativeCloud = vendorApp("Adobe Creative Cloud", "Adobe Inc.")
+const mcafee = vendorApp("McAfee® Total Protection", "McAfee, LLC")
+const norton = vendorApp("Norton 360 Deluxe", "Gen Digital Inc.")
+const autocad = vendorApp("Autodesk AutoCAD 2025 - Français (French)", "Autodesk, Inc.")
+
+it("associe à chaque produit son guide et une précaution spécifique", () => {
+  for (const [app, id, advice] of [
+    [creativeCloud, "adobe-creative-cloud", /synchronisation/],
+    [
+      vendorApp(" Creative  Cloud Desktop ", "Adobe Systems Incorporated"),
+      "adobe-creative-cloud",
+      /avant Creative Cloud/,
+    ],
+    [mcafee, "mcafee-uninstall", /dossiers McAfee/],
+    [vendorApp("McAfee LiveSafe", "McAfee, Inc."), "mcafee-uninstall", /redémarrage/],
+    [norton, "norton-uninstall", /abonnement/],
+    [
+      vendorApp("Norton AntiVirus Plus", "NortonLifeLock Inc."),
+      "norton-uninstall",
+      /Fermez Norton/,
+    ],
+    [autocad, "autodesk-uninstall", /matériaux/],
+    [
+      vendorApp("Autodesk Material Library 2023", "Autodesk"),
+      "autodesk-uninstall",
+      /matériaux/,
+    ],
+  ] as const) {
+    const notes = uninstallNotes([app], [app])
+    expect(notes).toHaveLength(1)
+    expect(notes[0].id).toBe(id)
+    expect(notes[0].text).toMatch(advice)
+    for (const other of [
+      { ...app, publisher: "" },
+      { ...app, publisher: app.publisher + " Tools" },
+      { ...app, kind: "Store" as const },
+      { ...app, name: app.name + " Update" },
+    ]) {
+      expect(uninstallNotes([other], [app])).toEqual([])
+    }
+  }
+})
+
+it("ignore les produits voisins, extensions, utilitaires et associations incohérentes", () => {
+  for (const app of [
+    vendorApp("Adobe Acrobat Reader", creativeCloud.publisher),
+    vendorApp("Adobe Creative Cloud Libraries", creativeCloud.publisher),
+    vendorApp("McAfee WebAdvisor", mcafee.publisher),
+    vendorApp("McAfee Agent", mcafee.publisher),
+    vendorApp("Norton Private Browser", norton.publisher),
+    vendorApp("Norton Family", norton.publisher),
+    vendorApp("Autodesk Access", autocad.publisher),
+    vendorApp("Autodesk AutoCAD 2025 Language Pack", autocad.publisher),
+    vendorApp("Norton 360", mcafee.publisher),
+  ]) {
+    expect(uninstallNotes([app], [app])).toEqual([])
+  }
+})
+
+it("résume un lot par famille sans modifier les dépendances Riot", () => {
+  const queue = [
+    norton,
+    vg,
+    mcafee,
+    creativeCloud,
+    autocad,
+    vendorApp("Autodesk Revit 2026", "Autodesk Inc."),
+    vendorApp("McAfee LiveSafe", "McAfee LLC"),
+  ]
+  const catalog = [...queue, league, valorant]
+  const notes = uninstallNotes(queue, catalog)
+  expect(notes.map((n) => n.label)).toEqual([
+    "Guide Riot",
+    "Guide Adobe",
+    "Guide McAfee",
+    "Guide Norton",
+    "Guide Autodesk",
+  ])
+  expect(notes[0].text).toBe(vanguardNote(queue, catalog))
+  expect(uninstallNotes([...queue].reverse(), catalog)).toEqual(notes)
+  expect(uninstallNotes([], catalog)).toEqual([])
 })
 
 const apps = [

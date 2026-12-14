@@ -24,6 +24,17 @@ Quand plusieurs logiciels partagent un dossier, vérifie les noms dans la fiche 
 
 **Mesurer** additionne les tailles des fichiers du dossier déclaré. Une différence avec la taille annoncée par l’éditeur peut provenir de données partagées, de la compression ou d’une information obsolète.
 
+## Suivre une installation
+
+1. Dans **Suivi**, clique sur **Démarrer le suivi**. Attends que Plume affiche **Lancez l’installation**.
+2. Lance toi-même l’installateur. Garde Plume ouvert et évite d’installer ou de mettre à jour d’autres applications en même temps.
+3. Une fois l’assistant terminé, clique sur **Comparer**. Filtre les **Ajouts**, **Modifications** ou **Retraits** et exporte les lignes visibles si tu souhaites les conserver.
+4. Après une désinstallation, reviens dans **Suivi** et choisis **Vérifier les ajouts**. Le filtre **Encore présents** isole les chemins retrouvés. Les chemins absents et ceux que Plume ne peut pas vérifier restent distincts. Le rapport et son export conservent les ajouts initiaux.
+
+Le relevé couvre une partie des dossiers de programmes et de données, le menu Démarrer et certaines clés du registre. Plume signale les relevés incomplets et les listes tronquées. Un autre logiciel peut avoir créé ou remplacé un élément au même chemin. Le suivi ne permet ni de déplacer ces éléments ni d’annuler l’installation.
+
+Si une nouvelle inscription apparaît, Plume protège les dossiers et clés relevés avant l’installation lors de l’analyse des résidus de cette application. Cette protection se limite aux chemins observés dans le dernier rapport. Elle prend fin quand tu fermes Plume ou qu’un nouveau rapport remplace le précédent.
+
 ## Désinstaller et contrôler le résultat
 
 1. Sauvegarde les données à conserver et ferme les applications concernées. Pour tes premiers essais, privilégie un système de test.
@@ -34,7 +45,23 @@ Quand plusieurs logiciels partagent un dossier, vérifie les noms dans la fiche 
 
 **Arrêter après celle-ci** laisse finir l’assistant déjà lancé. Un refus, une erreur, une demande de redémarrage ou une entrée toujours présente interrompt la file.
 
-Pour Riot Vanguard, VALORANT et League of Legends, la confirmation tient compte des jeux détectés que tu conserves. **Guide Riot** ouvre [l’aide officielle](https://support.riotgames.com/fr-fr/riot/performance/uninstall-and-disable-vanguard) dans ton navigateur, uniquement sur demande.
+Pour certains produits, la confirmation affiche une note par famille, même en lot. Le guide de l’éditeur s’ouvre dans ton navigateur uniquement sur demande.
+
+| Produit et guide de l’éditeur | Précaution |
+| --- | --- |
+| [Riot Vanguard, VALORANT et League of Legends](https://support.riotgames.com/fr-fr/riot/performance/uninstall-and-disable-vanguard) | Vérifie si les jeux que tu gardes ont besoin de Vanguard. |
+| [Adobe Creative Cloud pour ordinateur](https://helpx.adobe.com/fr/creative-cloud/apps/manage-apps/creative-cloud-desktop-app/uninstall-creative-cloud-desktop-app.html) | Vérifie la synchronisation des fichiers et désinstalle les applications de la suite avant Creative Cloud. |
+| [McAfee](https://www.mcafee.com/support/s/article/000001616?language=fr) | Après le redémarrage, conserve les dossiers restants. |
+| [Norton](https://support.norton.com/sp/fr/fr/home/current/solutions/v15972972) | Ferme Norton. La désinstallation ne résilie pas ton abonnement. |
+| [Autodesk](https://www.autodesk.com/fr/support/download-install/individuals/manage/uninstall-autodesk-software) | Garde les bibliothèques de matériaux si tu utilises encore un logiciel Autodesk. |
+
+Plume garde en lecture seule les dossiers McAfee et les dossiers partagés Autodesk qu’il reconnaît, y compris les bibliothèques de matériaux. Cette protection s’applique aussi au retrait manuel. L’assistant de l’éditeur reste libre de modifier ces dossiers.
+
+## Lire les références système
+
+Lors d’une **Recherche approfondie**, le filtre **Système** regroupe les références à l’application par source. Plume compte les services, pilotes et tâches planifiées dont la cible correspond au programme. Un contrôle incomplet est signalé séparément.
+
+Une référence peut subsister après un retrait réussi. Elle ne suffit pas à savoir si le composant est actif ou encore nécessaire. Plume ne le lance pas, ne le désactive pas et ne le supprime pas.
 
 ## Retrait manuel
 
@@ -44,7 +71,7 @@ Avec un EXE, Plume examine son dossier parent. Seuls les dossiers de programme a
 
 La recherche approfondie lit les cibles locales des raccourcis du Bureau et du menu Démarrer sans les ouvrir. Une abréviation du nom du programme peut être reconnue si le dossier et l’EXE déclaré concordent. Les références du registre et les raccourcis ainsi identifiés restent en lecture seule.
 
-Plume vérifie aussi certaines paires éditeur/produit et les noms de valeurs de compatibilité Windows. La recherche de compatibilité examine jusqu’à 512 noms par clé et ignore les chemins trop longs. Le rapport affiche la clé et le nombre de correspondances. Ces références peuvent subsister après un retrait réussi.
+Plume vérifie aussi certaines paires éditeur/produit et les références de compatibilité Windows, y compris dans le journal de l’Assistant Compatibilité. Plume examine jusqu’à 8 192 noms par clé, sans lire les données de ces valeurs. Une limite atteinte ou un nom illisible entraîne un avertissement. Le rapport indique la clé et le nombre de correspondances. Ces références peuvent subsister après un retrait réussi.
 
 Dans la fiche d’une application protégée, les fichiers restent en lecture seule. Si un désinstalleur EXE du compte courant est introuvable et que l’enregistrement est admissible, **Examiner l’entrée orpheline** permet de vérifier l’entrée avant de la masquer. La quarantaine permet de la rétablir. Masquer une entrée ne désinstalle pas son programme.
 

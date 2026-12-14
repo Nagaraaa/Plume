@@ -30,7 +30,13 @@ foreach ($scale in '1','1.25','1.5') {
 
 [Le scénario](qa/preview.cjs) lit `dist` et crée les captures dans `qa/output/playwright`. Les fichiers d’essai natifs se trouvent dans `src-tauri/target/qa`. Le [workflow Windows](.github/workflows/windows.yml) permet de lancer ces vérifications manuellement depuis GitHub Actions.
 
-Les deux tests Rust marqués `#[ignore]` dépendent du profil réel. Le premier lit un inventaire Windows et le second exige une référence PDF précise déjà présente. N’ajoute pas de clé de registre pour les faire réussir.
+Les quatre tests Rust marqués `#[ignore]` dépendent du profil réel. Ils lisent les inventaires, une référence PDF précise, les références système et les métadonnées du suivi. Le contrôle PDF suppose que l’association existe déjà. N’ajoute pas de clé pour faire réussir ces tests.
+
+Pour tester le suivi et la protection des réglages dans des ruches privées, exécute
+
+```powershell
+cargo.exe test --locked --release --manifest-path src-tauri\Cargo.toml isolated::private_tracked_reinstall -- --exact
+```
 
 ## Diagnostic facultatif
 

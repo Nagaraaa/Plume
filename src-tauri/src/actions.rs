@@ -1,6 +1,28 @@
 use crate::{cleanup, data, native::*, Res};
 use std::path::Path;
+
+// Only fixed support articles. Neither the registry nor the WebView supplies a URL.
+fn support_page(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "riot-vanguard" => {
+            "https://support.riotgames.com/fr-fr/riot/performance/uninstall-and-disable-vanguard"
+        }
+        "adobe-creative-cloud" => {
+            "https://helpx.adobe.com/fr/creative-cloud/apps/manage-apps/creative-cloud-desktop-app/uninstall-creative-cloud-desktop-app.html"
+        }
+        "mcafee-uninstall" => "https://www.mcafee.com/support/s/article/000001616?language=fr",
+        "norton-uninstall" => "https://support.norton.com/sp/fr/fr/home/current/solutions/v15972972",
+        "autodesk-uninstall" => {
+            "https://www.autodesk.com/fr/support/download-install/individuals/manage/uninstall-autodesk-software"
+        }
+        _ => return None,
+    })
+}
+
 pub fn tools(id: &str) -> Res<()> {
+    if let Some(page) = support_page(id) {
+        return shell(page, "", false).map(|_| ());
+    }
     let sys = system();
     let local = |s: &str| sys.join(s).display().to_string();
     let file = match id {
@@ -9,11 +31,6 @@ pub fn tools(id: &str) -> Res<()> {
         "storage" => "ms-settings:storagesense".to_string(),
         "temp" => "ms-settings:storagesense".to_string(),
         "restore" => local("SystemPropertiesProtection.exe"),
-        // A fixed support page, never a URL from a registry entry or the WebView.
-        "riot-vanguard" => {
-            "https://support.riotgames.com/fr-fr/riot/performance/uninstall-and-disable-vanguard"
-                .into()
-        }
         "manager" => local("Taskmgr.exe"),
         "programs" => local("appwiz.cpl"),
         "services" => local("services.msc"),
@@ -72,6 +89,23 @@ pub fn confirm(title: &str, description: &str) -> bool {
         .show()
         == rfd::MessageDialogResult::Yes
 }
+#[test]
+fn support_pages_are_fixed_and_reject_arbitrary_urls() {
+    for (id, origin) in [
+        ("riot-vanguard", "https://support.riotgames.com/"),
+        ("adobe-creative-cloud", "https://helpx.adobe.com/"),
+        ("mcafee-uninstall", "https://www.mcafee.com/"),
+        ("norton-uninstall", "https://support.norton.com/"),
+        ("autodesk-uninstall", "https://www.autodesk.com/"),
+    ] {
+        assert!(support_page(id).unwrap().starts_with(origin));
+        assert!(support_page(&format!("{id}?redirect=example.org")).is_none());
+    }
+    for other in ["", "https://helpx.adobe.com/", "file:///test", "norton"] {
+        assert!(support_page(other).is_none());
+    }
+}
+
 #[test]
 fn export_protects_formulas() {
     assert_eq!(csv_field(" =1;2"), "\"' =1;2\"");

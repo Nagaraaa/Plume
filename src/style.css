@@ -884,6 +884,28 @@ dialog:has(.uninstallNote) .dialogList {
   white-space: nowrap;
   vertical-align: baseline;
 }
+/* Mixed batches keep the confirmation buttons in view. Only the app list shrinks. */
+dialog[open]:has(.uninstallNote + .uninstallNote) {
+  display: flex;
+  flex-direction: column;
+  width: min(690px, 100vw - 48px);
+  max-height: calc(100vh - 48px);
+}
+dialog:has(.uninstallNote + .uninstallNote) .dialogList {
+  min-height: 64px;
+  max-height: 34vh;
+  margin-bottom: 12px;
+}
+dialog:has(.uninstallNote + .uninstallNote) .uninstallNote {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 112px;
+  align-items: baseline;
+  gap: 14px;
+  padding-block: 4px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+}
 .footer {
   margin-top: 22px;
 }

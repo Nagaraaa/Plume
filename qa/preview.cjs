@@ -161,7 +161,17 @@ fs.mkdirSync(out, { recursive: true })
         metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
         invoke: async (cmd, opt) => {
           window.calls.push({ cmd, opt })
-          if (cmd === "tool" && opt.id === "riot-vanguard") return
+          if (
+            cmd === "tool" &&
+            [
+              "riot-vanguard",
+              "adobe-creative-cloud",
+              "mcafee-uninstall",
+              "norton-uninstall",
+              "autodesk-uninstall",
+            ].includes(opt.id)
+          )
+            return
           if (cmd === "uninstall") {
             if (window.simulate === "success" && opt.id === "app1") return removed(opt.id)
             if (window.simulate === "inventory-error") {
@@ -188,6 +198,84 @@ fs.mkdirSync(out, { recursive: true })
             if (window.simulate === "cancel") throw new Error("Operation cancelled by user")
             if (window.simulate === "present") return { gone: false, restart: false }
             throw new Error("Unexpected uninstall")
+          }
+          if (cmd === "watch_state")
+            return { active: window.watchActive ?? null, report: window.watchReport ?? null }
+          if (cmd === "watch_start") {
+            if (window.watchActive) throw new Error("Un suivi est déjà en cours.")
+            window.watchActive = {
+              startedAt: "14/12/2026 10:58:42",
+              scanned: 4128,
+              partial: false,
+            }
+            return window.watchActive
+          }
+          if (cmd === "watch_cancel") {
+            window.watchActive = null
+            return
+          }
+          if (cmd === "watch_verify") {
+            if (!window.watchReport || window.watchReport.id !== opt.id) throw "Rapport périmé."
+            window.watchReport = {
+              ...window.watchReport,
+              id: "measurement-2",
+              verification: {
+                checkedAt: "14/12/2026 11:15:12",
+                partial: true,
+                states: ["absent", "absent", "unknown", "absent", "present", null, null],
+              },
+            }
+            return window.watchReport
+          }
+          if (cmd === "watch_finish") {
+            if (!window.watchActive) throw new Error("Aucun suivi en cours.")
+            if (window.failWatch) {
+              window.failWatch = false
+              throw "Mesure indisponible."
+            }
+            window.watchReport = {
+              id: "measurement-1",
+              before: window.watchActive,
+              after: { startedAt: "14/12/2026 11:00:12", scanned: 4131, partial: true },
+              added: 5,
+              changed: 1,
+              removed: 1,
+              truncated: false,
+              items: [
+                [
+                  "registration",
+                  "added",
+                  "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Boreal Notes",
+                ],
+                ["directory", "added", "C:\\Profil\\AppData\\Local\\Programs\\Boreal Notes"],
+                [
+                  "file",
+                  "added",
+                  "C:\\Profil\\AppData\\Local\\Programs\\Boreal Notes\\boreal.exe",
+                  8522120,
+                ],
+                [
+                  "file",
+                  "added",
+                  "C:\\Profil\\AppData\\Local\\Programs\\Boreal Notes\\unins000.exe",
+                  1938240,
+                ],
+                ["registry", "added", "HKCU\\Software\\Boreal Notes"],
+                [
+                  "registry",
+                  "changed",
+                  "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+                ],
+                [
+                  "file",
+                  "removed",
+                  "C:\\Profil\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Boreal Starter.lnk",
+                  2688,
+                ],
+              ].map(([kind, change, path, bytes = 0]) => ({ kind, change, path, bytes })),
+            }
+            window.watchActive = null
+            return window.watchReport
           }
           if (cmd === "export_list") return "Rapport enregistré."
           if (cmd === "diagnostic_mode") return false
@@ -237,58 +325,82 @@ fs.mkdirSync(out, { recursive: true })
             })
           if (cmd === "cancel_scan") return window.cancelMock()
           if (cmd === "scan" && opt.query === "StudioPlume") {
-            return [
-              { ...hits[1], path: "HKCU\\Software\\Classes\\StudioPlume.pdf" },
-              {
-                ...hits[0],
-                category: "Copie du désinstalleur",
-                path: "C:\\Temp\\StudioPlume-unins.exe",
-              },
-              ...Array.from({ length: 40 }, (_, i) => ({
-                ...hits[1],
-                id: "shared" + i,
-                movable: i === 0, // A contradictory flag must never enable a shared value.
-                path:
-                  "HKCU\\Software\\Classes\\.ext" +
-                  i +
-                  "\\OpenWithProgids → StudioPlume.ext" +
-                  i,
-                category: "Valeur de registre",
-                note: "Association partagée · lecture seule",
-              })),
-            ]
+            return {
+              incomplete: [],
+              hits: [
+                { ...hits[1], path: "HKCU\\Software\\Classes\\StudioPlume.pdf" },
+                {
+                  ...hits[0],
+                  category: "Copie du désinstalleur",
+                  path: "C:\\Temp\\StudioPlume-unins.exe",
+                },
+                ...Array.from({ length: 40 }, (_, i) => ({
+                  ...hits[1],
+                  id: "shared" + i,
+                  movable: i === 0, // A contradictory flag must never enable a shared value.
+                  path:
+                    "HKCU\\Software\\Classes\\.ext" +
+                    i +
+                    "\\OpenWithProgids → StudioPlume.ext" +
+                    i,
+                  category: "Valeur de registre",
+                  note: "Association partagée · lecture seule",
+                })),
+              ],
+            }
           }
           if (cmd === "scan" && removals.has(opt.id) && opt.id === "app1") {
-            if (opt.mode === "standard") return []
-            return [
-              {
-                ...hits[0],
-                category: "Programme local",
-                name: "Boreal Notes",
-                path: "C:\\Profil\\AppData\\Local\\Programs\\Boreal Notes",
-                movable: opt.mode === "force",
-                note:
-                  opt.mode === "force"
-                    ? "Retrait manuel · programme de la session"
-                    : "Programme local · lecture seule",
-              },
-              {
-                ...hits[1],
-                name: "Boreal Notes",
-                path: "HKCU\\Software\\Classes\\BorealNotes.txt",
-                note: "Association de fichiers · lecture seule",
-              },
-              {
-                ...hits[1],
-                id: "3",
-                name: "Boreal Notes",
-                category: "Valeur de registre",
-                path: "HKCU\\Software\\Classes\\.txt\\OpenWithProgids → BorealNotes.txt",
-                note: "Association partagée · lecture seule",
-              },
-            ]
+            if (opt.mode === "standard") return { hits: [], incomplete: [] }
+            return {
+              incomplete: [],
+              hits: [
+                {
+                  ...hits[0],
+                  category: "Programme local",
+                  name: "Boreal Notes",
+                  path: "C:\\Profil\\AppData\\Local\\Programs\\Boreal Notes",
+                  movable: opt.mode === "force",
+                  note:
+                    opt.mode === "force"
+                      ? "Retrait manuel · programme de la session"
+                      : "Programme local · lecture seule",
+                },
+                {
+                  ...hits[1],
+                  name: "Boreal Notes",
+                  path: "HKCU\\Software\\Classes\\BorealNotes.txt",
+                  note: "Association de fichiers · lecture seule",
+                },
+                {
+                  ...hits[1],
+                  id: "3",
+                  name: "Boreal Notes",
+                  category: "Valeur de registre",
+                  path: "HKCU\\Software\\Classes\\.txt\\OpenWithProgids → BorealNotes.txt",
+                  note: "Association partagée · lecture seule",
+                },
+              ],
+            }
           }
-          if (cmd === "scan") return hits
+          if (cmd === "scan" && window.systemTest && opt.mode === "deep") {
+            const labels = ["Services Windows", "Pilotes Windows", "Planificateur de tâches"]
+            return {
+              incomplete: ["Tâches planifiées"],
+              hits: [
+                ...hits,
+                ...labels.map((path, i) => ({
+                  ...hits[1],
+                  id: "sys" + i,
+                  category: "Référence système",
+                  path,
+                  movable: false,
+                  partial: i === 2,
+                  note: "1 référence · lecture seule",
+                })),
+              ],
+            }
+          }
+          if (cmd === "scan") return { hits, incomplete: [] }
           if (cmd === "vault") return saved
           if (cmd === "history") return []
           if (cmd === "startup_list")
@@ -933,26 +1045,29 @@ fs.mkdirSync(out, { recursive: true })
     // Keep these registrations out of all the general inventory and removal fixtures.
     await p.setViewportSize({ width: 1216, height: 780 })
     await resetApps()
-    const riotApps = ["Riot Vanguard", "VALORANT", "League of Legends"]
-    await p.evaluate(
-      (names) => {
-        for (const name of names) {
+    async function addNoteFixtures(entries) {
+      await p.evaluate((fixtures) => {
+        for (const [name, publisher] of fixtures) {
           const location = "C:\\Program Files\\" + name
           window.apps.push({
             ...window.apps[1],
             id: "qa-" + name,
             name,
-            publisher: name === "Vanguard" ? "" : "Riot Games, Inc.",
+            publisher,
             version: "",
             location,
             key: "HKLM\\Software\\Demo\\" + name,
             uninstall: location + "\\uninstall.exe",
           })
         }
-      },
-      ["Vanguard", ...riotApps],
-    )
-    await p.keyboard.press("F5")
+      }, entries)
+      await p.keyboard.press("F5")
+    }
+    const riotApps = ["Riot Vanguard", "VALORANT", "League of Legends"]
+    await addNoteFixtures([
+      ["Vanguard", ""],
+      ...riotApps.map((name) => [name, "Riot Games, Inc."]),
+    ])
     const confirmation = p.getByRole("dialog", { name: /Désinstaller/ })
     const note = confirmation.getByRole("note")
     const guide = confirmation.getByRole("button", { name: "Guide Riot", exact: true })
@@ -988,6 +1103,132 @@ fs.mkdirSync(out, { recursive: true })
     await guide.click()
     await btn("Annuler").click()
     assert.deepEqual(await externalActions(), [{ cmd: "tool", opt: { id: "riot-vanguard" } }])
+
+    // Isolate the vendor-specific inventory. No native tool actually runs in this preview.
+    await resetApps()
+    const guideCases = [
+      ["Riot Vanguard", "Riot Games, Inc.", "Guide Riot", "riot-vanguard"],
+      ["Adobe Creative Cloud", "Adobe Inc.", "Guide Adobe", "adobe-creative-cloud"],
+      ["McAfee LiveSafe", "McAfee, LLC", "Guide McAfee", "mcafee-uninstall"],
+      ["Norton 360", "Gen Digital Inc.", "Guide Norton", "norton-uninstall"],
+      ["Autodesk AutoCAD 2025", "Autodesk, Inc.", "Guide Autodesk", "autodesk-uninstall"],
+    ]
+    const otherAutodesk = "Autodesk Revit 2025"
+    const wrongPublisher = "Norton 360 Deluxe"
+    await addNoteFixtures([
+      ...guideCases,
+      [otherAutodesk, "Autodesk"],
+      [wrongPublisher, "Éditeur tiers"],
+    ])
+    for (const [name, , label] of [[wrongPublisher], ...guideCases.slice(1)]) {
+      await btn("Détails de " + name).click()
+      await btn("Désinstaller").click()
+      await confirmation.waitFor()
+      assert.equal(await note.count(), label ? 1 : 0, name)
+      if (label) await note.getByRole("button", { name: label, exact: true }).waitFor()
+      await btn("Annuler").click()
+      await btn("Fermer les détails").click()
+    }
+    for (const [name] of guideCases) await selectApp(name).click()
+    await selectApp(otherAutodesk).click()
+    await btn("Désinstaller").click()
+    await confirmation.waitFor()
+    assert.equal(await note.count(), guideCases.length)
+    assert(
+      await confirmation.evaluate(
+        (el) => el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1,
+      ),
+    )
+    await snap("guides-lot")
+    assert.deepEqual(await externalActions(), [])
+    for (const [, , label] of guideCases)
+      await note.getByRole("button", { name: label, exact: true }).click()
+    await btn("Annuler").click()
+    assert.deepEqual(
+      await externalActions(),
+      guideCases.map(([, , , id]) => ({ cmd: "tool", opt: { id } })),
+    )
+    await resetApps()
+    await btn("Suivi").click()
+    await snap("suivi")
+    await btn("Démarrer le suivi").click()
+    await btn("Comparer").waitFor()
+    await btn("Applications").click()
+    await p.getByRole("button", { name: /Suivi en cours/ }).click()
+    await snap("suivi-actif")
+    await btn("Annuler le suivi").click()
+    await btn("Démarrer le suivi").click()
+    await p.evaluate(() => {
+      window.failWatch = true
+    })
+    await btn("Comparer").click()
+    await p.getByText("Mesure indisponible.").waitFor()
+    await btn("Comparer").click()
+    await p.getByText("boreal.exe", { exact: true }).waitFor()
+    await check()
+    await snap("suivi-compact")
+    await btn("Modifications").click()
+    await p.getByText("1 sur 7", { exact: true }).waitFor()
+    await btn("Exporter la liste").click()
+    await btn("Tableur (.csv)").click()
+    const watchExport = await p.evaluate(
+      () => window.calls.find((c) => c.cmd === "export_list" && c.opt.source === "watch").opt,
+    )
+    assert.deepEqual(watchExport.ids, ["measurement-1:5"])
+    await btn("Retraits").click()
+    await p.getByText("Boreal Starter.lnk", { exact: true }).waitFor()
+    await btn("Ajouts").click()
+    await p.getByLabel("Filtrer les changements").fill("boreal.exe")
+    assert.equal(await btn("Copier le chemin").count(), 1)
+    await btn("Nouveau suivi").click()
+    await btn("Annuler le suivi").click()
+    await p.setViewportSize({ width: 1216, height: 780 })
+    await p.getByText("7 sur 7", { exact: true }).waitFor()
+    await snap("suivi-rapport")
+    await btn("Vérifier les ajouts").click()
+    await p.getByText("Invérifiable", { exact: true }).waitFor()
+    assert.equal(await p.getByText("Absent", { exact: true }).count(), 3)
+    await p.setViewportSize({ width: 930, height: 620 })
+    await check()
+    await snap("suivi-verification")
+    await btn("Encore présents").click()
+    await p.getByText("1 sur 7", { exact: true }).waitFor()
+    assert.equal(await btn("Copier le chemin").count(), 1)
+    await btn("Exporter la liste").click()
+    await btn("Tableur (.csv)").click()
+    assert.deepEqual(
+      await p.evaluate(
+        () =>
+          window.calls.filter((c) => c.cmd === "export_list" && c.opt.source === "watch").at(-1)
+            .opt.ids,
+      ),
+      ["measurement-2:4"],
+    )
+    await btn("Revérifier").click()
+    await btn("Tout").click()
+    await p.getByText("7 sur 7", { exact: true }).waitFor()
+    assert.equal(await btn("Mettre en quarantaine").count(), 0)
+    await resetApps()
+    await p.evaluate(() => {
+      window.systemTest = true
+    })
+    await btn("Détails de Atlas Studio").click()
+    await btn("Options de recherche").click()
+    await btn("Recherche approfondie").click()
+    await btn("Système").waitFor()
+    await p.getByText("Vérification partielle · Tâches planifiées").waitFor()
+    await p.setViewportSize({ width: 930, height: 620 })
+    await check()
+    await snap("references-systeme")
+    await btn("Système").click()
+    for (const name of ["Services Windows", "Pilotes Windows", "Planificateur de tâches"])
+      await p.getByText(name, { exact: true }).waitFor()
+    assert.equal(await p.getByRole("checkbox").count(), 0)
+    assert.equal(await btn("Afficher dans l’Explorateur").count(), 0)
+    assert.equal(await btn("Sauvegarder la clé en .reg").count(), 0)
+    assert(await btn("Mettre en quarantaine").isDisabled())
+    await btn("Déplaçables").click()
+    assert.equal(await p.getByText("Services Windows", { exact: true }).count(), 0)
     assert.deepEqual(errors, [])
     console.log("Scale " + scale + ", axe-core, " + checked + " audits", JSON.stringify(issues))
     console.log(
@@ -995,7 +1236,7 @@ fs.mkdirSync(out, { recursive: true })
     )
     assert.equal(issues.length, 0)
     console.log(
-      "OK · Single EXE uninstall, rescan, switch modes after removal, Store restrictions, exports, exclusion rules, temp types, batch stop and restart, keyboard, scan cancellation, grid/list, checkpoint failure blocks uninstall, move/restore, web caches, Windows & Office shortcuts, force mode, 90-day filter. 2 themes, 2 sizes, 7 pages, details, sort, filter, single & batch cancel, protected items, exclusions/scan, identify. No JavaScript errors.",
+      "OK · Uninstall, rescan, Store, vendor notes, exports, exclusions, batch, keyboard, cancellation, checkpoint, quarantine, shortcuts, system references and installation tracking. 2 themes, 2 sizes, 8 pages. No JavaScript errors.",
     )
   } finally {
     await b.close()

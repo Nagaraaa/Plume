@@ -16,6 +16,8 @@ import {
   Search,
   Globe,
   FileSymlink,
+  Cpu,
+  TriangleAlert,
 } from "lucide-react"
 import { Btn, Empty, CheckBox, SearchBox, toggle } from "./components"
 import {
@@ -28,6 +30,8 @@ import {
 } from "./model"
 
 const isSharedValue = (f: Finding) => f.category === "Valeur de registre"
+const isSystem = (f: Finding) => f.category === "Référence système"
+const isReference = (f: Finding) => isSystem(f) || isSharedValue(f)
 const isRegistry = (f: Finding) => f.category === "Registre" || isSharedValue(f)
 
 function ReadOnly({ note }: { note: string }) {
@@ -48,6 +52,7 @@ function ReadOnly({ note }: { note: string }) {
 }
 
 type Props = {
+  incomplete?: string[]
   saved: boolean
   items: Finding[]
   ignored: string[]
@@ -61,6 +66,7 @@ type Props = {
   manage: () => void
 }
 export function Findings({
+  incomplete = [],
   saved,
   items,
   ignored,
@@ -79,7 +85,7 @@ export function Findings({
     () =>
       new Set(
         allowedRows(
-          items.filter((f) => !isSharedValue(f)),
+          items.filter((f) => !isReference(f)),
           ignored,
           saved,
         ).map((f) => f.id),
@@ -94,20 +100,26 @@ export function Findings({
         (f) =>
           (filter === "available"
             ? actionable.has(f.id)
-            : filter === "all" || (filter === "reg") === isRegistry(f)) &&
+            : filter === "all" ||
+              (filter === "system" && isSystem(f)) ||
+              (filter === "reg" && isRegistry(f)) ||
+              (filter === "files" && !isRegistry(f) && !isSystem(f))) &&
           normalize(f.path + " " + f.note + " " + f.category).includes(normalize(term)),
       ),
     [items, filter, term, actionable],
   )
-  // Shared class mappings are informational, even if a future scanner marks one movable.
-  const entries = visible.filter((f) => !isSharedValue(f))
+  // Shared and system references never become cleanup targets.
+  const entries = visible.filter((f) => !isReference(f))
   const shared = visible.filter(isSharedValue)
+  const system = visible.filter(isSystem)
   const eligible = allowedRows(entries, ignored, saved)
   const selected = new Set(marks)
   const chosen = eligible.filter((f) => selected.has(f.id))
   const all = eligible.length > 0 && chosen.length === eligible.length
   const bytes = (arr: Finding[]) => arr.reduce((v, f) => v + f.bytes, 0)
   const hasKeys = items.some(isRegistry)
+  const hasSystem = items.some(isSystem)
+  const hasFiles = items.some((f) => !isRegistry(f) && !isSystem(f))
   const associations = shared.map((f) => (
     <div key={f.id} className="item file" style={{ minHeight: 44, paddingBlock: 5 }}>
       <ReadOnly note={f.note} />
@@ -136,10 +148,12 @@ export function Findings({
       notify(String(e))
     }
   }
+  const warning = incomplete.length ? "Vérification partielle · " + incomplete.join(" · ") : ""
   if (!items.length)
     return (
-      <Empty icon={saved ? Archive : Check}>
+      <Empty icon={warning ? TriangleAlert : saved ? Archive : Check}>
         {saved ? "Quarantaine vide" : "Aucune correspondance"}
+        {warning && <small>{warning}</small>}
       </Empty>
     )
   return (
@@ -154,16 +168,13 @@ export function Findings({
           }}
         />
         <i />
-        {(hasKeys || hasMix) && (
+        {(hasKeys || hasMix || (hasSystem && hasFiles)) && (
           <div className="seg">
             {[
               ["all", "Tout"],
-              ...(hasKeys
-                ? [
-                    ["files", "Fichiers"],
-                    ["reg", "Registre"],
-                  ]
-                : []),
+              ...(hasFiles && (hasSystem || hasKeys) ? [["files", "Fichiers"]] : []),
+              ...(hasKeys ? [["reg", "Registre"]] : []),
+              ...(hasSystem ? [["system", "Système"]] : []),
               ...(hasMix ? [["available", "Déplaçables"]] : []),
             ].map(([key, title]) => (
               <button
@@ -197,12 +208,18 @@ export function Findings({
           <i />
           {bytes(visible) > 0 && (
             <span>
-              {visible.some((f) => f.partial) ? "≥ " : ""}
+              {visible.some((f) => !isReference(f) && f.partial) ? "≥ " : ""}
               {formatSize(bytes(visible))}
               {saved ? " sur le disque" : ""}
             </span>
           )}
         </div>
+        {warning && (
+          <div className="watchLimit row" role="status">
+            <TriangleAlert />
+            {warning}
+          </div>
+        )}
         <div className="scroll">
           {!visible.length && (
             <Empty icon={Search}>
@@ -222,7 +239,11 @@ export function Findings({
             const off = !saved && overlapsExclusion(f.path, ignored),
               reg = f.category === "Registre"
             const can = saved || (f.movable && !off)
-            const caption = saved ? f.date + " · " + f.path : off ? "Exclu" : findingCaption(f)
+            const caption = saved
+              ? (f.restoreOnly ? "Restauration uniquement · " : "") + f.date + " · " + f.path
+              : off
+                ? "Exclu"
+                : findingCaption(f)
             const Icon = reg
               ? Database
               : f.category === "Cache web"
@@ -235,7 +256,9 @@ export function Findings({
             return (
               <div
                 key={f.id}
-                className={"item file " + (off ? "ignored" : selected.has(f.id) ? "checked" : "")}
+                className={
+                  "item file " + (off ? "ignored" : selected.has(f.id) ? "checked" : "")
+                }
               >
                 {can ? (
                   <CheckBox
@@ -247,7 +270,10 @@ export function Findings({
                   <ReadOnly note={off ? "Exclu" : f.note} />
                 )}
                 <Icon />
-                <div className="flex" title={!caption && f.note ? f.path + "\n" + f.note : f.path}>
+                <div
+                  className="flex"
+                  title={!caption && f.note ? f.path + "\n" + f.note : f.path}
+                >
                   <b className="ellipsis">{saved ? f.name : f.path}</b>
                   {caption && (
                     <small className="ellipsis" title={f.note || undefined}>
@@ -294,6 +320,16 @@ export function Findings({
               </div>
             )
           })}
+          {system.map((f) => (
+            <div key={f.id} className="item file">
+              <ReadOnly note={f.note} />
+              <Cpu aria-hidden="true" />
+              <div className="flex">
+                <b>{f.path}</b>
+                <small>{findingCaption({ ...f, partial: false })}</small>
+              </div>
+            </div>
+          ))}
           {shared.length > 6 ? (
             <details open={only === "reg" || !!term || !entries.length}>
               <summary style={{ paddingInline: 17 }}>
@@ -321,7 +357,10 @@ export function Findings({
             disabled={
               !chosen.length ||
               chosen.some(
-                (f) => f.category === "Registre" || (f.category === "Programme local" && !f.digest),
+                (f) =>
+                  f.restoreOnly ||
+                  f.category === "Registre" ||
+                  (f.category === "Programme local" && !f.digest),
               )
             }
             action={() => change(true, chosen, true)}

@@ -65,10 +65,14 @@ export function manualReview(a: AppInfo) {
 
 type UninstallTarget = Pick<AppInfo, "id" | "kind" | "name" | "publisher">
 
+function productText(value: string) {
+  return value.trim().replace(/\s+/g, " ").toLowerCase()
+}
+
 function riotProduct(app: UninstallTarget) {
   if (app.kind === "Store") return
-  const name = app.name.trim().replace(/\s+/g, " ").toLowerCase()
-  const publisher = app.publisher.trim().replace(/\s+/g, " ")
+  const name = productText(app.name)
+  const publisher = productText(app.publisher)
   // Only the full branded name is distinctive enough without a publisher.
   if (!publisher && name === "riot vanguard") return "Vanguard"
   if (!/^riot games(?:,? (?:inc|ltd)\.?)?$/i.test(publisher)) return
@@ -99,7 +103,58 @@ export function vanguardNote(queue: UninstallTarget[], catalog: UninstallTarget[
   return "Quittez le client Riot. Si Vanguard reste installé, vérifiez si un autre jeu en a besoin avant de le retirer."
 }
 
+// Exact desktop product and publisher pairs. A vendor alone says nothing about
+// the removal procedure for unrelated tools, browser extensions or plug-ins.
+const removalGuides = [
+  {
+    id: "adobe-creative-cloud",
+    label: "Guide Adobe",
+    publisher: /^adobe(?:,? inc\.?| systems(?: incorporated)?)?$/,
+    product: /^(?:adobe )?creative cloud(?: desktop(?: app)?)?$/,
+    text: "Vérifiez la synchronisation des fichiers. Désinstallez les applications de la suite avant Creative Cloud.",
+  },
+  {
+    id: "mcafee-uninstall",
+    label: "Guide McAfee",
+    publisher: /^mcafee(?:,? (?:llc|inc)\.?)?$/,
+    product:
+      /^mcafee[®™]?(?: (?:total protection|livesafe[®™]?(?: - internet security)?|internet security|antivirus plus))?$/,
+    text: "Après redémarrage, laissez les dossiers McAfee restants en place.",
+  },
+  {
+    id: "norton-uninstall",
+    label: "Guide Norton",
+    publisher: /^(?:(?:gen digital|nortonlifelock)(?:,? inc\.?)?|symantec corporation)$/,
+    product:
+      /^norton[®™]? (?:360(?: standard| deluxe| premium| advanced| for gamers)?|security(?: deluxe| premium)?|antivirus(?: plus)?)$/,
+    text: "Fermez Norton. La désinstallation ne résilie pas votre abonnement.",
+  },
+  {
+    id: "autodesk-uninstall",
+    label: "Guide Autodesk",
+    publisher: /^autodesk(?:,? inc\.?)?$/,
+    product:
+      /^(?:autodesk )?(?:autocad(?: lt)?|revit(?: lt)?|inventor(?: professional)?|3ds max|navisworks(?: manage| simulate)?|material library(?:(?: medium| low| base) resolution image library)?)(?: 20\d{2})?(?: - (?:english|français(?: \(french\))?))?$/,
+    text: "Si vous gardez un logiciel Autodesk, conservez les bibliothèques de matériaux.",
+  },
+] as const
+
+export function uninstallNotes(queue: UninstallTarget[], catalog: UninstallTarget[]) {
+  const notes: { id: string; label: string; text: string }[] = []
+  const riot = vanguardNote(queue, catalog)
+  if (riot) notes.push({ id: "riot-vanguard", label: "Guide Riot", text: riot })
+  const desktop = queue
+    .filter((a) => a.kind !== "Store")
+    .map((a) => ({ name: productText(a.name), publisher: productText(a.publisher) }))
+  for (const { id, label, publisher, product, text } of removalGuides) {
+    if (desktop.some((a) => publisher.test(a.publisher) && product.test(a.name)))
+      notes.push({ id, label, text })
+  }
+  return notes
+}
+
 export type Finding = {
+  restoreOnly?: boolean
   digest?: string
   id: string
   name: string

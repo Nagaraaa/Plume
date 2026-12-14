@@ -10,6 +10,8 @@ use winreg::{enums::*, RegKey, RegValue};
 
 const BASE: &str = r"Microsoft\Windows\CurrentVersion";
 const MAX_ENTRIES: usize = 512;
+// This history is shared by many applications. Only enumerate the names.
+const MAX_COMPAT_NAMES: usize = 8192;
 const COMPAT: &str = r"Microsoft\Windows NT\CurrentVersion\AppCompatFlags";
 
 fn executable(raw: &str, app_path: bool) -> Option<PathBuf> {
@@ -133,17 +135,18 @@ impl Product {
     }
 }
 
-fn compatibility_count(key: &RegKey, product: &Product) -> usize {
+fn compatibility_count(key: &RegKey, product: &Product) -> (usize, bool) {
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::{
-        Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS},
+        Foundation::{ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS},
         System::Registry::RegEnumValueW,
     };
     let mut buffer = vec![0u16; 4096];
     let mut count = 0;
-    for index in 0..MAX_ENTRIES {
+    let mut partial = false;
+    for index in 0..=MAX_COMPAT_NAMES {
         if crate::cancelled() {
-            break;
+            return (count, true);
         }
         let mut size = buffer.len() as u32;
         // The size is in UTF-16 code units. Null data and type pointers keep
@@ -161,18 +164,20 @@ fn compatibility_count(key: &RegKey, product: &Product) -> usize {
             )
         };
         match status {
-            ERROR_MORE_DATA => continue,
+            ERROR_NO_MORE_ITEMS => return (count, partial),
+            _ if index == MAX_COMPAT_NAMES => break,
+            ERROR_MORE_DATA => partial = true,
             ERROR_SUCCESS if (size as usize) < buffer.len() => {
-                if String::from_utf16(&buffer[..size as usize])
-                    .is_ok_and(|s| product.compatibility_path(&s))
-                {
-                    count += 1;
+                match String::from_utf16(&buffer[..size as usize]) {
+                    Ok(name) if product.compatibility_path(&name) => count += 1,
+                    Ok(_) => {}
+                    Err(_) => partial = true,
                 }
             }
             _ => break,
         }
     }
-    count
+    (count, true)
 }
 
 fn report(out: &mut Vec<Item>, path: String, kind: &str, count: usize) {
@@ -195,10 +200,11 @@ fn report(out: &mut Vec<Item>, path: String, kind: &str, count: usize) {
     });
 }
 
-pub fn extend(out: &mut Vec<Item>, app: &App) {
+pub fn extend(out: &mut Vec<Item>, app: &App) -> bool {
     let Some(product) = Product::identify(app) else {
-        return;
+        return false;
     };
+    let mut incomplete = false;
     for (hive, view, tag, _) in roots() {
         let root = RegKey::predef(hive);
         let prefix = match tag {
@@ -208,23 +214,36 @@ pub fn extend(out: &mut Vec<Item>, app: &App) {
         };
         let flags = KEY_READ | view;
         if tag != "HKLM32" {
-            for leaf in ["Layers", r"Compatibility Assistant\Persisted"] {
+            for leaf in [
+                "Layers",
+                r"Compatibility Assistant\Persisted",
+                r"Compatibility Assistant\Store",
+            ] {
                 if crate::cancelled() {
-                    return;
+                    return true;
                 }
                 if tag != "HKCU" && leaf != "Layers" {
                     continue;
                 }
-                if let Ok(key) = root.open_subkey_with_flags(
+                let compat = root.open_subkey_with_flags(
                     format!(r"Software\{COMPAT}\{leaf}"),
                     KEY_QUERY_VALUE | view,
-                ) {
+                );
+                if let Ok(key) = compat {
+                    let (count, partial) = compatibility_count(&key, &product);
+                    incomplete |= partial;
+                    let next = out.len();
                     report(
                         out,
                         format!(r"{prefix}\{COMPAT}\{leaf}"),
                         "Compatibilité Windows",
-                        compatibility_count(&key, &product),
+                        count,
                     );
+                    if let Some(item) = out.get_mut(next) {
+                        item.partial = partial;
+                    }
+                } else if compat.is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound) {
+                    incomplete = true;
                 }
             }
         }
@@ -234,7 +253,7 @@ pub fn extend(out: &mut Vec<Item>, app: &App) {
             ("App Paths", "Chemin d’application"),
         ] {
             if crate::cancelled() {
-                return;
+                return true;
             }
             // App Paths is shared across the two machine views.
             if leaf == "App Paths" && tag == "HKLM32" {
@@ -249,7 +268,7 @@ pub fn extend(out: &mut Vec<Item>, app: &App) {
             if leaf == "App Paths" {
                 for alias in key.enum_keys().take(MAX_ENTRIES).flatten() {
                     if crate::cancelled() {
-                        return;
+                        return true;
                     }
                     let registration = format!(r"{path}\{alias}");
                     if !alias.to_ascii_lowercase().ends_with(".exe")
@@ -270,7 +289,7 @@ pub fn extend(out: &mut Vec<Item>, app: &App) {
             } else {
                 for (_, v) in key.enum_values().take(MAX_ENTRIES).flatten() {
                     if crate::cancelled() {
-                        return;
+                        return true;
                     }
                     if product.matches_value(&v, false) {
                         count += 1;
@@ -280,6 +299,7 @@ pub fn extend(out: &mut Vec<Item>, app: &App) {
             report(out, path, kind, count);
         }
     }
+    incomplete
 }
 
 #[cfg(test)]

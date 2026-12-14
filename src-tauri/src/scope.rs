@@ -76,6 +76,76 @@ pub fn is_program_folder(p: &Path) -> bool {
             .and_then(|n| n.to_str())
             .is_some_and(cleanup::allowed_name)
 }
+
+// Keep these findings visible. This rule protects moves out of the installation,
+// not the vendor's own uninstaller or restoration to a verified original path.
+pub(crate) fn retained_folder(path: &Path) -> Option<&'static str> {
+    if !path.is_absolute() {
+        return None; // Registry entries have their own rules.
+    }
+    let leaf = path.file_name()?.to_str()?;
+    let normalized = leaf
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace(['®', '™'], "")
+        .to_lowercase();
+    let name = normalized
+        .strip_suffix(" (french)")
+        .or_else(|| normalized.strip_suffix(" (x64)"))
+        .or_else(|| normalized.strip_suffix(" (x86)"))
+        .unwrap_or(&normalized);
+    let name = name
+        .strip_suffix(" - english")
+        .or_else(|| name.strip_suffix(" - français"))
+        .unwrap_or(name);
+    let name = match name.rsplit_once(' ') {
+        Some((base, n))
+            if n.split('.')
+                .all(|v| !v.is_empty() && v.bytes().all(|c| c.is_ascii_digit())) =>
+        {
+            base.trim_end_matches(" version")
+        }
+        _ => name,
+    };
+    if matches!(
+        name,
+        "mcafee"
+            | "mcafee total protection"
+            | "mcafee livesafe"
+            | "mcafee livesafe - internet security"
+            | "mcafee internet security"
+            | "mcafee antivirus plus"
+    ) {
+        return Some("Dossier McAfee à conserver · lecture seule");
+    }
+    let shared = matches!(name, "autodesk" | "autodesk shared");
+    let library = name.strip_prefix("autodesk ").or_else(|| {
+        let parent = path.parent()?.file_name()?.to_str()?;
+        (parent.eq_ignore_ascii_case("Autodesk") || parent.eq_ignore_ascii_case("Autodesk Shared"))
+            .then_some(name)
+    });
+    if shared
+        || name == "bibliothèque de matériaux autodesk"
+        || matches!(
+            library,
+            Some(
+                "materials"
+                    | "material library"
+                    | "material library base resolution image library"
+                    | "material library low resolution image library"
+                    | "material library medium resolution image library"
+                    | "advanced material library"
+                    | "advanced material library image library"
+                    | "bibliothèque de matériaux"
+            )
+        )
+    {
+        return Some("Dossier partagé Autodesk · lecture seule");
+    }
+    None
+}
+
 pub fn permitted(path: &Path, category: &str, directory: bool) -> bool {
     if path
         .components()
@@ -266,6 +336,7 @@ pub fn extend(out: &mut Vec<Item>, a: &crate::inventory::App, mode: &str) {
         let eligible = mode == "force"
             && !a.protected
             && a.kind != "Store"
+            && retained_folder(&p).is_none()
             && (a.location.is_empty()
                 || Path::new(&a.location.to_lowercase())
                     == Path::new(&p.to_string_lossy().to_lowercase()));
@@ -427,6 +498,12 @@ pub fn recheck(
     source: &crate::inventory::App,
     current: &[crate::inventory::App],
 ) -> Res<()> {
+    if let Some(reason) = chosen
+        .iter()
+        .find_map(|it| retained_folder(Path::new(&it.path)))
+    {
+        return Err(reason.into());
+    }
     let mut files: Vec<_> = chosen
         .iter()
         .filter(|row| row.category != "Registre")
@@ -488,6 +565,40 @@ pub fn protect_shared(items: &mut [Item], other: &[&crate::inventory::App]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn vendor_folders_have_exact_boundaries() {
+        let root = Path::new(r"C:\Example");
+        for folder in [
+            "McAfee",
+            "McAfee® Total Protection",
+            "McAfee LiveSafe™ - Internet Security",
+            "mcafee antivirus plus",
+            "McAfee version 6.7.3",
+            "Autodesk",
+            "Autodesk Material Library 2023",
+            "AUTODESK MATERIAL LIBRARY Medium Resolution Image Library 2020",
+            "Autodesk Advanced Material Library Image Library 2022",
+            "Bibliothèque de matériaux Autodesk 2023",
+            r"Autodesk Shared\Materials",
+            r"Autodesk\Material Library",
+        ] {
+            assert!(retained_folder(&root.join(folder)).is_some(), "{folder}");
+        }
+        for other in [
+            "McAfeeNotes",
+            "McAfee (copy).lnk",
+            "Autodesk AutoCAD 2025",
+            "Autodesk Material Library Viewer",
+            "Materials",
+            "Material Library",
+            r"Other\Materials",
+            r"McAfee\Uninstall.exe",
+        ] {
+            assert!(retained_folder(&root.join(other)).is_none(), "{other}");
+        }
+        assert!(retained_folder(Path::new(r"HKCU\Software\McAfee")).is_none());
+    }
+
     #[test]
     fn major_version_folder_needs_three_agreeing_fields() {
         let programs = envpath("LOCALAPPDATA").join("Programs");

@@ -10,6 +10,7 @@ mod isolated;
 mod maintenance;
 mod manual;
 mod native;
+mod prior;
 mod references;
 mod registry;
 mod reports;
@@ -17,7 +18,10 @@ mod scope;
 mod shared;
 mod shortcuts;
 mod startup;
+mod system_links;
 mod trace;
+mod tracking;
+mod watch;
 use cleanup::Item;
 use inventory::App;
 use serde_json::{json, Value};
@@ -301,6 +305,12 @@ fn removed_app(id: &str, receipt: &str) -> Res<App> {
     Ok(item)
 }
 
+#[derive(serde::Serialize)]
+struct ScanReport {
+    hits: Vec<Item>,
+    incomplete: Vec<&'static str>,
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 async fn scan(
@@ -312,7 +322,8 @@ async fn scan(
     types: Option<Vec<String>>,
     target: Option<String>,
     receipt: Option<String>,
-) -> Res<Vec<Item>> {
+) -> Res<ScanReport> {
+    let mut incomplete = vec![];
     let _guard = operation()?;
     CANCEL.store(false, Ordering::Release);
     SCANNING.store(true, Ordering::Release);
@@ -357,8 +368,11 @@ async fn scan(
         }
         if level != "standard" && a.kind != "Store" {
             associations::extend(&mut out, &a);
-            references::extend(&mut out, &a);
+            if references::extend(&mut out, &a) {
+                incomplete.push("Compatibilité Windows");
+            }
             shortcuts::extend(&mut out, &a);
+            system_links::extend(&mut out, &a, &mut incomplete);
         }
         let removed = receipt.is_some() && a.kind != "Store";
         if removed && scope::local_uninstaller_present(&a) {
@@ -399,6 +413,7 @@ async fn scan(
         if level == "force" && !manual && fresh.is_some_and(|b| b.can_hide) {
             registry::include_orphan(&mut out, &a);
         }
+        prior::protect(&mut out, &a);
         origin = Some(ScanOrigin {
             app: a,
             was_registered: fresh.is_some(),
@@ -417,7 +432,10 @@ async fn scan(
     }
     *SCAN.lock().unwrap() = result.clone();
     *SCAN_APP.lock().unwrap() = origin;
-    Ok(result)
+    Ok(ScanReport {
+        hits: result,
+        incomplete,
+    })
 }
 #[tauri::command]
 async fn reveal(id: String) -> Res<()> {
@@ -428,6 +446,9 @@ async fn reveal(id: String) -> Res<()> {
         .find(|it| it.id == id)
         .cloned()
         .ok_or("Relancez la recherche.")?;
+    if it.category == "Référence système" {
+        return Err("Référence en lecture seule.".into());
+    }
     actions::reveal(Path::new(&it.path))
 }
 #[tauri::command]
@@ -441,9 +462,23 @@ async fn backup_key(id: String) -> Res<String> {
         .ok_or("Relancez la recherche.")?;
     cleanup::export_key(&it)
 }
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct VaultRow {
+    #[serde(flatten)]
+    item: Item,
+    restore_only: bool,
+}
+
 #[tauri::command]
-async fn vault() -> Res<Vec<Item>> {
-    cleanup::saved()
+async fn vault() -> Res<Vec<VaultRow>> {
+    Ok(cleanup::saved()?
+        .into_iter()
+        .map(|item| VaultRow {
+            restore_only: scope::retained_folder(Path::new(&item.path)).is_some(),
+            item,
+        })
+        .collect())
 }
 fn quarantine_notice(chosen: &[&Item], restore: bool, bin: bool) -> String {
     if bin {
@@ -510,7 +545,7 @@ async fn change_files(ids: Vec<String>, restore: bool, recycle: Option<bool>) ->
     }
     let chosen: Vec<_> = pool
         .iter()
-        .filter(|x| ids.contains(&x.id) && x.movable)
+        .filter(|x| ids.contains(&x.id) && x.movable && x.category != "Référence système")
         .collect();
     if chosen.is_empty() || chosen.len() != ids.len() {
         return Err("Sélection périmée. Relancez la recherche.".into());
@@ -524,6 +559,13 @@ async fn change_files(ids: Vec<String>, restore: bool, recycle: Option<bool>) ->
         .join("\n");
     if bin && any_keys {
         return Err("Les clés peuvent uniquement être restaurées.".into());
+    }
+    if bin
+        && chosen
+            .iter()
+            .any(|it| scope::retained_folder(Path::new(&it.path)).is_some())
+    {
+        return Err("Ce dossier peut uniquement être restauré.".into());
     }
     let detail = quarantine_notice(&chosen, restore, bin);
     let msg = format!(
@@ -568,6 +610,7 @@ async fn change_files(ids: Vec<String>, restore: bool, recycle: Option<bool>) ->
             }
             shared::recheck(&chosen, &source.app, &current)?;
             scope::recheck(&chosen, &source.app, &current)?;
+            prior::recheck(&chosen, &source.app)?;
         }
     }
     for it in chosen {
@@ -698,6 +741,11 @@ fn main() {
             inventory_list,
             icons,
             reports::export_list,
+            tracking::watch_state,
+            tracking::watch_start,
+            tracking::watch_finish,
+            tracking::watch_verify,
+            tracking::watch_cancel,
             tool,
             open_app,
             identify,

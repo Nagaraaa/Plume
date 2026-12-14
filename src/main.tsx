@@ -66,7 +66,7 @@ import {
   refine,
   sameInstallation,
   scanMatchesInventory,
-  vanguardNote,
+  uninstallNotes,
   selectRange,
   statusLabels,
   normalize,
@@ -78,6 +78,12 @@ import "./polish.css"
 import { Inspector } from "./Inspector"
 import { Cleaner } from "./Cleaner"
 import { Findings } from "./Findings"
+import {
+  InstallWatch,
+  type WatchState,
+  type WatchReport,
+  type WatchSummary,
+} from "./InstallWatch"
 import { Mode, Source, scanLabels, preferenceData, exclusionPath } from "./model"
 import {
   List,
@@ -91,6 +97,7 @@ import {
   FolderCog,
   Pin,
   PinOff,
+  ScanLine,
 } from "lucide-react"
 
 const nav = [
@@ -101,7 +108,15 @@ const nav = [
   ["Historique", History],
   ["Outils Windows", Wrench],
   ["Réglages", Settings2],
+  ["Suivi d’installation", ScanLine],
 ] as const
+const watchPage = 7
+const watchLabels = {
+  start: "Relevé initial",
+  finish: "Comparaison en cours",
+  verify: "Vérification des ajouts",
+  cancel: "Arrêt du suivi",
+}
 const win = getCurrentWindow()
 type ScanRequest = {
   title: string
@@ -119,7 +134,14 @@ type ScanRequest = {
     types?: string[] | null
   }
 }
-type ScanResult = { request: ScanRequest; hits: Finding[]; revision: number; error?: string }
+type ScanReport = { hits: Finding[]; incomplete: string[] }
+type ScanResult = {
+  request: ScanRequest
+  hits: Finding[]
+  incomplete?: string[]
+  revision: number
+  error?: string
+}
 type QueueItem = AppInfo & { receipt?: string }
 
 function readPrefs(): Prefs {
@@ -163,6 +185,7 @@ function App() {
     [loading, setLoading] = useState(true),
     [storeLoading, setStoreLoading] = useState(true),
     [storeError, setStoreError] = useState(false)
+  const [watch, setWatch] = useState<WatchState | null>(null)
   const [logos, setLogos] = useState<Record<string, string>>({}),
     [term, search] = useState(""),
     [group, setGroup] = useState(0)
@@ -174,7 +197,6 @@ function App() {
   const contextOrigin = useRef<HTMLButtonElement | null>(null)
   const contextMenu = useRef<HTMLDivElement>(null)
   const [context, setContext] = useState<{ app: AppInfo; x: number; y: number } | null>(null)
-  const cancelScan = () => invoke("cancel_scan").catch((e) => notify(String(e)))
   const [sort, setSort] = useState<Column>("name"),
     [reverse, setRev] = useState(false),
     [selected, select] = useState(""),
@@ -184,6 +206,15 @@ function App() {
     [busy, setBusy] = useState(""),
     [toast, notify] = useState(""),
     [countdown, setCount] = useState(0)
+  const interrupt =
+    busy === "Analyse en cours"
+      ? "cancel_scan"
+      : [watchLabels.start, watchLabels.finish, watchLabels.verify].includes(busy)
+        ? "watch_cancel"
+        : null
+  const cancelMeasurement = () => {
+    if (interrupt) void invoke(interrupt).catch((e) => notify(String(e)))
+  }
   const stopAfterCurrent = useRef(false)
   const [canStop, setCanStop] = useState(false)
   const [queue, setQueue] = useState<QueueItem[]>([]),
@@ -201,7 +232,7 @@ function App() {
     [withPoint, setPoint] = useState(false),
     [shortcuts, setShortcuts] = useState<{ name: string; path: string; scope: string }[]>([])
   const currentScan = page === 2 ? scan?.request : undefined
-  const riotNote = modal === "uninstall" ? vanguardNote(queue, catalog) : ""
+  const notes = modal === "uninstall" ? uninstallNotes(queue, catalog) : []
   const inventories = useRef(new Map<boolean, AppInfo[]>()),
     refreshing = useRef(new Map<boolean, Promise<void>>()),
     list = useRef<HTMLDivElement>(null),
@@ -369,8 +400,44 @@ function App() {
     markFiles([])
     aux(n)
   }
+  async function loadWatch() {
+    try {
+      const state = await invoke<WatchState>("watch_state")
+      setWatch(state)
+    } catch (error) {
+      notify(String(error))
+    }
+  }
+  function watchAction(action: keyof typeof watchLabels) {
+    void work(
+      watchLabels[action],
+      async () => {
+        if (action === "start") {
+          const active = await invoke<WatchSummary>("watch_start")
+          setWatch({ active, report: watch?.report ?? null })
+        } else if (action === "finish") {
+          const report = await invoke<WatchReport>("watch_finish")
+          setWatch({ report, active: null })
+          refresh()
+        } else if (action === "verify" && watch?.report) {
+          const report = await invoke<WatchReport>("watch_verify", { id: watch.report.id })
+          setWatch({ report, active: null })
+        } else if (action === "verify") {
+          throw "Rapport indisponible."
+        } else {
+          await invoke("watch_cancel")
+          setWatch({ active: null, report: watch?.report ?? null })
+        }
+      },
+      (message) => {
+        notify(message)
+        void loadWatch()
+      },
+    )
+  }
   useEffect(() => {
     refresh()
+    void loadWatch()
     const mq = matchMedia("(prefers-color-scheme: dark)")
     mq.onchange = () => setSystemDark(mq.matches)
     return () => {
@@ -394,7 +461,7 @@ function App() {
           const results = await Promise.all([
             invoke("startup_list"),
             invoke("startup_files"),
-            invoke("scan", {
+            invoke<ScanReport>("scan", {
               id: null,
               query: null,
               mode: "standard",
@@ -403,7 +470,10 @@ function App() {
               types: null,
             }),
           ])
-          complete = complete && results.every(Array.isArray)
+          complete =
+            complete &&
+            results.slice(0, 2).every(Array.isArray) &&
+            Array.isArray(results[2].hits)
         } catch {
           complete = false
         }
@@ -443,8 +513,8 @@ function App() {
         contextOrigin.current?.focus({ preventScroll: true })
         return
       }
-      if (e.key === "Escape" && busy === "Analyse en cours") {
-        void cancelScan()
+      if (e.key === "Escape" && interrupt) {
+        cancelMeasurement()
         return
       }
       if (modal || busy) return
@@ -560,7 +630,7 @@ function App() {
           if (!scanMatchesInventory(request.app, current, !!request.removed))
             throw "L’installation a changé. Vérifiez la liste des applications."
         }
-        const hits = await invoke<Finding[]>("scan", {
+        const { hits, incomplete } = await invoke<ScanReport>("scan", {
           id: null,
           query: null,
           source: null,
@@ -569,7 +639,12 @@ function App() {
           ...request.fields,
           mode: request.mode,
         })
-        setScan((previous) => ({ request, hits, revision: (previous?.revision ?? 0) + 1 }))
+        setScan((previous) => ({
+          request,
+          hits,
+          incomplete,
+          revision: (previous?.revision ?? 0) + 1,
+        }))
         go(2)
       },
       (message) => {
@@ -754,7 +829,7 @@ function App() {
       </div>
     )
   }
-  function reportMenu(source: "catalog" | "results" | "vault", ids: string[]) {
+  function reportMenu(source: "catalog" | "results" | "vault" | "watch", ids: string[]) {
     if (!ids.length) return null
     const columns = (Object.keys(labels) as Column[]).filter((k) => pref.columns[k])
     return menu(
@@ -821,15 +896,21 @@ function App() {
           Plume
         </div>
         <nav>
-          {nav.slice(0, 6).map(([name, Icon], i) => (
-            <React.Fragment key={name}>
-              {i === 3 && <hr />}
-              <button className={page === i ? "current" : ""} onClick={() => go(i)}>
-                <Icon />
-                {name}
-              </button>
-            </React.Fragment>
-          ))}
+          {[0, watchPage, 1, 2, 3, 4, 5].map((i) => {
+            const [name, Icon] = nav[i]
+            return (
+              <React.Fragment key={name}>
+                {i === 3 && <hr />}
+                <button className={page === i ? "current" : ""} onClick={() => go(i)}>
+                  <Icon />
+                  {i === watchPage ? "Suivi" : name}
+                  {i === watchPage && watch?.active && (
+                    <span className="watchDot" role="img" aria-label="Suivi en cours" />
+                  )}
+                </button>
+              </React.Fragment>
+            )
+          })}
         </nav>
         <div className="asidefoot">
           <button className={page === 6 ? "current" : ""} onClick={() => go(6)}>
@@ -1407,6 +1488,15 @@ function App() {
             </div>
           </>
         )}
+        {page === watchPage && (
+          <InstallWatch
+            state={watch}
+            run={watchAction}
+            retry={loadWatch}
+            copy={copy}
+            exportMenu={(ids) => reportMenu("watch", ids)}
+          />
+        )}
         {page === 2 && !scan && (
           <Cleaner
             scan={clean}
@@ -1423,6 +1513,7 @@ function App() {
             manage={() => show("exclusions")}
             exportMenu={(ids) => reportMenu(page === 3 ? "vault" : "results", ids)}
             saved={page === 3}
+            incomplete={page === 3 ? [] : scan?.incomplete}
             items={page === 3 ? vault : scan?.hits || []}
             ignored={pref.ignored}
             exclude={(v) => settings({ ignored: v })}
@@ -1630,7 +1721,7 @@ function App() {
           <div className="row aboutPlume">
             <img src={mark} width="44" alt="" />
             <div>
-              <b>Plume 0.5.2</b>
+              <b>Plume 0.6.0</b>
               <small>Windows x64 · MIT</small>
             </div>
           </div>
@@ -1645,7 +1736,12 @@ function App() {
           }
           close={() => show("")}
         >
-          <div className="dialogList">
+          <div
+            className="dialogList"
+            tabIndex={0}
+            role="group"
+            aria-label="Applications sélectionnées"
+          >
             {queue.map((a) => (
               <div key={a.id} className="item">
                 <Logo item={a} src={logos[a.id]} />
@@ -1658,15 +1754,15 @@ function App() {
               </div>
             ))}
           </div>
-          {riotNote && (
-            <div className="uninstallNote" role="note">
-              {riotNote}{" "}
-              <button className="link" onClick={() => tool("riot-vanguard")}>
-                Guide Riot
+          {notes.map(({ id, text, label }) => (
+            <div key={id} className="uninstallNote" role="note">
+              <span>{text}</span>{" "}
+              <button className="link" onClick={() => tool(id)}>
+                {label}
                 <ArrowUpRight aria-hidden="true" />
               </button>
             </div>
-          )}
+          ))}
           <p>
             {queue.length > 1 && "Confirmez chaque désinstallation séparément. "}
             Le désinstalleur peut effacer des données hors quarantaine.
@@ -1702,7 +1798,7 @@ function App() {
           }
           close={() => show("")}
         >
-          <div className="dialogList">
+          <div className="dialogList" tabIndex={0} role="group" aria-label="Détails">
             {(modal === "errors" ? fileErrors : status).map((s, i) => (
               <p key={i}>{s}</p>
             ))}
@@ -1797,7 +1893,7 @@ function App() {
                 }}
               />
             )}
-            {busy === "Analyse en cours" && <Btn label="Annuler" action={cancelScan} />}
+            {interrupt && <Btn label="Annuler" action={cancelMeasurement} />}
           </div>
         </div>
       )}

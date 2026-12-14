@@ -1,0 +1,94 @@
+.watchDot {
+  margin-left: auto;
+  width: 7px;
+  height: 7px;
+  background: var(--focus);
+  border-radius: 50%;
+}
+.watchStart {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 0 var(--gutter) 60px;
+  text-align: center;
+}
+.watchDiagram {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  color: var(--focus);
+  margin-bottom: 23px;
+}
+.watchDiagram svg {
+  width: 35px;
+  height: 35px;
+  stroke-width: 1.45;
+}
+.watchDiagram svg:nth-child(2) {
+  width: 22px;
+  color: var(--muted);
+}
+.watchStart h2 {
+  font-size: 19px;
+  font-weight: 600;
+}
+.watchStart p {
+  max-width: 390px;
+  line-height: 1.6;
+  margin: 9px 0 0;
+  color: var(--secondary);
+  text-wrap: balance;
+}
+.watchStart .row {
+  margin-top: 21px;
+}
+.watchDetails,
+.watchStart small {
+  margin-top: 12px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.watchResults .summary {
+  font-variant-numeric: tabular-nums;
+}
+.watchLimit {
+  font-size: 12.5px;
+  color: var(--secondary);
+  padding: 11px 17px;
+  border-bottom: 1px solid var(--border);
+}
+.watchChange {
+  flex: 0 0 111px;
+  color: var(--secondary);
+  font-size: 12.5px;
+  gap: 6px;
+}
+.watchChange.added,
+.watchChange.present {
+  color: var(--focus);
+}
+.watchBar .search {
+  min-width: 120px;
+}
+.watchBar .seg {
+  flex-shrink: 0;
+}
+.watchFooter button {
+  flex-shrink: 0;
+}
+.watchChange.removed {
+  color: var(--danger);
+}
+.watchFooter > span {
+  white-space: normal;
+  line-height: 1.35;
+}
+.watchResults .flex {
+  user-select: text;
+}
+.watchResults .scroll {
+  overflow-anchor: none;
+}

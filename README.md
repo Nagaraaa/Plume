@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="#compiler-sur-windows"><strong>Compiler Plume 0.5.2</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases">Versions publiées</a> · <a href="docs/guide.md">Guide</a>
+  <a href="#compiler-sur-windows"><strong>Compiler Plume 0.6.0</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases">Versions publiées</a> · <a href="docs/guide.md">Guide</a>
 </p>
 
 ![Liste des applications et fiche d’Atlas Studio avec sa taille déclarée et la mesure du dossier](docs/images/detail.png)
@@ -26,9 +26,19 @@ Extrais le ZIP portable dans un dossier ou [compile Plume](#compiler-sur-windows
 3. Choisis **Rechercher les résidus** pour examiner les chemins sans déplacer de fichier.
 
 > [!IMPORTANT]
-> **Préversion 0.5.2 non signée.** Utilise un environnement de test pour les désinstallations. La quarantaine peut restaurer les éléments que Plume a déplacés. Elle ne peut pas annuler les actions du désinstalleur de l’éditeur.
+> **Préversion 0.6.0 non signée.** Utilise un environnement de test pour les désinstallations. La quarantaine peut restaurer les éléments que Plume a déplacés. Elle ne peut pas annuler les actions du désinstalleur de l’éditeur.
 
 La loupe permet de cibler un champ. Le filtre **Dossier partagé** regroupe les applications qui utilisent le même emplacement. Plume affiche les autres logiciels concernés dans la fiche et protège les résidus ambigus.
+
+## Suivre une installation
+
+Dans **Suivi**, choisis **Démarrer le suivi** avant de lancer toi-même l’installateur. Garde Plume ouvert, puis clique sur **Comparer** une fois l’installation terminée.
+
+![Suivi d’installation avec les changements relevés entre les deux mesures](docs/images/suivi.png)
+
+Après la désinstallation, **Vérifier les ajouts** indique quels chemins sont encore présents, absents ou impossibles à vérifier. D’autres logiciels ont pu intervenir entre les deux relevés. Tu peux exporter la liste filtrée avant de fermer Plume.
+
+Si le suivi repère une nouvelle application inscrite dans Windows, Plume protège les dossiers et clés relevés avant son installation. Ils restent en lecture seule dans les résultats de cette application tant que le rapport est en mémoire.
 
 ## Que faire des résidus ?
 
@@ -38,9 +48,13 @@ La loupe permet de cibler un champ. Le filtre **Dossier partagé** regroupe les 
 | **Recherche approfondie** | Examiner les associations, les chemins éditeur/produit, les raccourcis et les références de démarrage et de compatibilité. Retrouver certaines copies temporaires du désinstalleur par SHA-256. |
 | **Retrait manuel** | Choisir un dossier ou un EXE, puis vérifier les dossiers de programme et les entrées orphelines. Les fichiers d’une application protégée restent en lecture seule. |
 
+En recherche approfondie, le filtre **Système** regroupe les références trouvées dans les services, les pilotes et les tâches planifiées. Plume les affiche en lecture seule.
+
 Dans cet exemple, **Déplaçables** isole le dossier du programme. Les deux associations restent en lecture seule. La touche <kbd>F5</kbd> relance l’analyse sans relancer le désinstalleur.
 
 ![Résultats du retrait manuel de Boreal Notes avec les deux associations protégées](docs/images/apres-retrait.png)
+
+Pour certains produits Riot, Adobe, McAfee, Norton et Autodesk, la confirmation affiche une précaution et un lien vers le guide de l’éditeur. Plume protège les dossiers McAfee et les bibliothèques de matériaux Autodesk qu’il reconnaît.
 
 <details>
 <summary><strong>Autres outils</strong> · Démarrage, nettoyage et rapports</summary>

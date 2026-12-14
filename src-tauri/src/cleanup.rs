@@ -175,6 +175,11 @@ pub fn inspect(p: PathBuf, category: &str, note: &str, movable: bool) -> Option<
         return None;
     }
     let m = fs::symlink_metadata(&p).ok()?;
+    let retained = if m.is_dir() {
+        crate::scope::retained_folder(&p)
+    } else {
+        None
+    };
     let (bytes, partial, fingerprint) = if m.is_dir() {
         measure(&p)
     } else {
@@ -189,9 +194,9 @@ pub fn inspect(p: PathBuf, category: &str, note: &str, movable: bool) -> Option<
         category: category.into(),
         bytes,
         partial,
-        movable: movable && !partial,
+        movable: movable && !partial && retained.is_none(),
         modified: m.last_write_time() ^ fingerprint,
-        note: note.into(),
+        note: retained.unwrap_or(note).into(),
         date: String::new(),
         digest: String::new(),
     })
@@ -449,13 +454,16 @@ fn check_source(it: &Item) -> Res<()> {
     }
     let fresh =
         inspect(p.to_owned(), &it.category, &it.note, true).ok_or("Fichier inaccessible.")?;
-    if fresh.modified != it.modified || fresh.bytes != it.bytes || fresh.partial {
+    if fresh.modified != it.modified || fresh.bytes != it.bytes || !fresh.movable {
         return Err("Le contenu a changé. Relancez l’analyse.".into());
     }
     Ok(())
 }
 const MAX_MANIFEST: usize = 65536;
 pub fn hold(it: &Item) -> Res<()> {
+    if let Some(reason) = crate::scope::retained_folder(Path::new(&it.path)) {
+        return Err(reason.into());
+    }
     if it.category != "Registre" {
         check_source(it)?;
     }
@@ -659,6 +667,10 @@ pub fn restore(it: &Item) -> Res<()> {
     Ok(())
 }
 fn prepare_recycle(it: &Item) -> Res<PathBuf> {
+    // Older versions could quarantine such folders. Leave restoration available.
+    if crate::scope::retained_folder(Path::new(&it.path)).is_some() {
+        return Err("Dossier protégé. Seule la restauration est disponible.".into());
+    }
     if it.category == "Programme local" && it.digest.is_empty() {
         return Err(
             "Ancienne quarantaine sans empreinte. Seule la restauration est disponible.".into(),
@@ -825,6 +837,87 @@ mod tests {
         assert_eq!(envpath("LOCALAPPDATA"), parent.join("Local"));
         assert_eq!(std::env::temp_dir(), parent);
         Some(parent)
+    }
+
+    #[test]
+    fn vendor_folders_cannot_be_promoted_or_held_by_a_forged_selection() {
+        let Some(_root) = isolated_profile() else {
+            return;
+        };
+        for (dir, category) in [
+            (envpath("LOCALAPPDATA").join("McAfee"), "Dossier"),
+            (envpath("APPDATA").join("Autodesk"), "Dossier"),
+            (
+                envpath("LOCALAPPDATA").join(r"Programs\Autodesk Material Library 2023"),
+                "Programme local",
+            ),
+            (
+                envpath("LOCALAPPDATA").join(r"Programs\McAfee LiveSafe"),
+                "Programme local",
+            ),
+        ] {
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("data.bin"), b"keep").unwrap();
+            let mut item = inspect(dir.clone(), category, "", true).unwrap();
+            assert!(!item.movable && item.note.contains("lecture seule"));
+            let app = App {
+                name: item.name.clone(),
+                location: item.path.clone(),
+                kind: "EXE".into(),
+                ..App::default()
+            };
+            if category == "Programme local" {
+                let mut rows = vec![inspect(dir.clone(), "Installation", "", false).unwrap()];
+                crate::scope::extend(&mut rows, &app, "force");
+                assert!(rows.iter().all(|row| !row.movable));
+            }
+            item.movable = true;
+            item.note.clear();
+            assert!(crate::scope::recheck(&[&item], &app, &[]).is_err());
+            assert!(check_source(&item).is_err());
+            assert!(hold(&item).is_err());
+            item.name = "Autre".into();
+            item.category = "Dossier".into();
+            assert!(hold(&item).is_err());
+            assert_eq!(fs::read(dir.join("data.bin")).unwrap(), b"keep");
+        }
+        assert!(saved().unwrap().is_empty());
+    }
+
+    #[test]
+    fn protected_folders_in_legacy_quarantine_can_still_be_restored() {
+        let Some(_root) = isolated_profile() else {
+            return;
+        };
+        for (original, category) in [
+            (envpath("LOCALAPPDATA").join("McAfee"), "Dossier"),
+            (
+                envpath("LOCALAPPDATA").join(r"Programs\Autodesk Material Library 2023"),
+                "Programme local",
+            ),
+        ] {
+            fs::create_dir_all(original.parent().unwrap()).unwrap();
+            let id = stamp();
+            let dir = vault().unwrap().join(&id);
+            let content = dir.join("contenu");
+            fs::create_dir_all(&content).unwrap();
+            fs::write(content.join("data.bin"), b"keep").unwrap();
+            let mut item = inspect(content.clone(), category, "", true).unwrap();
+            item.id = id;
+            item.path = original.display().to_string();
+            item.name = original.file_name().unwrap().to_str().unwrap().into();
+            if category == "Programme local" {
+                item.digest = crate::fingerprint::program(&content).unwrap();
+            }
+            fs::write(
+                dir.join("origine.json"),
+                serde_json::to_vec_pretty(&item).unwrap(),
+            )
+            .unwrap();
+            assert!(prepare_recycle(&item).is_err());
+            restore(&item).unwrap();
+            assert_eq!(fs::read(original.join("data.bin")).unwrap(), b"keep");
+        }
     }
 
     #[test]
