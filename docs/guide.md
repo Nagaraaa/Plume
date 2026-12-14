@@ -1,0 +1,52 @@
+# Utiliser Plume
+
+Plume fonctionne sans installation. Utilise une seule instance à la fois sur un compte Windows standard. Les différents exemplaires partagent le même journal et la même quarantaine.
+
+## Trouver une application
+
+| Raccourci | Action |
+| --- | --- |
+| <kbd>Ctrl</kbd> + <kbd>F</kbd> | Rechercher par nom ou éditeur, avec ou sans accents |
+| <kbd>↑</kbd> <kbd>↓</kbd> | Naviguer entre les lignes de la liste |
+| <kbd>Entrée</kbd> | Ouvrir ou fermer la fiche |
+| <kbd>Espace</kbd> | Cocher ou décocher l’application admissible |
+| <kbd>Ctrl</kbd> + <kbd>A</kbd> | Sélectionner les applications désinstallables du filtre en cours |
+| <kbd>F5</kbd> | Actualiser l’inventaire ou relancer l’analyse affichée |
+| <kbd>Échap</kbd> | Interrompre une analyse en cours ou quitter les résultats |
+
+Le bouton **Identifier** accepte un fichier EXE ou une fenêtre. Un programme portable peut être absent de l’inventaire et plusieurs logiciels peuvent partager le même dossier.
+
+**Mesurer** additionne les tailles des fichiers du dossier déclaré. Une différence avec la taille annoncée par l’éditeur peut provenir de données partagées, de la compression ou d’une information obsolète.
+
+## Désinstaller et contrôler le résultat
+
+1. Sauvegarde les données à conserver et ferme les applications concernées. Pour tes premiers essais, privilégie un système de test.
+2. Choisis **Désinstaller**. Si tu demandes un point de restauration et que Plume ne peut pas le vérifier, le lot s’arrête avant la première application.
+3. Vérifie le produit et la commande affichés dans la confirmation Windows. L’assistant de l’éditeur peut demander des droits supplémentaires, supprimer les préférences ou redémarrer Windows.
+4. Plume vérifie deux fois que l’entrée a disparu. Si elle reste inscrite, vérifie que l’assistant est terminé, puis actualise l’inventaire. Certains assistants passent la main à un autre processus.
+5. Examine les résultats et change de mode si nécessaire. Le contexte de l’application retirée reste disponible pendant la session. Une référence dans « Ouvrir avec » peut être ancienne.
+
+**Arrêter après celle-ci** laisse finir l’assistant déjà lancé. Un refus, une erreur, une demande de redémarrage ou une entrée toujours présente interrompt la file.
+
+## Retrait manuel
+
+Depuis **Nettoyage**, cherche un nom précis. Le sélecteur de dossier reprend uniquement le dernier nom du chemin. Une correspondance de nom peut désigner des documents ou une autre application.
+
+Dans la fiche d’une application protégée, les fichiers restent en lecture seule. Si un désinstalleur EXE du compte courant est introuvable et que l’enregistrement est admissible, **Examiner l’entrée orpheline** permet de vérifier l’entrée avant de la masquer. La quarantaine permet de la rétablir. Masquer une entrée ne désinstalle pas son programme.
+
+## Mettre de côté et restaurer
+
+- Dans **Réglages**, ajoute les chemins à protéger. Les exclusions s’appliquent aux sélections de Plume, y compris les parents et sous-dossiers concernés. Elles ne s’appliquent pas aux assistants tiers.
+- Vérifie les chemins, coche les éléments et choisis **Mettre en quarantaine**. Plume déplace les fichiers sur le même lecteur. L’espace reste occupé. Les clés utilisateur admissibles sont renommées et les entrées orphelines sont masquées.
+- Dans **Quarantaine**, coche les éléments puis choisis **Restaurer**. Le dossier parent doit exister et la destination doit être libre. Si elle a été recréée, conserve séparément les deux versions. Si un dossier de programme a changé en quarantaine, Plume bloque son retour. Garde son contenu et son manifeste pour inspection.
+- **Corbeille** s’applique aux fichiers et dossiers. Elle retire aussi leur manifeste de Plume. Si Windows propose une suppression définitive, annule pour préserver les données. Pour revenir depuis la Corbeille Windows, restaure le dossier entier, puis rouvre la quarantaine.
+
+## Nettoyage et données locales
+
+Les fichiers temporaires sont filtrés au premier niveau par extension, par ancienneté et par date de dernier accès. Windows peut fournir des dates incomplètes. Ferme les navigateurs avant de déplacer leurs caches. Les listes de documents récents ciblent les raccourcis locaux `.lnk`.
+
+Le journal et la quarantaine se trouvent dans `%LOCALAPPDATA%\Plume-Data`. Les préférences et exclusions sont dans le profil WebView2. Les entrées de démarrage suspendues sont sous `HKCU\Software\Plume\Suspended`. Avant de cesser d’utiliser Plume, restaure les éléments et les démarrages à conserver.
+
+Les rapports CSV, texte et HTML peuvent révéler les programmes installés et des chemins personnels. Garde les rapports et sauvegardes `.reg` en lieu sûr.
+
+[Retour à l’accueil](../README.md)
