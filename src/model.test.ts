@@ -1,5 +1,5 @@
 import { it, expect } from "vitest"
-import { AppInfo, refine, formatSize, displayDate, manualReview } from "./model"
+import { AppInfo, refine, formatSize, displayDate, manualReview, selectRange } from "./model"
 const apps = [
   { name: "Éditeur 10", publisher: "Alpha", kind: "Store", version: "2", bytes: 1056 },
   { name: "Éditeur 2", publisher: "Alpha", kind: "MSI", version: "3", bytes: 9 },
@@ -10,7 +10,45 @@ it("recherche sur plusieurs champs, sans accents", () =>
     "Éditeur 2",
     "Éditeur 10",
   ]))
-it("sépare les paquets Store", () => expect(refine(apps, "", 2, "name", false)).toEqual([apps[0]]))
+it("cible un champ et accepte les champs facultatifs absents", () => {
+  const app = {
+    ...apps[2],
+    website: "exemple.org",
+    comments: "Édition familiale",
+    location: "C:\\Logiciels\\Beta",
+  }
+  const list = [...apps.slice(0, 2), app]
+  expect(refine(list, "alpha", 0, "name", false, "all", "name")).toEqual([])
+  expect(refine(list, "nord", 0, "name", false, "all", "publisher")).toEqual([app])
+  expect(refine(list, "edition", 0, "name", false, "all", "comments")).toEqual([app])
+  expect(refine(list, "exemple.org", 0, "name", false, "all", "website")).toEqual([app])
+  expect(refine(list, "logiciels", 0, "name", false, "all", "location")).toEqual([app])
+})
+it("sépare les paquets Store", () =>
+  expect(refine(apps, "", 2, "name", false)).toEqual([apps[0]]))
+it("combine l’état, la source et la recherche sans confondre protection et absence", () => {
+  const protectedApp = { ...apps[0], protected: true }
+  const missing = { ...apps[1], protected: true, missing: true }
+  const shared = { ...apps[2], shared: "Suite" }
+  const all = [protectedApp, missing, shared]
+  expect(refine(all, "", 0, "name", false, "protected")).toEqual([protectedApp])
+  expect(refine(all, "alpha", 1, "name", false, "missing")).toEqual([missing])
+  expect(refine(all, "alpha", 2, "name", false, "missing")).toEqual([])
+  expect(refine(all, "", 0, "name", false, "removable")).toEqual([shared])
+  expect(refine(all, "beta", 1, "name", false, "shared")).toEqual([shared])
+})
+it("étend et réduit la sélection dans les deux sens en ignorant les lignes protégées", () => {
+  const rows = ["a", "b", "c", "d", "e"].map((id) => ({
+    ...apps[2],
+    id,
+    protected: id === "b",
+  }))
+  expect(selectRange(rows, ["a", "e"], "a", "d")).toEqual(["a", "e", "c", "d"])
+  expect(selectRange(rows, ["d"], "d", "a")).toEqual(["d", "a", "c"])
+  expect(selectRange(rows, ["c", "d", "e"], "a", "d")).toEqual(["e"])
+  expect(selectRange(rows, ["d"], "d", "b")).toEqual(["d"])
+  expect(selectRange(rows, [], "filtered", "d")).toEqual(["d"])
+})
 it("réserve le retrait manuel aux programmes admissibles et aux entrées orphelines vérifiées", () => {
   const missing = { ...apps[2], protected: true, missing: true }
   expect(manualReview(apps[0])).toBe(false)

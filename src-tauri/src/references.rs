@@ -2,7 +2,7 @@
 //! its arguments, the value name or the spelling of a user's installation path.
 use crate::{
     cleanup::{allowed_name, envpath, Item},
-    inventory::{roots, App},
+    inventory::{compact, reference_path as absolute, roots, App, ReferenceTarget},
     native::{expand, local},
 };
 use std::path::PathBuf;
@@ -10,28 +10,13 @@ use winreg::{enums::*, RegKey, RegValue};
 
 const BASE: &str = r"Microsoft\Windows\CurrentVersion";
 const MAX_ENTRIES: usize = 512;
-
-fn absolute(s: &str) -> Option<PathBuf> {
-    let b = s.as_bytes();
-    if b.len() < 4
-        || !b[0].is_ascii_alphabetic()
-        || !s[1..].starts_with(":\\")
-        || s[3..].contains(['/', ':', '*', '?', '"', '<', '>', '|', '%'])
-        || s.chars().any(char::is_control)
-        || s[3..]
-            .split('\\')
-            .any(|p| p.is_empty() || p.ends_with(['.', ' ']))
-    {
-        return None;
-    }
-    Some(PathBuf::from(s.to_lowercase()))
-}
+const COMPAT: &str = r"Microsoft\Windows NT\CurrentVersion\AppCompatFlags";
 
 fn executable(raw: &str, app_path: bool) -> Option<PathBuf> {
-    let raw = raw.trim();
     if raw.contains(['\0', '\n', '\r']) {
         return None;
     }
+    let raw = raw.trim();
     let candidate = if let Some(quoted) = raw.strip_prefix('"') {
         let (file, tail) = quoted.split_once('"')?;
         if !tail.is_empty() && (app_path || !tail.starts_with([' ', '\t'])) {
@@ -52,49 +37,25 @@ fn executable(raw: &str, app_path: bool) -> Option<PathBuf> {
     (file.extension()?.eq_ignore_ascii_case("exe")).then_some(file)
 }
 
-fn compact(name: &str) -> String {
-    name.replace([' ', '-', '_'], "").to_lowercase()
-}
-
-struct Product {
-    folders: Vec<PathBuf>,
-    required_stem: Option<String>,
+enum Product {
+    Installed(ReferenceTarget),
+    Manual {
+        folders: Vec<PathBuf>,
+        required_stem: String,
+    },
 }
 
 impl Product {
     fn identify(a: &App) -> Option<Self> {
         let name = a.name.trim();
-        if !matches!(a.kind.as_str(), "EXE" | "MSI" | "") || !allowed_name(name) {
-            return None;
-        }
         if !a.location.is_empty() {
-            let folder = absolute(a.location.trim_end_matches('\\'))?;
-            let leaf = folder.file_name()?.to_str()?;
-            let shared = [
-                "USERPROFILE",
-                "APPDATA",
-                "LOCALAPPDATA",
-                "ProgramFiles",
-                "ProgramFiles(x86)",
-                "ProgramData",
-            ]
-            .into_iter()
-            .any(|key| absolute(&envpath(key).to_string_lossy()).as_ref() == Some(&folder));
-            if !local(&folder)
-                || shared
-                || absolute(&envpath("WINDIR").to_string_lossy())
-                    .is_some_and(|win| folder.starts_with(win))
-                || folder.components().count() < 4
-                || !allowed_name(leaf)
-                || compact(leaf) != compact(crate::scope::basic_name(name))
-                    && compact(leaf) != compact(name)
-            {
-                return None;
-            }
-            return Some(Self {
-                folders: vec![folder],
-                required_stem: None,
-            });
+            return ReferenceTarget::identify(a).map(Self::Installed);
+        }
+        if !a.shared.is_empty()
+            || !matches!(a.kind.as_str(), "EXE" | "MSI" | "")
+            || !allowed_name(name)
+        {
+            return None;
         }
         // Manual searches need an exact product directory AND a matching EXE stem.
         let stem = compact(name);
@@ -111,9 +72,9 @@ impl Product {
         .filter_map(|root| absolute(root.join(name).to_str()?))
         .filter(|root| local(root))
         .collect::<Vec<_>>();
-        (!folders.is_empty()).then_some(Self {
+        (!folders.is_empty()).then_some(Self::Manual {
             folders,
-            required_stem: Some(stem),
+            required_stem: stem,
         })
     }
 
@@ -121,14 +82,21 @@ impl Product {
         let Some(file) = executable(raw, app_path) else {
             return false;
         };
-        self.folders
-            .iter()
-            .any(|dir| file != *dir && file.starts_with(dir))
-            && self.required_stem.as_ref().is_none_or(|name| {
-                file.file_stem()
-                    .and_then(|x| x.to_str())
-                    .is_some_and(|s| compact(s) == *name)
-            })
+        match self {
+            Self::Installed(target) => target.matches(&file),
+            Self::Manual {
+                folders,
+                required_stem,
+            } => {
+                folders
+                    .iter()
+                    .any(|dir| file != *dir && file.starts_with(dir))
+                    && file
+                        .file_stem()
+                        .and_then(|x| x.to_str())
+                        .is_some_and(|s| compact(s) == *required_stem)
+            }
+        }
     }
 
     fn matches_value(&self, v: &RegValue, app_path: bool) -> bool {
@@ -158,6 +126,53 @@ impl Product {
             self.matches(raw, app_path)
         }
     }
+
+    fn compatibility_path(&self, name: &str) -> bool {
+        // A compatibility entry is named with the path, never a command line.
+        !name.contains('"') && name.trim() == name && self.matches(name, true)
+    }
+}
+
+fn compatibility_count(key: &RegKey, product: &Product) -> usize {
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::{
+        Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS},
+        System::Registry::RegEnumValueW,
+    };
+    let mut buffer = vec![0u16; 4096];
+    let mut count = 0;
+    for index in 0..MAX_ENTRIES {
+        if crate::cancelled() {
+            break;
+        }
+        let mut size = buffer.len() as u32;
+        // The size is in UTF-16 code units. Null data and type pointers keep
+        // compatibility settings out of memory, the report and the log.
+        let status = unsafe {
+            RegEnumValueW(
+                key.raw_handle(),
+                index as u32,
+                buffer.as_mut_ptr(),
+                &mut size,
+                null(),
+                null_mut(),
+                null_mut(),
+                null_mut(),
+            )
+        };
+        match status {
+            ERROR_MORE_DATA => continue,
+            ERROR_SUCCESS if (size as usize) < buffer.len() => {
+                if String::from_utf16(&buffer[..size as usize])
+                    .is_ok_and(|s| product.compatibility_path(&s))
+                {
+                    count += 1;
+                }
+            }
+            _ => break,
+        }
+    }
+    count
 }
 
 fn report(out: &mut Vec<Item>, path: String, kind: &str, count: usize) {
@@ -192,6 +207,27 @@ pub fn extend(out: &mut Vec<Item>, app: &App) {
             _ => r"HKLM\Software",
         };
         let flags = KEY_READ | view;
+        if tag != "HKLM32" {
+            for leaf in ["Layers", r"Compatibility Assistant\Persisted"] {
+                if crate::cancelled() {
+                    return;
+                }
+                if tag != "HKCU" && leaf != "Layers" {
+                    continue;
+                }
+                if let Ok(key) = root.open_subkey_with_flags(
+                    format!(r"Software\{COMPAT}\{leaf}"),
+                    KEY_QUERY_VALUE | view,
+                ) {
+                    report(
+                        out,
+                        format!(r"{prefix}\{COMPAT}\{leaf}"),
+                        "Compatibilité Windows",
+                        compatibility_count(&key, &product),
+                    );
+                }
+            }
+        }
         for (leaf, kind) in [
             ("Run", "Démarrage"),
             ("RunOnce", "Prochain démarrage"),
@@ -250,9 +286,63 @@ pub fn extend(out: &mut Vec<Item>, app: &App) {
 mod tests {
     use super::*;
     fn example(manual: bool) -> Product {
-        Product {
-            folders: vec![PathBuf::from(r"c:\program files\atlas studio")],
-            required_stem: manual.then(|| "atlasstudio".into()),
+        let folder = PathBuf::from(r"c:\program files\atlas studio");
+        if manual {
+            Product::Manual {
+                folders: vec![folder],
+                required_stem: "atlasstudio".into(),
+            }
+        } else {
+            Product::Installed(ReferenceTarget::Directory(folder))
+        }
+    }
+    #[test]
+    fn compatibility_requires_an_exe_path_and_never_reports_its_name() {
+        let p = example(false);
+        assert!(p.compatibility_path(r"C:\Program Files\Atlas Studio\Bin\Atlas.exe"));
+        for invalid in [
+            r"C:\Program Files\Atlas Studio Lite\Atlas.exe",
+            r"C:\Program Files\Atlas Studio\..\Other\Atlas.exe",
+            r"C:\Program Files\Atlas Studio\Atlas.dll",
+            r#""C:\Program Files\Atlas Studio\Atlas.exe" /open"#,
+            r"C:\Other.exe C:\Program Files\Atlas Studio\Atlas.exe",
+            r"\\Server\Atlas Studio\Atlas.exe",
+        ] {
+            assert!(!p.compatibility_path(invalid));
+        }
+        let mut rows = vec![];
+        let path = format!(r"HKCU\Software\{COMPAT}\Layers");
+        report(&mut rows, path.clone(), "Compatibilité Windows", 2);
+        assert_eq!(rows[0].path, path);
+        assert!(!rows[0].movable);
+        assert!(!serde_json::to_string(&rows).unwrap().contains("Atlas"));
+    }
+    #[test]
+    fn app_paths_and_run_require_the_correlated_exe() {
+        let p = Product::identify(&crate::inventory::code_fixture()).unwrap();
+        let value = |s: &str| RegValue {
+            vtype: REG_SZ,
+            bytes: s
+                .encode_utf16()
+                .chain([0])
+                .flat_map(u16::to_le_bytes)
+                .collect(),
+        };
+        let exe = r"C:\Programs\Microsoft VS Code\CODE.EXE";
+        assert!(p.matches_value(&value(exe), true));
+        let command = value(&format!(r#""{exe}" --start"#));
+        assert!(p.matches_value(&command, false));
+        assert!(!p.matches_value(&command, true));
+        assert!(!p.matches_value(&value(exe), false));
+        for other in [
+            r"C:\Programs\Microsoft VS Code\helper.exe",
+            r"C:\Programs\Microsoft VS Code\bin\Code.exe",
+            r"C:\Programs\Microsoft VS Code Beta\Code.exe",
+            r"C:\Other\Code.exe",
+        ] {
+            assert!(!p.matches_value(&value(other), true));
+            let misleading = value(&format!(r#""{other}" "{exe}""#));
+            assert!(!p.matches_value(&misleading, false));
         }
     }
     #[test]

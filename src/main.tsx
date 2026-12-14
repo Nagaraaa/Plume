@@ -29,6 +29,8 @@ import {
   Trash2,
   Check,
   Columns3,
+  ChevronDown,
+  ListFilter,
   Monitor,
   Clock3,
   LoaderCircle,
@@ -48,6 +50,9 @@ import {
 } from "lucide-react"
 import {
   AppInfo,
+  AppStatus,
+  SearchField,
+  searchFields,
   Finding,
   Launch,
   Log,
@@ -59,6 +64,8 @@ import {
   labels,
   manualReview,
   refine,
+  selectRange,
+  statusLabels,
   normalize,
 } from "./model"
 import { Btn, Empty, CheckBox, Switch, toggle, Logo, Dialog, SearchBox } from "./components"
@@ -156,7 +163,11 @@ function App() {
     [group, setGroup] = useState(0)
   const [exclusionInput, setExclusionInput] = useState("")
   const nextPath = exclusionPath(exclusionInput)
-  const [problemOnly, setProblemOnly] = useState(false)
+  const [statusFilter, filterStatus] = useState<AppStatus>("all")
+  const [field, setField] = useState<SearchField>("all")
+  const anchor = useRef("")
+  const contextOrigin = useRef<HTMLButtonElement | null>(null)
+  const contextMenu = useRef<HTMLDivElement>(null)
   const [context, setContext] = useState<{ app: AppInfo; x: number; y: number } | null>(null)
   const cancelScan = () => invoke("cancel_scan").catch((e) => notify(String(e)))
   const [sort, setSort] = useState<Column>("name"),
@@ -189,14 +200,34 @@ function App() {
   const shown = useMemo(
     () =>
       refine(
-        catalog.filter((x) => (!match || match.ids.includes(x.id)) && (!problemOnly || x.missing)),
+        match ? catalog.filter((x) => match.ids.includes(x.id)) : catalog,
         term,
         group,
         sort,
         reverse,
+        statusFilter,
+        field,
       ),
-    [catalog, match, term, group, sort, reverse, problemOnly],
+    [catalog, match, term, group, sort, reverse, statusFilter, field],
   )
+  function checkApp(id: string, shift: boolean) {
+    const start = shift ? anchor.current : ""
+    if (!start) anchor.current = id
+    setBatch((prev) => selectRange(shown, prev, start, id))
+  }
+  function openContext(app: AppInfo, origin: HTMLButtonElement, x: number, y: number) {
+    if (busy) return
+    contextOrigin.current = origin
+    pop("")
+    setContext({
+      app,
+      x: Math.min(Math.max(8, x), innerWidth - 278),
+      y: Math.min(Math.max(8, y), innerHeight - 275),
+    })
+  }
+  useEffect(() => {
+    if (context) contextMenu.current?.querySelector("button")?.focus({ preventScroll: true })
+  }, [context])
   const active = shown.find((x) => x.id === selected)
   const columns = (Object.keys(labels) as Column[]).filter(
     (k) => pref.columns[k] && (!active || ["name", "bytes"].includes(k)),
@@ -346,7 +377,11 @@ function App() {
   }, [toast])
   useEffect(() => {
     if (list.current) list.current.scrollTop = 0
-  }, [term, group, sort, reverse, match])
+  }, [term, group, sort, reverse, match, statusFilter, field])
+  useEffect(() => {
+    anchor.current = ""
+    setContext(null)
+  }, [shown, page])
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (e.key === "F5") {
@@ -364,6 +399,7 @@ function App() {
       }
       if (e.key === "Escape" && context) {
         setContext(null)
+        contextOrigin.current?.focus({ preventScroll: true })
         return
       }
       if (e.key === "Escape" && busy === "Analyse en cours") {
@@ -383,6 +419,7 @@ function App() {
         !(e.target instanceof HTMLInputElement)
       ) {
         e.preventDefault()
+        anchor.current = ""
         setBatch(shown.filter((a) => !a.protected).map((a) => a.id))
         return
       }
@@ -415,10 +452,14 @@ function App() {
       setCount(0)
     }
     await work("Identification", async () => {
-      const v = await invoke<{ path: string; ids: string[] } | null>("identify", { file, pointer })
+      const v = await invoke<{ path: string; ids: string[] } | null>("identify", {
+        file,
+        pointer,
+      })
       if (!v) return
       go(0)
-      setProblemOnly(false)
+      filterStatus("all")
+      setField("all")
       setMatch(v)
       setGroup(0)
       search("")
@@ -506,10 +547,15 @@ function App() {
       setBusy(index + 1 + " / " + items.length + " · " + a.name)
       setCanStop(index + 1 < items.length)
       try {
-        const { gone, restart } = await invoke<{ gone: boolean; restart: boolean }>("uninstall", {
-          id: a.id,
-        })
-        const message = gone ? "Entrée retirée de Windows." : "Toujours répertoriée dans Windows."
+        const { gone, restart } = await invoke<{ gone: boolean; restart: boolean }>(
+          "uninstall",
+          {
+            id: a.id,
+          },
+        )
+        const message = gone
+          ? "Entrée retirée de Windows."
+          : "Toujours répertoriée dans Windows."
         report.push(a.name + " — " + message + (restart ? " Redémarrage demandé." : ""))
         if (gone && !restart) removed.push(a)
         interrupted = restart || !gone || stopAfterCurrent.current
@@ -614,7 +660,8 @@ function App() {
     }
   }
   function resetTerms() {
-    setProblemOnly(false)
+    filterStatus("all")
+    setField("all")
     setMatch(null)
     search("")
     setGroup(0)
@@ -668,7 +715,11 @@ function App() {
         </div>
       </aside>
       <main inert={!!busy || countdown > 0}>
-        <div className="caption" data-tauri-drag-region onDoubleClick={() => win.toggleMaximize()}>
+        <div
+          className="caption"
+          data-tauri-drag-region
+          onDoubleClick={() => win.toggleMaximize()}
+        >
           <button
             aria-pressed={pin}
             title={pin ? "Détacher la fenêtre" : "Toujours au premier plan"}
@@ -731,7 +782,11 @@ function App() {
                   )}
                 </select>
               )}
-              <Btn title="Réanalyser · F5" icon={RefreshCw} action={() => loadScan(currentScan)} />
+              <Btn
+                title="Réanalyser · F5"
+                icon={RefreshCw}
+                action={() => loadScan(currentScan)}
+              />
             </div>
           )}
           {page === 0 && (
@@ -811,13 +866,42 @@ function App() {
                   setBatch([])
                   select("")
                 }}
-                hint="Rechercher une application"
+                hint={field === "all" ? "Rechercher une application" : "Rechercher"}
+                leading={menu(
+                  "field",
+                  <button
+                    className="searchField"
+                    title="Champ de recherche"
+                    aria-label="Champ de recherche"
+                    aria-expanded={popup === "field"}
+                  >
+                    {field === "all" ? <Search /> : searchFields[field]}
+                    <ChevronDown />
+                  </button>,
+                  (Object.keys(searchFields) as SearchField[]).map((key) => (
+                    <button
+                      key={key}
+                      aria-pressed={field === key}
+                      onClick={(event) => {
+                        setField(key)
+                        setBatch([])
+                        select("")
+                        pop("")
+                        event.currentTarget.closest(".search")?.querySelector("input")?.focus()
+                      }}
+                    >
+                      <Check style={{ opacity: field === key ? 1 : 0 }} />
+                      {searchFields[key]}
+                    </button>
+                  )),
+                )}
               />
               <i />
               <div className="seg">
                 {["Toutes", "Classiques", "Microsoft Store"].map((n, i) => (
                   <button
                     key={i}
+                    aria-pressed={group === i}
                     className={group === i ? "on" : ""}
                     onClick={() => {
                       setGroup(i)
@@ -830,6 +914,25 @@ function App() {
                   </button>
                 ))}
               </div>
+              {menu(
+                "status",
+                <Btn title="Filtrer par état" icon={ListFilter} action={() => {}} />,
+                (Object.keys(statusLabels) as AppStatus[]).map((state) => (
+                  <button
+                    key={state}
+                    aria-pressed={statusFilter === state}
+                    onClick={() => {
+                      filterStatus(state)
+                      setBatch([])
+                      select("")
+                      pop("")
+                    }}
+                  >
+                    <Check style={{ opacity: statusFilter === state ? 1 : 0 }} />
+                    {statusLabels[state]}
+                  </button>
+                )),
+              )}
               <Btn
                 title={pref.layout === "grid" ? "Vue liste" : "Vue mosaïque"}
                 icon={pref.layout === "grid" ? List : Grid2X2}
@@ -851,18 +954,6 @@ function App() {
                     </button>
                   ))}
                   <hr />
-                  <button
-                    onClick={() => {
-                      setProblemOnly(!problemOnly)
-                      setGroup(0)
-                      setBatch([])
-                      select("")
-                      pop("")
-                    }}
-                  >
-                    <Check style={{ opacity: problemOnly ? 1 : 0 }} />
-                    Désinstalleur absent
-                  </button>
                   <button onClick={() => settings({ dense: !pref.dense })}>
                     <Check style={{ opacity: pref.dense ? 1 : 0 }} />
                     Vue compacte
@@ -870,12 +961,20 @@ function App() {
                 </>,
               )}
             </div>
-            {problemOnly && (
+            {statusFilter !== "all" && (
               <div className="strip row">
-                <TriangleAlert />
-                Désinstalleur absent
+                <ListFilter />
+                {statusLabels[statusFilter]}
                 <i />
-                <Btn label="Tout afficher" action={resetTerms} style="flat" />
+                <Btn
+                  title="Retirer le filtre"
+                  icon={X}
+                  action={() => {
+                    filterStatus("all")
+                    setBatch([])
+                  }}
+                  style="flat tiny"
+                />
               </div>
             )}
             {match && (
@@ -908,7 +1007,10 @@ function App() {
                   <CheckBox
                     label="Sélectionner les applications désinstallables"
                     checked={chooseAll}
-                    set={() => setBatch(chooseAll ? [] : available.map((x) => x.id))}
+                    set={() => {
+                      anchor.current = ""
+                      setBatch(chooseAll ? [] : available.map((x) => x.id))
+                    }}
                   />
                   {columns.map((k) => (
                     <button
@@ -938,28 +1040,32 @@ function App() {
                     shown.map((a) => (
                       <div
                         onContextMenu={(e) => {
-                          if (busy) return
                           e.preventDefault()
-                          pop("")
-                          setContext({
-                            app: a,
-                            x: Math.min(Math.max(8, e.clientX), innerWidth - 278),
-                            y: Math.min(Math.max(8, e.clientY), innerHeight - 275),
-                          })
+                          const origin =
+                            e.currentTarget.querySelector<HTMLButtonElement>(".entryHit")
+                          if (origin) openContext(a, origin, e.clientX, e.clientY)
                         }}
                         key={a.id}
                         style={rowsStyle}
                         className={
                           "grid entry " +
-                          (active?.id === a.id ? "selected" : batch.includes(a.id) ? "checked" : "")
+                          (active?.id === a.id
+                            ? "selected"
+                            : batch.includes(a.id)
+                              ? "checked"
+                              : "")
                         }
-                        onClick={() => select(active?.id === a.id ? "" : a.id)}
+                        onClick={(e) => {
+                          if (e.shiftKey) {
+                            if (!a.protected) checkApp(a.id, true)
+                          } else select(active?.id === a.id ? "" : a.id)
+                        }}
                       >
                         {!a.protected ? (
                           <CheckBox
                             checked={batch.includes(a.id)}
                             label={"Sélectionner " + a.name}
-                            set={() => setBatch(toggle(batch, a.id))}
+                            set={(shift) => checkApp(a.id, shift)}
                           />
                         ) : (
                           <span
@@ -979,10 +1085,20 @@ function App() {
                                   title={a.name}
                                   aria-pressed={a.id === active?.id}
                                   aria-label={"Détails de " + a.name}
+                                  aria-haspopup="menu"
                                   onKeyDown={(e) => {
+                                    if (
+                                      (e.key === "F10" && e.shiftKey) ||
+                                      e.key === "ContextMenu"
+                                    ) {
+                                      e.preventDefault()
+                                      const rect = e.currentTarget.getBoundingClientRect()
+                                      openContext(a, e.currentTarget, rect.left, rect.bottom)
+                                      return
+                                    }
                                     if (e.key === " " && !a.protected) {
                                       e.preventDefault()
-                                      if (!e.repeat) setBatch(toggle(batch, a.id))
+                                      if (!e.repeat) checkApp(a.id, e.shiftKey)
                                     }
                                     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return
                                     e.preventDefault()
@@ -1005,7 +1121,8 @@ function App() {
                                     a.publisher.toLowerCase() !== a.name.toLowerCase()
                                       ? a.publisher
                                       : a.version ||
-                                        (pref.layout === "grid" && (!a.bytes || a.kind === "Store")
+                                        (pref.layout === "grid" &&
+                                        (!a.bytes || a.kind === "Store")
                                           ? ""
                                           : a.kind)}
                                   </small>
@@ -1013,7 +1130,11 @@ function App() {
                               </div>
                             </div>
                           ) : (
-                            <span key={k} title={String(a[k] || "")} className={"ellipsis " + k}>
+                            <span
+                              key={k}
+                              title={String(a[k] || "")}
+                              className={"ellipsis " + k}
+                            >
                               {k === "bytes"
                                 ? formatSize(a.bytes)
                                 : k === "when"
@@ -1040,7 +1161,13 @@ function App() {
                 <div className="row status">
                   {chosen.length ? (
                     <>
-                      <button className="link" onClick={() => setBatch([])}>
+                      <button
+                        className="link"
+                        onClick={() => {
+                          anchor.current = ""
+                          setBatch([])
+                        }}
+                      >
                         {chosen.length} sélectionnée{chosen.length > 1 ? "s" : ""} <X />
                       </button>
                       <i />
@@ -1080,7 +1207,11 @@ function App() {
             <div className="filters row">
               <SearchBox term={filter} set={setFilter} hint="Rechercher au démarrage" />
               <i />
-              <Btn label="Paramètres Windows" icon={ExternalLink} action={() => tool("startup")} />
+              <Btn
+                label="Paramètres Windows"
+                icon={ExternalLink}
+                action={() => tool("startup")}
+              />
             </div>
             <div className="generic scroll">
               {starts
@@ -1101,6 +1232,14 @@ function App() {
                       <span className="note">
                         {a.parked ? "Suspendu" : "Désactivé dans Windows"}
                       </span>
+                    )}
+                    {a.command && (
+                      <Btn
+                        title="Copier la commande"
+                        icon={Copy}
+                        style="flat tiny"
+                        action={() => copy(a.command)}
+                      />
                     )}
                     {a.writable ? (
                       <Switch
@@ -1294,7 +1433,28 @@ function App() {
         )}
       </main>
       {context && (
-        <div className="menu contextMenu" style={{ left: context.x, top: context.y }} role="menu">
+        <div
+          ref={contextMenu}
+          className="menu contextMenu"
+          style={{ left: context.x, top: context.y }}
+          role="menu"
+          aria-label={context.app.name}
+          onKeyDown={(e) => {
+            if (e.key === "Tab") {
+              setContext(null)
+              contextOrigin.current?.focus({ preventScroll: true })
+              return
+            }
+            if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return
+            e.preventDefault()
+            const items = Array.from(e.currentTarget.querySelectorAll("button"))
+            const delta = e.key === "ArrowUp" ? -1 : 1
+            const next =
+              (items.indexOf(e.target as HTMLButtonElement) + delta + items.length) %
+              items.length
+            items[e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : next].focus()
+          }}
+        >
           <button role="menuitem" onClick={() => select(context.app.id)}>
             <AppWindow />
             Afficher les détails
@@ -1348,7 +1508,7 @@ function App() {
           <div className="row aboutPlume">
             <img src={mark} width="44" alt="" />
             <div>
-              <b>Plume 0.4.1</b>
+              <b>Plume 0.5.0</b>
               <small>Windows x64 · MIT</small>
             </div>
           </div>

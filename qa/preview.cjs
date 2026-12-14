@@ -57,6 +57,8 @@ fs.mkdirSync(out, { recursive: true })
       ].map((name, i) => ({
         name,
         id: "app" + i,
+        website: i === 3 ? "agenda.example.org" : "",
+        comments: i === 3 ? "Édition familiale" : "",
         kind: i % 4 === 2 ? "Store" : i % 3 ? "EXE" : "MSI",
         publisher: [
           "Atlas Labs",
@@ -71,11 +73,14 @@ fs.mkdirSync(out, { recursive: true })
           "Iris",
         ][i % 10],
         version: [2, 1, 3, 1, 12, 4, 6, 6, 8, 7][i % 10] + "." + i + ".0",
-        location: "C:\\Program Files\\" + name,
+        location: "C:\\Program Files\\" + (i === 3 || i === 4 ? "Cobalt Suite" : name),
+        shared: i === 3 ? "Dune Browser" : i === 4 ? "Cobalt Agenda" : undefined,
         scope: "PC",
         when: "2026-" + String(11 - (i % 10)).padStart(2, "0") + "-0" + (1 + (i % 8)),
         bytes: i === 6 ? 0 : [326, 65, 1120, 13, 342, 112, 0, 2302, 331, 88][i % 10] * 1048576,
-        protected: i === 5,
+        protected: i === 5 || i === 23,
+        missing: i === 23,
+        canHide: i === 23,
         repairable: i === 0,
         icon: "",
         key: "HKLM\\Software\\Demo\\" + name,
@@ -138,6 +143,13 @@ fs.mkdirSync(out, { recursive: true })
         icons[apps[i].id] = "data:image/svg+xml;base64," + btoa(img)
       }
       window.calls = []
+      Object.defineProperty(navigator, "clipboard", {
+        value: {
+          writeText: async (value) => {
+            window.copied = value
+          },
+        },
+      })
       let saved = []
       window.__TAURI_INTERNALS__ = {
         metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
@@ -202,7 +214,10 @@ fs.mkdirSync(out, { recursive: true })
                 id: "shared" + i,
                 movable: i === 0, // A contradictory flag must never enable a shared value.
                 path:
-                  "HKCU\\Software\\Classes\\.ext" + i + "\\OpenWithProgids → StudioPlume.ext" + i,
+                  "HKCU\\Software\\Classes\\.ext" +
+                  i +
+                  "\\OpenWithProgids → StudioPlume.ext" +
+                  i,
                 category: "Valeur de registre",
                 note: "Association partagée · lecture seule",
               })),
@@ -317,6 +332,63 @@ fs.mkdirSync(out, { recursive: true })
     await btn("Détails de Atlas Studio").click({ button: "right" })
     await p.getByRole("menuitem", { name: "Afficher les détails" }).click()
     await btn("Fermer les détails").click()
+    const atlas = btn("Détails de Atlas Studio")
+    await atlas.focus()
+    await p.keyboard.press("Shift+F10")
+    await p.getByRole("menu", { name: "Atlas Studio" }).waitFor()
+    await p.keyboard.press("ArrowUp")
+    assert(
+      await p
+        .getByRole("menuitem", { name: "Désinstaller…" })
+        .evaluate((b) => b === document.activeElement),
+    )
+    await p.keyboard.press("Escape")
+    assert(await atlas.evaluate((b) => b === document.activeElement))
+    await p.keyboard.press("Shift+F10")
+    await p.keyboard.press("End")
+    await p.keyboard.press("Enter")
+    await btn("Annuler").click()
+    assert(!(await p.evaluate(() => window.calls.some((c) => c.cmd === "uninstall"))))
+    const selectApp = (name) =>
+      p.getByRole("checkbox", { name: "Sélectionner " + name, exact: true })
+    await selectApp("Dune Browser").click()
+    await selectApp("Flux Video Editor").click({ modifiers: ["Shift"] })
+    assert(await selectApp("Fjord").isChecked())
+    assert.equal(await p.getByRole("checkbox", { checked: true }).count(), 3)
+    await btn("3 sélectionnées").click()
+    await btn("Filtrer par état").click()
+    await btn("Protégées").click()
+    assert.equal(await p.locator(".entry").count(), 1)
+    await btn("Détails de Éditeur Pixel").focus()
+    await p.keyboard.press("Control+a")
+    assert.equal(await p.getByRole("checkbox", { checked: true }).count(), 0)
+    await btn("Filtrer par état").click()
+    await btn("Désinstalleur absent").click()
+    assert.equal(await p.locator(".entry").count(), 1)
+    await btn("Filtrer par état").click()
+    await btn("Dossier partagé").click()
+    assert.equal(await p.locator(".entry").count(), 2)
+    await btn("Détails de Cobalt Agenda").click()
+    await p.getByText("Dossier partagé avec Dune Browser").waitFor()
+    await check()
+    await snap("partage")
+    await btn("Fermer les détails").click()
+    await btn("Retirer le filtre").click()
+    await btn("Champ de recherche").click()
+    await btn("Site web").click()
+    await p.keyboard.type("agenda.example.org")
+    assert.equal(await p.locator(".entry").count(), 1)
+    await btn("Détails de Cobalt Agenda").click()
+    await p.locator(".inspector summary").click()
+    await p.getByText("Édition familiale").waitFor()
+    await check()
+    await btn("Fermer les détails").click()
+    await btn("Effacer").click()
+    await btn("Champ de recherche").click()
+    await btn("Tous les champs").click()
+    await btn("Détails de Boreal Notes").click({ modifiers: ["Shift"] })
+    assert.equal(await p.getByRole("checkbox", { checked: true }).count(), 1)
+    await btn("1 sélectionnée").click()
     await btn("Vue mosaïque").click()
     await check()
     await snap("mosaique")
@@ -339,7 +411,11 @@ fs.mkdirSync(out, { recursive: true })
     await btn("Continuer").click()
     await p.getByText("Aucune désinstallation lancée.").waitFor()
     assert.equal(await p.evaluate(() => window.calls.some((x) => x.cmd === "uninstall")), false)
-    await p.getByRole("dialog").getByRole("button", { name: "Fermer", exact: true }).last().click()
+    await p
+      .getByRole("dialog")
+      .getByRole("button", { name: "Fermer", exact: true })
+      .last()
+      .click()
     await btn("Désinstaller").click()
     await btn("Annuler").click()
     await btn("Rechercher les résidus").click()
@@ -413,7 +489,8 @@ fs.mkdirSync(out, { recursive: true })
     await p.keyboard.press("F5")
     await p.waitForFunction(
       () =>
-        window.calls.filter((x) => x.cmd === "scan" && x.opt.target === "choice-exe").length === 2,
+        window.calls.filter((x) => x.cmd === "scan" && x.opt.target === "choice-exe").length ===
+        2,
     )
     await btn("Retour").click()
     await btn("Choisir un dossier").click()
@@ -434,7 +511,10 @@ fs.mkdirSync(out, { recursive: true })
     await btn("Registre").click()
     assert.equal(await sharedValues.evaluate((el) => el.open), true)
     assert.equal(await sharedValues.getByRole("button").count(), 40)
-    assert.equal(await sharedValues.getByRole("button", { name: "Copier le chemin" }).count(), 40)
+    assert.equal(
+      await sharedValues.getByRole("button", { name: "Copier le chemin" }).count(),
+      40,
+    )
     assert.equal(await p.getByRole("checkbox").count(), 0)
     assert.equal(await btn("Sauvegarder la clé en .reg").count(), 1)
     assert.equal(await btn("Afficher dans l’Explorateur").count(), 0)
@@ -451,7 +531,9 @@ fs.mkdirSync(out, { recursive: true })
     const requests = await p.evaluate(() =>
       window.calls.filter((x) => x.cmd === "scan").map((x) => x.opt),
     )
-    assert(requests.some((r) => r.days === 90 && r.types.length === 5 && !r.types.includes("bak")))
+    assert(
+      requests.some((r) => r.days === 90 && r.types.length === 5 && !r.types.includes("bak")),
+    )
     assert(requests.some((r) => r.query === "StudioPlume" && r.mode === "force" && !r.target))
     assert(requests.filter((r) => r.target === "choice-exe").every((r) => r.mode === "deep"))
     for (const source of ["browsers", "office", "recent"])
@@ -528,6 +610,14 @@ fs.mkdirSync(out, { recursive: true })
     ]) {
       await btn(n).click()
       await p.waitForTimeout(170)
+      if (n === "Démarrage") {
+        await btn("Copier la commande").click()
+        assert.equal(
+          await p.evaluate(() => window.copied),
+          "C:\\Program Files\\Boreal Notes\\boreal.exe",
+        )
+        await p.locator(".toast").click()
+      }
       await audit(n)
       await check()
     }

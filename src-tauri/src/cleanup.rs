@@ -8,6 +8,8 @@ use std::{
     time::SystemTime,
 };
 use winreg::{enums::*, RegKey, HKEY};
+#[path = "publisher.rs"]
+mod publisher;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Item {
@@ -301,6 +303,9 @@ pub fn leftovers(a: &App, manual: bool, deep: bool) -> Res<Vec<Item>> {
     }
     let mut names = vec![exact.to_owned()];
     if !manual {
+        if deep {
+            publisher::extend(&mut out, a);
+        }
         let short = exact.split(" (").next().unwrap_or(exact).trim();
         if short != exact && short.len() >= 4 {
             names.push(short.to_owned())
@@ -318,6 +323,10 @@ pub fn leftovers(a: &App, manual: bool, deep: bool) -> Res<Vec<Item>> {
         let loc = Path::new(&a.location);
         if local(loc)
             && loc.components().count() >= 3
+            && !out.iter().any(|row| {
+                row.path
+                    .eq_ignore_ascii_case(a.location.trim_end_matches('\\'))
+            })
             && loc.is_dir()
             && !loc.starts_with(envpath("WINDIR"))
         {

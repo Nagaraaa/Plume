@@ -54,7 +54,8 @@ $p.ExitCode
 | --- | --- |
 | Catalogue et vérification après désinstallation | [inventory.rs](src-tauri/src/inventory.rs), [presence.rs](src-tauri/src/presence.rs), [store.ps1](src-tauri/src/store.ps1) |
 | Limites des recherches et copies temporaires | [scope.rs](src-tauri/src/scope.rs), [manual.rs](src-tauri/src/manual.rs), [trace.rs](src-tauri/src/trace.rs) |
-| Références en lecture seule | [references.rs](src-tauri/src/references.rs), [shortcuts.rs](src-tauri/src/shortcuts.rs), [associations.rs](src-tauri/src/associations.rs) |
+| Références en lecture seule | [references.rs](src-tauri/src/references.rs), [shortcuts.rs](src-tauri/src/shortcuts.rs), [associations.rs](src-tauri/src/associations.rs), [publisher.rs](src-tauri/src/publisher.rs) |
+| Dossiers d’installation partagés | [shared.rs](src-tauri/src/shared.rs) |
 | Quarantaine et registre | [cleanup.rs](src-tauri/src/cleanup.rs), [fingerprint.rs](src-tauri/src/fingerprint.rs), [registry.rs](src-tauri/src/registry.rs) |
 | Parcours et règles de l’interface | [main.tsx](src/main.tsx), [model.ts](src/model.ts), [Findings.tsx](src/Findings.tsx) |
 

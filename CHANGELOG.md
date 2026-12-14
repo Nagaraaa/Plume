@@ -1,5 +1,12 @@
 # Historique
 
+## 0.5.0 · 14 décembre 2026
+
+- La loupe permet de chercher par nom, éditeur, version, emplacement, site ou commentaire. Un filtre distinct isole les désinstalleurs manquants, les logiciels protégés, les logiciels désinstallables et les installations partagées.
+- **Maj + clic** étend la sélection. **Maj + F10** ouvre le menu de la ligne. Dans **Démarrage**, la commande peut être copiée.
+- La fiche indique les autres logiciels qui utilisent le même dossier. Plume revérifie les inscriptions après confirmation et bloque la mise en quarantaine des données ambiguës.
+- L’analyse approfondie reconnaît certaines abréviations, les chemins éditeur/produit et des références de compatibilité Windows. Ces nouveaux indices restent en lecture seule.
+
 ## 0.4.1 · 14 décembre 2026
 
 - Les libellés sont plus courts. Le bouclier indique les éléments en lecture seule. La version et la licence se trouvent dans **Réglages** → **À propos**.

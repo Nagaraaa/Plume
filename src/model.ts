@@ -2,8 +2,11 @@ export type AppInfo = {
   id: string
   name: string
   publisher: string
+  website?: string
+  comments?: string
   version: string
   location: string
+  shared?: string
   family: string
   protected: boolean
   missing?: boolean
@@ -18,7 +21,9 @@ export type AppInfo = {
   icon: string
 }
 export function manualReview(a: AppInfo) {
-  return a.kind !== "Store" && (!a.protected || (a.kind === "EXE" && !!a.missing && !!a.canHide))
+  return (
+    a.kind !== "Store" && (!a.protected || (a.kind === "EXE" && !!a.missing && !!a.canHide))
+  )
 }
 export type Finding = {
   digest?: string
@@ -100,18 +105,77 @@ export const labels: Record<Column, string> = {
   when: "Installation",
   bytes: "Taille",
 }
+export const statusLabels = {
+  all: "Tous les états",
+  removable: "Désinstallables",
+  missing: "Désinstalleur absent",
+  protected: "Protégées",
+  shared: "Dossier partagé",
+}
+export type AppStatus = keyof typeof statusLabels
+export const searchFields = {
+  all: "Tous les champs",
+  name: "Nom",
+  publisher: "Éditeur",
+  version: "Version",
+  location: "Emplacement",
+  website: "Site web",
+  comments: "Commentaire",
+}
+export type SearchField = keyof typeof searchFields
+
+export function selectRange(rows: AppInfo[], checked: string[], anchor: string, end: string) {
+  const start = rows.findIndex((a) => a.id === anchor)
+  const stop = rows.findIndex((a) => a.id === end)
+  if (stop < 0 || rows[stop].protected) return checked
+  const selected = new Set(checked)
+  const valid = start >= 0 && !rows[start].protected
+  const add = valid ? selected.has(anchor) : !selected.has(end)
+  const from = valid ? Math.min(start, stop) : stop
+  const to = valid ? Math.max(start, stop) : stop
+  for (const app of rows.slice(from, to + 1)) {
+    if (app.protected) continue
+    if (add) selected.add(app.id)
+    else selected.delete(app.id)
+  }
+  return Array.from(selected)
+}
+
 export function refine(
   items: AppInfo[],
   term: string,
   group: number,
   sort: Column,
   reverse: boolean,
+  status: AppStatus = "all",
+  field: SearchField = "all",
 ) {
   const words = normalize(term).trim().split(/\s+/)
   return items
     .filter((a) => group === 0 || (group === 2) === (a.kind === "Store"))
     .filter((a) => {
-      const hay = normalize([a.name, a.publisher, a.version, a.kind].join(" "))
+      switch (status) {
+        case "removable":
+          return !a.protected
+        case "missing":
+          return a.missing
+        case "protected":
+          return a.protected && !a.missing
+        case "shared":
+          return !!a.shared
+        default:
+          return true
+      }
+    })
+    .filter((a) => {
+      if (!words[0]) return true
+      const hay = normalize(
+        field === "all"
+          ? [a.name, a.publisher, a.version, a.kind, a.location, a.website, a.comments].join(
+              " ",
+            )
+          : a[field] || "",
+      )
       return words.every((w) => hay.includes(w))
     })
     .sort((a, b) => {

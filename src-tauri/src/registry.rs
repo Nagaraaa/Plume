@@ -7,39 +7,38 @@ use crate::{
 };
 use std::io::ErrorKind;
 use winreg::{enums::*, RegKey};
+pub(crate) fn allowed_part(x: &str) -> bool {
+    let lc = x.to_lowercase();
+    allowed_name(x)
+        && x.trim() == x
+        && !lc.starts_with("plume-")
+        && !matches!(
+            lc.as_str(),
+            "classes"
+                | "clients"
+                | "registeredapplications"
+                | "environment"
+                | "wow6432node"
+                | "policies"
+                | "systemcertificates"
+                | "policymanager"
+                | "shell"
+                | "autorun"
+                | "run"
+                | "runonce"
+                | "odbc"
+                | "cryptography"
+                | "passwords"
+                | "vpn"
+                | "security"
+                | "identities"
+                | "microsoftedge"
+        )
+}
 fn relative(path: &str) -> Option<(&str, &str)> {
     let rel = path.strip_prefix("HKCU\\Software\\")?;
     let parts = rel.split('\\').collect::<Vec<_>>();
-    if parts.len() > 2
-        || parts.iter().any(|x| {
-            let lc = x.to_lowercase();
-            !allowed_name(x)
-                || x.trim() != *x
-                || lc.starts_with("plume-")
-                || matches!(
-                    lc.as_str(),
-                    "classes"
-                        | "clients"
-                        | "registeredapplications"
-                        | "environment"
-                        | "wow6432node"
-                        | "policies"
-                        | "systemcertificates"
-                        | "policymanager"
-                        | "shell"
-                        | "autorun"
-                        | "run"
-                        | "runonce"
-                        | "odbc"
-                        | "cryptography"
-                        | "passwords"
-                        | "vpn"
-                        | "security"
-                        | "identities"
-                        | "microsoftedge"
-                )
-        })
-    {
+    if parts.len() > 2 || parts.iter().any(|x| !allowed_part(x)) {
         return None;
     }
     path.strip_prefix("HKCU\\")?.rsplit_once('\\')

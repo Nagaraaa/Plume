@@ -60,7 +60,7 @@ export function CheckBox({
   label,
 }: {
   checked: boolean
-  set: () => void
+  set: (shift: boolean) => void
   label: string
 }) {
   return (
@@ -72,7 +72,7 @@ export function CheckBox({
       className="check"
       onClick={(e) => {
         e.stopPropagation()
-        set()
+        set(e.shiftKey)
       }}
     >
       {checked && <Check />}
@@ -178,14 +178,16 @@ export function SearchBox({
   term,
   set,
   hint,
+  leading,
 }: {
   term: string
   set: (v: string) => void
   hint: string
+  leading?: ReactNode
 }) {
   return (
     <div className="search">
-      <Search />
+      {leading ?? <Search />}
       <input
         autoComplete="off"
         type="text"

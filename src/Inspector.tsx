@@ -89,7 +89,11 @@ export function Inspector({
               disabled={!!running}
               onClick={() => perform("inspect_install")}
             >
-              {running === "inspect_install" ? <LoaderCircle className="spin" /> : <HardDrive />}
+              {running === "inspect_install" ? (
+                <LoaderCircle className="spin" />
+              ) : (
+                <HardDrive />
+              )}
               Mesurer
             </button>
           ) : (
@@ -112,6 +116,7 @@ export function Inspector({
               action={() => copy(a.location)}
             />
           </div>
+          {a.shared && <div className="sharedFolder">Dossier partagé avec {a.shared}</div>}
         </div>
       )}
       {a.missing && (
@@ -122,6 +127,8 @@ export function Inspector({
       )}
       <details>
         <summary>Détails techniques</summary>
+        {a.website && <Detail label="Site web" value={a.website} copy={copy} />}
+        {a.comments && <Detail label="Commentaire" value={a.comments} />}
         <Detail
           label={a.family ? "Famille du paquet" : "Registre"}
           value={a.family || a.key}

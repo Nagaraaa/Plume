@@ -1,9 +1,8 @@
 //! Read local LinkInfo records as data. Never resolve a shortcut or open its target.
 use crate::{
-    cleanup::{allowed_name, envpath, Item},
-    inventory::App,
+    cleanup::{envpath, Item},
+    inventory::{reference_path as absolute, App, ReferenceTarget},
     native::local,
-    scope::basic_name,
 };
 use std::{
     fs,
@@ -38,21 +37,6 @@ fn field(data: &[u8], wide: bool) -> Option<String> {
     bytes
         .is_ascii()
         .then(|| String::from_utf8_lossy(bytes).into_owned())
-}
-
-fn absolute(s: &str) -> Option<PathBuf> {
-    let bytes = s.as_bytes();
-    if !bytes.first()?.is_ascii_alphabetic()
-        || bytes.get(1..3)? != b":\\"
-        || s[3..].contains([':', '/', '"', '*', '?', '<', '>', '|'])
-        || s.chars().any(char::is_control)
-        || s[3..]
-            .split('\\')
-            .any(|p| p.is_empty() || p.ends_with(['.', ' ']))
-    {
-        return None;
-    }
-    Some(PathBuf::from(s.to_lowercase()))
 }
 
 fn target(data: &[u8]) -> Option<PathBuf> {
@@ -104,53 +88,6 @@ fn target(data: &[u8]) -> Option<PathBuf> {
         .then_some(path)
 }
 
-struct Identity {
-    directory: Option<PathBuf>,
-    executable: Option<PathBuf>,
-}
-
-impl Identity {
-    fn new(app: &App) -> Self {
-        let compact = |s: &str| s.replace([' ', '-', '_'], "").to_lowercase();
-        let name = basic_name(app.name.trim());
-        let product = compact(name);
-        let dedicated = |s: &str| allowed_name(name) && allowed_name(s) && compact(s) == product;
-        let directory = absolute(app.location.trim_end_matches('\\')).filter(|dir| {
-            local(dir)
-                && dir.components().count() >= 4
-                && dir
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .is_some_and(dedicated)
-        });
-        let icon = app
-            .icon
-            .rsplit_once(',')
-            .filter(|(_, idx)| idx.trim().parse::<i32>().is_ok())
-            .map_or(app.icon.as_str(), |(path, _)| path);
-        let executable = absolute(icon.trim().trim_matches('"')).filter(|p| {
-            local(p)
-                && p.extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
-                && p.file_stem()
-                    .and_then(|s| s.to_str())
-                    .is_some_and(dedicated)
-        });
-        Self {
-            directory,
-            executable,
-        }
-    }
-
-    fn matches(&self, path: &Path) -> bool {
-        self.executable.as_deref() == Some(path)
-            || self
-                .directory
-                .as_ref()
-                .is_some_and(|dir| path.starts_with(dir))
-    }
-}
-
 fn safe(m: &fs::Metadata) -> bool {
     // No junctions, offline content, recall-on-open or recall-on-data-access.
     m.file_attributes()
@@ -192,15 +129,14 @@ fn read_target(path: &Path) -> Option<PathBuf> {
 }
 
 pub fn extend(out: &mut Vec<Item>, app: &App) {
-    let identity = Identity::new(app);
     // A name alone is not proof of ownership, even if a scan limit is reached.
     for it in out.iter_mut().filter(|it| it.category == CATEGORY) {
         it.movable = false;
         it.note = "Cible non vérifiée · lecture seule".into();
     }
-    if identity.directory.is_none() && identity.executable.is_none() {
+    let Some(identity) = ReferenceTarget::for_shortcut(app) else {
         return;
-    }
+    };
     let menu = r"Microsoft\Windows\Start Menu\Programs";
     let mut pending = vec![
         (envpath("APPDATA").join(menu), 5),
@@ -326,14 +262,59 @@ mod tests {
     }
 
     #[test]
-    fn target_boundaries() {
-        let id = Identity {
-            directory: absolute(r"C:\Programs\Demo"),
-            executable: absolute(r"C:\Other\Demo.exe"),
+    fn missing_install_location_requires_a_declared_full_name_icon() {
+        let mut app = App {
+            name: "Discord".into(),
+            kind: "EXE".into(),
+            icon: r#""C:\Programs\Discord\app-1.0.0\Discord.exe",0"#.into(),
+            ..App::default()
         };
+        assert!(ReferenceTarget::identify(&app).is_none());
+        let id = ReferenceTarget::for_shortcut(&app).unwrap();
+        let matches = |s| id.matches(&target(&fixture(s, true)).unwrap());
+        assert!(matches(r"C:\Programs\Discord\app-1.0.0\DISCORD.EXE"));
+        assert!(!matches(r"C:\Programs\Discord\app-2.0.0\Discord.exe"));
+        assert!(!matches(r"C:\Programs\Discord\app-1.0.0\helper.exe"));
+        assert!(!matches(r"C:\Other\Discord\app-1.0.0\Discord.exe"));
+        for icon in [
+            r"C:\Windows\Discord\Discord.exe",
+            r"C:\Programs\Other\Discord.exe",
+            r"C:\Programs\Discord\app-next\Discord.exe",
+            r"C:\Programs\Discord\helper.exe",
+            r"C:\Programs\Discord\Discord.exe --argument",
+        ] {
+            app.icon = icon.into();
+            assert!(ReferenceTarget::for_shortcut(&app).is_none());
+        }
+        app.icon = r"C:\Programs\Discord\Discord.exe,0".into();
+        assert!(matches!(
+            ReferenceTarget::for_shortcut(&app),
+            Some(ReferenceTarget::Exact(_))
+        ));
+        app.inferred_metadata = true;
+        assert!(ReferenceTarget::for_shortcut(&app).is_none());
+        app.inferred_metadata = false;
+        app.name = "Discord (Beta)".into();
+        assert!(ReferenceTarget::for_shortcut(&app).is_none());
+    }
+
+    #[test]
+    fn abbreviated_installation_matches_only_the_icon_target() {
+        let id = ReferenceTarget::for_shortcut(&crate::inventory::code_fixture()).unwrap();
+        let matches = |s| id.matches(&target(&fixture(s, true)).unwrap());
+        assert!(matches(r"C:\Programs\Microsoft VS Code\CODE.EXE"));
+        assert!(!matches(r"C:\Programs\Microsoft VS Code\helper.exe"));
+        assert!(!matches(r"C:\Programs\Microsoft VS Code\bin\Code.exe"));
+        assert!(!matches(r"C:\Programs\Other Code\Code.exe"));
+    }
+
+    #[test]
+    fn target_boundaries() {
+        let id = ReferenceTarget::Directory(absolute(r"C:\Programs\Demo").unwrap());
+        let exact = ReferenceTarget::Exact(absolute(r"C:\Other\Demo.exe").unwrap());
         assert!(id.matches(&absolute(r"C:\PROGRAMS\DEMO\bin\tool.exe").unwrap()));
-        assert!(id.matches(&absolute(r"C:\Other\Demo.exe").unwrap()));
+        assert!(exact.matches(&absolute(r"C:\Other\Demo.exe").unwrap()));
         assert!(!id.matches(&absolute(r"C:\Programs\Demo Beta\tool.exe").unwrap()));
-        assert!(!id.matches(&absolute(r"C:\Other\tool.exe").unwrap()));
+        assert!(!exact.matches(&absolute(r"C:\Other\tool.exe").unwrap()));
     }
 }

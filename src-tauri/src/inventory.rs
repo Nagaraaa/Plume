@@ -1,6 +1,10 @@
 use crate::{native::*, Res};
 use serde::{Deserialize, Serialize};
-use std::{os::windows::process::CommandExt, path::Path, process::Command};
+use std::{
+    os::windows::process::CommandExt,
+    path::{Path, PathBuf},
+    process::Command,
+};
 use winreg::{enums::*, RegKey, HKEY};
 #[path = "presence.rs"]
 mod presence;
@@ -12,8 +16,16 @@ pub struct App {
     pub id: String,
     pub name: String,
     pub publisher: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub website: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub comments: String,
     pub version: String,
     pub location: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub shared: String,
+    #[serde(skip)]
+    pub inferred_metadata: bool,
     pub family: String,
     pub protected: bool,
     pub missing: bool,
@@ -50,11 +62,287 @@ impl App {
         parse(&self.uninstall)
     }
 }
+
+/// Lexical comparisons only, including after the executable has been removed.
+pub(crate) fn reference_path(s: &str) -> Option<PathBuf> {
+    let b = s.as_bytes();
+    if b.len() < 4
+        || !b[0].is_ascii_alphabetic()
+        || !s[1..].starts_with(":\\")
+        || s[3..].contains(['/', ':', '*', '?', '"', '<', '>', '|', '%'])
+        || s.chars().any(char::is_control)
+        || s[3..]
+            .split('\\')
+            .any(|p| p.is_empty() || p.ends_with(['.', ' ']))
+    {
+        return None;
+    }
+    Some(PathBuf::from(s.to_lowercase()))
+}
+
+fn unquote(s: &str) -> Option<&str> {
+    let s = match s.strip_prefix('"') {
+        Some(rest) => rest.strip_suffix('"')?,
+        None => s,
+    };
+    (!s.contains('"')).then_some(s)
+}
+
+fn install_path(raw: &str) -> String {
+    let path = expand(raw.trim_matches('"'));
+    if path.contains('/') && unquote(raw).is_some() {
+        let normalized = path.replace('/', "\\");
+        // Only accept conventional absolute drive paths, never UNC or traversal.
+        if reference_path(normalized.strip_suffix('\\').unwrap_or(&normalized)).is_some() {
+            return normalized;
+        }
+    }
+    path
+}
+
+pub(crate) fn compact(name: &str) -> String {
+    name.replace([' ', '-', '_'], "").to_lowercase()
+}
+
+/// Evidence for read-only reports. Never used to authorize moving a file.
+pub(crate) enum ReferenceTarget {
+    Directory(PathBuf),
+    Exact(PathBuf),
+}
+
+impl ReferenceTarget {
+    pub(crate) fn for_shortcut(app: &App) -> Option<Self> {
+        if !app.location.is_empty() {
+            return Self::identify(app);
+        }
+        // Some installers only publish DisplayIcon. Do not infer a directory or
+        // use an uninstall command in place of the declared application binary.
+        if app.inferred_metadata
+            || !app.shared.is_empty()
+            || !matches!(app.kind.as_str(), "EXE" | "MSI")
+        {
+            return None;
+        }
+        let exe = Self::icon_executable(&app.icon)?;
+        let stem = exe.file_stem()?.to_str()?;
+        let folder = exe.parent()?;
+        let leaf = folder.file_name()?.to_str()?;
+        if stem != app.name.trim().to_lowercase() || !Self::dedicated(folder, leaf) {
+            return None;
+        }
+        // Allow a versioned child (Discord\app-1.0.0\Discord.exe).
+        let versioned = leaf.strip_prefix("app-").is_some_and(|version| {
+            version.contains('.')
+                && version
+                    .split('.')
+                    .all(|part| !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit()))
+        });
+        if leaf != stem && !(versioned && folder.parent()?.file_name()? == stem) {
+            return None;
+        }
+        Some(Self::Exact(exe))
+    }
+
+    pub(crate) fn identify(app: &App) -> Option<Self> {
+        let name = app.name.trim();
+        if !matches!(app.kind.as_str(), "EXE" | "MSI" | "")
+            || !app.shared.is_empty()
+            || !crate::cleanup::allowed_name(name)
+        {
+            return None;
+        }
+        let folder = reference_path(app.location.trim_end_matches('\\'))?;
+        let leaf = folder.file_name()?.to_str()?;
+        if !Self::dedicated(&folder, leaf) {
+            return None;
+        }
+        let product = crate::scope::basic_name(name);
+        if compact(leaf) == compact(product) || compact(leaf) == compact(name) {
+            return Some(Self::Directory(folder));
+        }
+
+        // A shortened folder name does not authorize matching its other binaries.
+        if app.inferred_metadata {
+            return None;
+        }
+        let exe = Self::icon_executable(&app.icon)?;
+        let stem = exe.file_stem()?.to_str()?;
+        if exe.parent()? != folder || !Self::abbreviation(&product.to_lowercase(), leaf, stem) {
+            return None;
+        }
+        Some(Self::Exact(exe))
+    }
+
+    // Every word must be accounted for. "VS" can stand for "Visual Studio",
+    // while "Photo Editor" and "Video Editor" must remain distinct.
+    fn abbreviation(product: &str, leaf: &str, stem: &str) -> bool {
+        let mut title = product.split([' ', '-', '_']).filter(|s| !s.is_empty());
+        let mut dir = leaf.split([' ', '-', '_']).filter(|s| !s.is_empty());
+        if title.next_back() != Some(stem) || dir.next_back() != Some(stem) {
+            return false;
+        }
+        for token in dir {
+            let Some(word) = title.next() else {
+                return false;
+            };
+            if token == word {
+                continue;
+            }
+            let mut initials = token.chars();
+            if !token.chars().all(char::is_alphabetic)
+                || initials.next() != word.chars().next()
+                || initials.as_str().is_empty()
+                || !initials.all(|ch| title.next().is_some_and(|s| s.starts_with(ch)))
+            {
+                return false;
+            }
+        }
+        title.next().is_none()
+    }
+
+    fn dedicated(folder: &Path, leaf: &str) -> bool {
+        use crate::cleanup::{allowed_name, envpath};
+        let root = |key| reference_path(&envpath(key).to_string_lossy());
+        if !local(folder)
+            || folder.components().count() < 4
+            || !allowed_name(leaf)
+            || matches!(
+                leaf,
+                "bin" | "tools" | "program files (x86)" | "apps" | "application"
+            )
+            || [
+                "USERPROFILE",
+                "APPDATA",
+                "LOCALAPPDATA",
+                "ProgramFiles",
+                "ProgramFiles(x86)",
+            ]
+            .into_iter()
+            .filter_map(root)
+            .any(|p| p == folder)
+            || [
+                "WINDIR",
+                "SystemRoot",
+                "ProgramData",
+                "PUBLIC",
+                "TEMP",
+                "TMP",
+                "CommonProgramFiles",
+                "CommonProgramFiles(x86)",
+            ]
+            .into_iter()
+            .filter_map(root)
+            .any(|p| folder.starts_with(p))
+        {
+            return false;
+        }
+        !folder.iter().any(|part| {
+            matches!(
+                part.to_str(),
+                Some(
+                    "windows"
+                        | "system32"
+                        | "syswow64"
+                        | "windowsapps"
+                        | "shared"
+                        | "common"
+                        | "common files"
+                        | "programdata"
+                        | "public"
+                        | "temp"
+                )
+            )
+        })
+    }
+
+    fn icon_executable(raw: &str) -> Option<PathBuf> {
+        if raw.chars().any(char::is_control) {
+            return None;
+        }
+        let icon = match raw.rsplit_once(',') {
+            Some((path, index)) => {
+                index.trim().parse::<i32>().ok()?;
+                path
+            }
+            None => raw,
+        };
+        let exe = reference_path(unquote(icon.trim())?)?;
+        let stem = exe.file_stem()?.to_str()?;
+        if exe.extension()? != "exe"
+            || !crate::cleanup::allowed_name(stem)
+            || stem.chars().count() < 4
+            || !stem.chars().all(char::is_alphanumeric)
+            || stem.starts_with("unins")
+            || matches!(
+                stem,
+                "setup"
+                    | "launcher"
+                    | "update"
+                    | "updater"
+                    | "install"
+                    | "helper"
+                    | "start"
+                    | "application"
+                    | "service"
+                    | "program"
+                    | "main"
+                    | "tool"
+                    | "tools"
+                    | "runtime"
+                    | "explorer"
+                    | "powershell"
+                    | "rundll32"
+                    | "msiexec"
+            )
+        {
+            return None;
+        }
+        Some(exe)
+    }
+
+    pub(crate) fn matches(&self, path: &Path) -> bool {
+        match self {
+            Self::Directory(dir) => path != dir && path.starts_with(dir),
+            Self::Exact(exe) => path == exe,
+        }
+    }
+}
+
 pub fn value(k: &RegKey, name: &str) -> String {
     k.get_value::<String, _>(name)
         .unwrap_or_default()
         .trim()
         .to_string()
+}
+// Only display the domain, never open URLs or fetch favicons.
+fn website(raw: &str) -> Option<String> {
+    let url = tauri::Url::parse(raw).ok()?;
+    if !matches!(url.scheme(), "https" | "http")
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return None;
+    }
+    let domain = url.domain()?;
+    (domain.len() <= 253 && domain.contains('.')).then(|| domain.to_owned())
+}
+
+#[test]
+fn metadata_shows_only_a_web_domain() {
+    assert_eq!(
+        website("https://docs.example.org/page?key=hidden#ref").as_deref(),
+        Some("docs.example.org")
+    );
+    for bad in [
+        "file:///C:/Example",
+        "https://a:b@example.org",
+        "https://localhost/",
+        "https://127.0.0.1",
+        "shell:appsFolder",
+        "",
+    ] {
+        assert!(website(bad).is_none());
+    }
 }
 fn flag(k: &RegKey, name: &str) -> bool {
     k.get_value::<u32, _>(name).unwrap_or_default() == 1
@@ -98,7 +386,9 @@ pub fn desktop() -> Vec<App> {
                 .map(|d| d.to_string())
                 .unwrap_or_default();
             let mut icon = expand(&value(&key, "DisplayIcon"));
-            let mut location = expand(value(&key, "InstallLocation").trim_matches('"'));
+            let install_location = value(&key, "InstallLocation");
+            let mut location = install_path(&install_location);
+            let declared_icon = !icon.is_empty();
             let plan = parse(&raw);
             let missing=plan.as_ref().is_ok_and(|(file,_)|matches!(std::fs::metadata(file),Err(e) if e.kind()==std::io::ErrorKind::NotFound));
             let repairable = !flag(&key, "NoRepair")
@@ -126,6 +416,11 @@ pub fn desktop() -> Vec<App> {
             if !local(Path::new(&location)) {
                 location.clear()
             }
+            // A genuinely absent location permits an icon-only shortcut match.
+            // Rejected or inferred paths and fallback icons do not.
+            let inferred_metadata = !declared_icon
+                || unquote(&install_location).is_none()
+                || install_location.is_empty() != location.is_empty();
             let kind = if flag(&key, "WindowsInstaller") || raw.to_lowercase().contains("msiexec") {
                 "MSI"
             } else {
@@ -135,8 +430,17 @@ pub fn desktop() -> Vec<App> {
                 id: format!("{tag}:{id}"),
                 name,
                 publisher: value(&key, "Publisher"),
+                website: website(&value(&key, "URLInfoAbout"))
+                    .or_else(|| website(&value(&key, "HelpLink")))
+                    .unwrap_or_default(),
+                comments: value(&key, "Comments")
+                    .chars()
+                    .filter(|ch| !ch.is_control())
+                    .take(256)
+                    .collect(),
                 version: value(&key, "DisplayVersion"),
                 location,
+                inferred_metadata,
                 kind: kind.into(),
                 scope: scope.into(),
                 when,
@@ -310,8 +614,125 @@ pub fn launch(app: &App) -> Res<Outcome> {
     Ok(Outcome::Completed)
 }
 #[cfg(test)]
+pub(crate) fn code_fixture() -> App {
+    App {
+        name: "Microsoft Visual Studio Code (User)".into(),
+        kind: "EXE".into(),
+        location: r"C:\Programs\Microsoft VS Code\".into(),
+        icon: r#""C:\Programs\Microsoft VS Code\Code.exe",0"#.into(),
+        ..App::default()
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn abbreviated_names_account_for_all_words() {
+        let identify = |name: &str, leaf: &str| {
+            ReferenceTarget::identify(&App {
+                name: name.into(),
+                location: format!(r"C:\Programs\{leaf}"),
+                icon: format!(r"C:\Programs\{leaf}\Editor.exe,0"),
+                ..code_fixture()
+            })
+        };
+        assert!(matches!(
+            identify("Acme Video Studio Editor", "Acme VS Editor"),
+            Some(ReferenceTarget::Exact(_))
+        ));
+        for (name, leaf) in [
+            ("Acme Video Editor", "Acme Photo Editor"),
+            ("Acme Video Editor", "Acme V Editor"),
+            ("Acme Video Editor", "Editor"),
+            ("Acme Video Studio Editor", "Acme SV Editor"),
+            ("Acme Video Studio Pro Editor", "Acme VS Editor"),
+            ("Acme Video Studio Editor", "Acme VS Pro Editor"),
+        ] {
+            assert!(identify(name, leaf).is_none());
+        }
+    }
+
+    #[test]
+    fn conventional_install_location_accepts_forward_slashes() {
+        let app = App {
+            location: install_path(r#""C:/Programs/Microsoft VS Code/""#),
+            ..code_fixture()
+        };
+        assert_eq!(app.location, code_fixture().location);
+        assert!(matches!(
+            ReferenceTarget::identify(&app),
+            Some(ReferenceTarget::Exact(_))
+        ));
+        for path in [
+            "//server/share/App",
+            "C:/Programs/../Other",
+            "C:/Programs/App:stream",
+            "C:relative/path",
+        ] {
+            assert!(!local(Path::new(&install_path(path))));
+        }
+    }
+
+    #[test]
+    fn icon_requires_independent_unambiguous_metadata() {
+        for icon in [
+            r"C:\Programs\Microsoft VS Code\Code.exe,0",
+            r#""C:\Programs\Microsoft VS Code\Code.exe", -42"#,
+        ] {
+            let app = App {
+                icon: icon.into(),
+                ..code_fixture()
+            };
+            assert!(matches!(
+                ReferenceTarget::identify(&app),
+                Some(ReferenceTarget::Exact(_))
+            ));
+        }
+        for icon in [
+            r"C:\Other\Microsoft VS Code\Code.exe",
+            r"C:\Programs\Microsoft VS Code\bin\Code.exe",
+            r"C:\Programs\Microsoft VS Code\..\Code.exe",
+            r"C:\Programs\Microsoft VS Code\Code.dll,0",
+            r"C:\Programs\Microsoft VS Code\Code.exe,0 --extra",
+            r#""C:\Programs\Microsoft VS Code\Code.exe" --extra"#,
+            r#""C:\Programs\Microsoft VS Code\Code.exe,0"#,
+            r"C:\Programs\Microsoft VS Code\Barcode.exe",
+            r"C:\Programs\Microsoft VS Code\helper.exe",
+        ] {
+            let app = App {
+                icon: icon.into(),
+                ..code_fixture()
+            };
+            assert!(ReferenceTarget::identify(&app).is_none());
+        }
+        for location in [
+            r"C:\Windows\Microsoft VS Code",
+            r"C:\Program Files\Common Files\Microsoft VS Code",
+            r"C:\Users\Public\Microsoft VS Code",
+            r"C:\Programs\Other Code",
+            r"C:\Programs\Shared",
+            r"\\server\Programs\Microsoft VS Code",
+        ] {
+            let app = App {
+                location: location.into(),
+                icon: format!(r"{location}\Code.exe,0"),
+                ..code_fixture()
+            };
+            assert!(ReferenceTarget::identify(&app).is_none());
+        }
+        let inferred = App {
+            inferred_metadata: true,
+            ..code_fixture()
+        };
+        assert!(ReferenceTarget::identify(&inferred).is_none());
+        let shared = App {
+            shared: "Other product".into(),
+            ..code_fixture()
+        };
+        assert!(ReferenceTarget::identify(&shared).is_none());
+    }
+
     #[test]
     fn msi_arguments() {
         let g = "{12345678-ABCD-E012-9012-1234567890AB}";

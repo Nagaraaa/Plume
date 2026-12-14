@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="#compiler-sur-windows"><strong>Compiler Plume 0.4.1</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases">Versions publiées</a> · <a href="docs/guide.md">Guide</a>
+  <a href="#compiler-sur-windows"><strong>Compiler Plume 0.5.0</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases">Versions publiées</a> · <a href="docs/guide.md">Guide</a>
 </p>
 
 ![Liste des applications et fiche d’Atlas Studio avec sa taille déclarée et la mesure du dossier](docs/images/detail.png)
@@ -26,14 +26,16 @@ Extrais le ZIP portable dans un dossier ou [compile Plume](#compiler-sur-windows
 3. Choisis **Rechercher les résidus** pour examiner les chemins sans déplacer de fichier.
 
 > [!IMPORTANT]
-> **Préversion 0.4.1 non signée.** Utilise un environnement de test pour les désinstallations. La quarantaine peut restaurer les éléments que Plume a déplacés. Elle ne peut pas annuler les actions du désinstalleur de l’éditeur.
+> **Préversion 0.5.0 non signée.** Utilise un environnement de test pour les désinstallations. La quarantaine peut restaurer les éléments que Plume a déplacés. Elle ne peut pas annuler les actions du désinstalleur de l’éditeur.
+
+La loupe permet de cibler un champ. Le filtre **Dossier partagé** regroupe les applications qui utilisent le même emplacement. Plume affiche les autres logiciels concernés dans la fiche et protège les résidus ambigus.
 
 ## Que faire des résidus ?
 
 | Mode | Usage |
 | --- | --- |
 | **Recherche ciblée** | Repérer les dossiers et clés de registre au nom de l’application. |
-| **Recherche approfondie** | Examiner les associations, les chemins d’exécutables, le démarrage et les cibles de raccourcis. Retrouver certaines copies temporaires du désinstalleur par SHA-256. |
+| **Recherche approfondie** | Examiner les associations, les chemins éditeur/produit, les raccourcis et les références de démarrage et de compatibilité. Retrouver certaines copies temporaires du désinstalleur par SHA-256. |
 | **Retrait manuel** | Choisir un dossier ou un EXE, puis vérifier les dossiers de programme et les entrées orphelines. Les fichiers d’une application protégée restent en lecture seule. |
 
 Dans cet exemple, **Déplaçables** isole le dossier du programme. Les deux associations restent en lecture seule. La touche <kbd>F5</kbd> relance l’analyse sans relancer le désinstalleur.

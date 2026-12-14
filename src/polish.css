@@ -91,6 +91,26 @@ nav button,
   flex-shrink: 1;
   background: transparent;
 }
+.filters .search input {
+  min-width: 0;
+}
+.filters .search .menu {
+  left: -12px;
+  right: auto;
+  top: calc(100% + 10px);
+}
+.searchField {
+  height: 30px;
+  gap: 4px;
+  color: var(--secondary);
+  font-size: 12px;
+}
+.searchField:hover, .searchField[aria-expanded=true] {
+  color: var(--focus);
+}
+.searchField svg:last-child {
+  width: 12px;
+}
 .seg {
   background: var(--bar);
   border-color: var(--border);
@@ -415,6 +435,13 @@ select:focus-visible {
 .cleanLine:hover,
 .toolSearch:hover {
   background: var(--hover);
+}
+.sharedFolder {
+  color: var(--secondary);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  margin-top: 6px;
 }
 .caution {
   display: flex;

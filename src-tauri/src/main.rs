@@ -12,6 +12,7 @@ mod references;
 mod registry;
 mod reports;
 mod scope;
+mod shared;
 mod shortcuts;
 mod startup;
 mod trace;
@@ -106,11 +107,14 @@ fn operation() -> Res<std::sync::MutexGuard<'static, ()>> {
 }
 #[tauri::command]
 async fn inventory_list(store: bool) -> Res<Vec<App>> {
-    let apps = if store {
+    let mut apps = if store {
         inventory::store()?
     } else {
         inventory::desktop()
     };
+    if !store {
+        shared::annotate(&mut apps);
+    }
     let mut m = APPS.lock().unwrap();
     m.retain(|_, a| (a.kind == "Store") != store);
     for a in &apps {
@@ -185,9 +189,10 @@ async fn uninstall(id: String) -> Res<Value> {
     } else {
         inventory::desktop()
     };
-    let fresh = current
-        .into_iter()
+    let mut fresh = current
+        .iter()
         .find(|a| a.id == id)
+        .cloned()
         .ok_or("Application introuvable. Actualisez la liste.")?;
     if item.uninstall != fresh.uninstall
         || item.name != fresh.name
@@ -198,8 +203,17 @@ async fn uninstall(id: String) -> Res<Value> {
         return Err("L’application a changé. Actualisez la liste.".into());
     }
     let (exe, args) = fresh.plan()?;
+    fresh.shared = shared::peers(&fresh, &current);
+    let warning = if fresh.shared.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "Dossier partagé avec {}. Ces applications peuvent être affectées.\n\n",
+            fresh.shared
+        )
+    };
     let question = format!(
-        "Désinstaller « {} » ?\n\n{} {}\n\nPlume ne pourra pas restaurer les données supprimées par le désinstalleur.",
+        "Désinstaller « {} » ?\n\n{} {}\n\n{warning}Plume ne pourra pas restaurer les données supprimées par le désinstalleur.",
         fresh.name, exe, args
     );
     if !actions::confirm("Plume · Désinstallation", &question) {
@@ -272,7 +286,7 @@ async fn scan(
         crate::scope::browse(&source)?
     } else if id.is_some() || query.is_some() {
         let manual = id.is_none();
-        let a = match id {
+        let mut a = match id {
             Some(key) => app(&key).or_else(|_| {
                 REMOVED
                     .lock()
@@ -290,6 +304,8 @@ async fn scan(
                 ..App::default()
             },
         };
+        let current = inventory::desktop();
+        a.shared = shared::peers(&a, &current);
         let mut out = cleanup::leftovers(&a, manual, level != "standard")?;
         crate::scope::extend(&mut out, &a, level);
         if target.is_some() {
@@ -307,7 +323,6 @@ async fn scan(
                 .unwrap()
                 .get(&a.id)
                 .is_some_and(|r| r.app.name == a.name && r.app.version == a.version);
-        let current = inventory::desktop();
         let fresh = current.iter().find(|b| b.id == a.id);
         let other = current.iter().filter(|b| b.id != a.id).collect::<Vec<_>>();
         scope::protect_shared(&mut out, &other);
@@ -329,6 +344,7 @@ async fn scan(
             }
         }
         scope::protect_registration(&mut out, &a, fresh);
+        shared::protect(&mut out, &a);
         // The orphan flag is separately verified against the live HKCU entry.
         if level == "force" && !manual && fresh.is_some_and(|b| b.can_hide) {
             registry::include_orphan(&mut out, &a);
@@ -496,6 +512,7 @@ async fn change_files(ids: Vec<String>, restore: bool, recycle: Option<bool>) ->
             if source.was_registered != current.iter().any(|a| a.id == source.app.id) {
                 return Err("L’installation a changé. Relancez l’analyse.".into());
             }
+            shared::recheck(&chosen, &source.app, &current)?;
             scope::recheck(&chosen, &source.app, &current)?;
         }
     }
@@ -667,7 +684,28 @@ mod tests {
     #[test]
     #[ignore = "Reads installed apps, startup items and temporary files on a live Windows profile"]
     fn live_readonly() {
-        let apps = crate::inventory::desktop();
+        let mut apps = crate::inventory::desktop();
+        crate::shared::annotate(&mut apps);
+        for item in &apps {
+            assert!(item.shared == crate::shared::peers(item, &apps));
+        }
+        let mut inspected = 0;
+        for item in apps
+            .iter()
+            .filter(|a| crate::inventory::ReferenceTarget::identify(a).is_some())
+            .take(3)
+        {
+            let mut rows = vec![];
+            crate::references::extend(&mut rows, item);
+            assert!(rows
+                .iter()
+                .all(|r| !r.movable && r.category == "Valeur de registre"));
+            inspected += 1;
+        }
+        println!(
+            "Shared={} read-only reference scans={inspected}",
+            apps.iter().filter(|a| !a.shared.is_empty()).count()
+        );
         let count = apps.iter().filter_map(crate::native::app_icon).count();
         let store = crate::inventory::store().expect("Windows Store");
         let store_icons = store.iter().filter_map(crate::native::app_icon).count();
