@@ -5,80 +5,81 @@
 <h1 align="center">Plume</h1>
 
 <p align="center">
-  <strong>Désinstalle une application Windows et choisis ce que tu gardes.</strong><br>
-  Windows x64 · Interface en français · <a href="LICENSE">MIT</a> · <a href="README.en.md">English</a>
+  <strong>Uninstall Windows apps and choose what to keep.</strong><br>
+  Windows x64 · French interface · <a href="LICENSE">MIT</a> · <a href="README.fr.md">Français</a>
 </p>
 
 <p align="center">
-  <a href="#compiler-sur-windows"><strong>Compiler Plume 0.6.0</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases">Versions publiées</a> · <a href="docs/guide.md">Guide</a>
+  <a href="#build-on-windows"><strong>Build Plume 0.6.0</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases">Releases</a> · <a href="docs/guide.md">User guide (FR)</a>
 </p>
 
-![Liste des applications et fiche d’Atlas Studio avec sa taille déclarée et la mesure du dossier](docs/images/detail.png)
+![Plume showing installed applications and comparing reported size with folder size](docs/images/detail.png)
 
-Quand tu retires une application, ses réglages et ses caches peuvent rester sur le disque. Plume lance le désinstalleur de l’éditeur et vérifie que Windows a retiré l’entrée. Tu peux ensuite examiner les traces, garder tes réglages pour une réinstallation ou déplacer les éléments sélectionnés en quarantaine.
+Plume is an open-source uninstaller for Windows. It runs the app’s own uninstaller, checks that Windows no longer lists the app, then lets you review leftover files and registry keys. You can keep your settings for a future reinstall, exclude a folder or move selected items to quarantine.
 
-## Premier essai
+## First run
 
-Extrais le ZIP portable dans un dossier ou [compile Plume](#compiler-sur-windows).
+Extract the portable ZIP or [build Plume from source](#build-on-windows).
 
-1. Lance `Plume.exe` avec ton compte habituel. WebView2 et Windows PowerShell 5.1 sont requis.
-2. Appuie sur <kbd>Ctrl</kbd> + <kbd>F</kbd> et ouvre la fiche d’une application.
-3. Choisis **Rechercher les résidus** pour examiner les chemins sans déplacer de fichier.
+1. Run `Plume.exe` with your usual Windows account. You’ll need WebView2 and Windows PowerShell 5.1.
+2. Press <kbd>Ctrl</kbd> + <kbd>F</kbd> to find an app and open its details.
+3. Select **Rechercher les résidus** (Scan for leftovers) to review files and registry keys without moving anything.
 
 > [!IMPORTANT]
-> **Préversion 0.6.0 non signée.** Utilise un environnement de test pour les désinstallations. La quarantaine peut restaurer les éléments que Plume a déplacés. Elle ne peut pas annuler les actions du désinstalleur de l’éditeur.
+> **Unsigned preview 0.6.0.** Use a test environment for uninstalls. Quarantine can restore items moved by Plume. It cannot undo changes made by a publisher’s uninstaller. Quarantined files still occupy disk space.
 
-La loupe permet de cibler un champ. Le filtre **Dossier partagé** regroupe les applications qui utilisent le même emplacement. Plume affiche les autres logiciels concernés dans la fiche et protège les résidus ambigus.
+Use the magnifying glass to search a particular field. The **Dossier partagé** filter shows apps that share an installation folder. Plume identifies the other programs in the details panel and prevents quarantining ambiguous data.
 
-## Suivre une installation
+## Track an installation
 
-Dans **Suivi**, choisis **Démarrer le suivi** avant de lancer toi-même l’installateur. Garde Plume ouvert, puis clique sur **Comparer** une fois l’installation terminée.
+Open **Suivi** (Tracking) and select **Démarrer le suivi** (Start tracking) before running the installer. Keep Plume open. Once the installation finishes, select **Comparer** (Compare) to see what changed.
 
-![Suivi d’installation avec les changements relevés entre les deux mesures](docs/images/suivi.png)
+![Installation report showing changes between two snapshots](docs/images/suivi.png)
 
-Après la désinstallation, **Vérifier les ajouts** indique quels chemins sont encore présents, absents ou impossibles à vérifier. D’autres logiciels ont pu intervenir entre les deux relevés. Tu peux exporter la liste filtrée avant de fermer Plume.
+After uninstalling, select **Vérifier les ajouts** (Check additions) to see which paths still exist, which are missing and which Plume could not check. Other apps may have made changes between snapshots. Export the filtered list before closing Plume if you want to keep it.
 
-Si le suivi repère une nouvelle application inscrite dans Windows, Plume protège les dossiers et clés relevés avant son installation. Ils restent en lecture seule dans les résultats de cette application tant que le rapport est en mémoire.
+When Plume detects a new app registration, it protects the folders and registry keys it recorded before installation. They remain read-only in that app’s scan results while the report is in memory.
 
-## Que faire des résidus ?
+## Reading the results
 
-| Mode | Usage |
+| In the French interface | What it does |
 | --- | --- |
-| **Recherche ciblée** | Repérer les dossiers et clés de registre au nom de l’application. |
-| **Recherche approfondie** | Examiner les associations, les chemins éditeur/produit, les raccourcis et les références de démarrage et de compatibilité. Retrouver certaines copies temporaires du désinstalleur par SHA-256. |
-| **Retrait manuel** | Choisir un dossier ou un EXE, puis vérifier les dossiers de programme et les entrées orphelines. Les fichiers d’une application protégée restent en lecture seule. |
+| **Recherche ciblée** | Checks common application folders and registry keys. |
+| **Recherche approfondie** | Checks file associations, startup entries, registered paths, vendor/product folders, compatibility references and local shortcut targets. Looks for a newly created temporary copy of the uninstaller by SHA-256. |
+| **Système** | Shows read-only references found in Windows services, drivers and scheduled tasks during a deep scan. |
+| **Retrait manuel** | Select an EXE or folder to inspect per-user program folders and orphaned entries. Files from protected applications remain read-only. |
+| **Déplaçables** | Shows only the results eligible for quarantine when a scan includes read-only items. |
+| **Quarantaine → Restaurer** | Restores eligible items if the original parent exists and the destination is free. |
 
-En recherche approfondie, le filtre **Système** regroupe les références trouvées dans les services, les pilotes et les tâches planifiées. Plume les affiche en lecture seule.
+In this example, only the program folder is eligible for quarantine. File associations are read-only. Press <kbd>F5</kbd> to rescan without rerunning the uninstaller.
 
-Dans cet exemple, **Déplaçables** isole le dossier du programme. Les deux associations restent en lecture seule. La touche <kbd>F5</kbd> relance l’analyse sans relancer le désinstalleur.
+![A selectable folder and two read-only registry references](docs/images/apres-retrait.png)
 
-![Résultats du retrait manuel de Boreal Notes avec les deux associations protégées](docs/images/apres-retrait.png)
-
-Pour certains produits Riot, Adobe, McAfee, Norton et Autodesk, la confirmation affiche une précaution et un lien vers le guide de l’éditeur. Plume protège les dossiers McAfee et les bibliothèques de matériaux Autodesk qu’il reconnaît.
+For supported Riot, Adobe, McAfee, Norton and Autodesk products, the uninstall dialog shows precautions and a link to the publisher’s guide. Plume keeps recognized McAfee folders and shared Autodesk material libraries read-only.
 
 <details>
-<summary><strong>Autres outils</strong> · Démarrage, nettoyage et rapports</summary>
+<summary><strong>More tools</strong> · Batch uninstalls, startup, cleanup and reports</summary>
 
-- **Identifier** une application à partir d’un fichier EXE ou d’une fenêtre.
-- **Désinstaller en série** avec confirmation de chaque commande et arrêt du lot en cas d’échec ou de redémarrage demandé.
-- **Réparer** les produits Windows Installer compatibles et suspendre des entrées de démarrage du compte courant.
-- **Examiner** les fichiers temporaires, les caches de navigateurs et les raccourcis récents de Windows ou d’Office.
-- **Exporter** la sélection filtrée en CSV, texte tabulé ou HTML autonome.
+- Identify an app from a window or an executable.
+- Uninstall apps in batches. Plume asks for confirmation before each uninstall and stops on failure or a restart request.
+- Repair supported Windows Installer packages and disable startup entries for the current user.
+- Review temporary files, browser caches and recent Windows or Office shortcuts.
+- Export filtered lists to CSV, tab-separated text or offline HTML. Reports may contain personal file paths.
 
-![Page Nettoyage avec filtres par ancienneté et par type de fichier](docs/images/nettoyage.png)
+![Cleanup tools with filters for file age and type](docs/images/nettoyage.png)
 
 </details>
 
-<sub>Captures de l’interface avec des applications, des chemins et des icônes de démonstration.</sub>
+<sub>Screenshots use sample apps, paths and icons.</sub>
 
-## Compiler sur Windows
+## Build on Windows
 
-Installe Node.js 24 avec npm, Rust stable pour MSVC, les outils de compilation Visual C++ et le SDK Windows. Depuis la racine du dépôt, dans PowerShell, exécute
+Install Node.js 24 with npm, stable Rust for MSVC, Visual C++ Build Tools and the Windows SDK. From PowerShell in the repository root, run
 
 ```powershell
 .\build.ps1
 ```
 
-Le script installe les dépendances, lance les tests et produit `src-tauri\target\release\plume.exe`. Pour travailler sur l’interface, utilise `npm.cmd run desktop` après installation des dépendances.
+The script installs dependencies, runs tests and builds `src-tauri\target\release\plume.exe` by default. Use `npm.cmd run desktop` for development after installing dependencies.
 
-[Historique](CHANGELOG.md) · [Contribuer et exécuter les tests](CONTRIBUTING.md) · [Sécurité](SECURITY.md) · [Licence MIT](LICENSE) · [Composants tiers](NOTICES.txt)
+[Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT license](LICENSE) · [Third-party notices](NOTICES.txt)
