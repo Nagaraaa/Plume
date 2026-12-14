@@ -10,6 +10,15 @@ import {
 } from "./model"
 import { translateTerm as en } from "./terms"
 
+it("translates completed scan logs without changing app names", () => {
+  expect(en("Analyse ciblée · 0 résultat")).toBe("Targeted scan · 0 results")
+  expect(en("Analyse approfondie · 1 résultat")).toBe("Deep scan · 1 result")
+  expect(en("Retrait manuel · 12 résultats · Partielle")).toBe(
+    "Manual removal · 12 results · Partial",
+  )
+  expect(en("Studio · 3 résultats")).toBe("Studio · 3 résultats")
+})
+
 it("couvre les colonnes, les recherches, les filtres et les portées", () => {
   expect(Object.values(labels).map(en)).toEqual([
     "Application",

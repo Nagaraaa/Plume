@@ -70,6 +70,27 @@ export function translateTerm(text: string): string {
   const fixed = lookup(text)
   if (fixed !== undefined) return fixed
 
+  const scan =
+    /^(Analyse ciblée|Analyse approfondie|Retrait manuel) · (\d+) résultats?( · Partielle)?$/.exec(
+      text,
+    )
+  if (scan) {
+    const [, label, count, incomplete] = scan
+    const mode =
+      label === "Analyse ciblée"
+        ? "Targeted scan"
+        : label === "Analyse approfondie"
+          ? "Deep scan"
+          : "Manual removal"
+    return (
+      mode +
+      " · " +
+      count +
+      (count === "1" ? " result" : " results") +
+      (incomplete ? " · Partial" : "")
+    )
+  }
+
   const isPartial = text.endsWith(partial)
   const base = isPartial ? text.slice(0, -partial.length) : text
   const label = (isPartial ? lookup(base) : undefined) ?? finding(base)

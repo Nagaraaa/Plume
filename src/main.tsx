@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState, useMemo, ReactNode } from "react"
 import { createRoot } from "react-dom/client"
 import { I18n, locales, useI18n, type Translator } from "./i18n"
 import { invoke } from "@tauri-apps/api/core"
-import { getCurrentWindow } from "@tauri-apps/api/window"
+import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window"
 import {
   LayoutGrid,
   Power,
@@ -80,6 +80,8 @@ import { Inspector } from "./Inspector"
 import { Updates, useUpdates, version } from "./Updates"
 import { Tutorial } from "./Tutorial"
 import { Cleaner } from "./Cleaner"
+import { ScanChoice } from "./ScanChoice"
+import type { SearchTarget } from "./removals"
 import { Findings } from "./Findings"
 import {
   InstallWatch,
@@ -125,6 +127,14 @@ function progressLabels(t: Translator) {
   }
 }
 const win = getCurrentWindow()
+async function returnFromUninstaller() {
+  try {
+    if (await win.isMinimized()) await win.unminimize()
+    await win.requestUserAttention(UserAttentionType.Informational)
+  } catch {
+    // Window manager errors must not discard the verified scan choice.
+  }
+}
 type ScanRequest = {
   title: string
   mode: Mode
@@ -167,6 +177,7 @@ function windowsTools(t: Translator): [string, string, LucideIcon][] {
     ["manager", t("Gestionnaire des tâches", "Task Manager"), Activity],
     ["services", "Services", Settings2],
     ["restore", t("Protection du système", "System Protection"), ShieldCheck],
+    ["checkpoint", t("Créer un point de restauration", "Create a restore point"), ShieldCheck],
     ["storage", t("Stockage", "Storage"), HardDrive],
     ["disk", t("Nettoyage de disque", "Disk Cleanup"), BrushCleaning],
     ["drivers", t("Gestionnaire de périphériques", "Device Manager"), Cpu],
@@ -281,6 +292,9 @@ function Workspace({
   }
   const stopAfterCurrent = useRef(false)
   const [canStop, setCanStop] = useState(false)
+  const [scanChoice, setScanChoice] = useState<SearchTarget | null>(null)
+  const [filesTab, setFilesTab] = useState(false)
+  const [batchMode, setBatchMode] = useState<"standard" | "deep">("standard")
   const [queue, setQueue] = useState<QueueItem[]>([]),
     [resultError, setResultError] = useState(""),
     [fileErrors, setFileErrors] = useState<string[]>([]),
@@ -692,7 +706,11 @@ function Workspace({
           )
         if (request.app) {
           const store = request.app.kind === "Store"
-          if (request.removed && modal === "result" && !inventories.current.has(store))
+          if (
+            request.removed &&
+            (modal === "postScan" || modal === "result") &&
+            !inventories.current.has(store)
+          )
             await refreshKind(store)
           else await refreshing.current.get(store)
           const current = inventories.current.get(store)
@@ -722,6 +740,7 @@ function Workspace({
           incomplete,
           revision: (previous?.revision ?? 0) + 1,
         }))
+        setFilesTab(!request.app && !request.fields.query)
         go(2)
       },
       (message) => {
@@ -736,7 +755,10 @@ function Workspace({
           return
         }
         setScan(null)
-        if (request.removed) {
+        if (modal === "postScan") {
+          setResultError(localize(message))
+          show("postScan")
+        } else if (request.removed) {
           setResultError(request.title + " — " + localize(message))
           show("result")
         } else notify(message)
@@ -752,6 +774,22 @@ function Workspace({
       allowManual: manualReview(a),
       fields: removed ? { id: a.id, receipt: a.receipt } : { id: a.id },
     })
+  }
+  function chooseScan(target: SearchTarget) {
+    setResultError("")
+    setScanChoice(target)
+    show("postScan")
+  }
+  function startScan(mode: "standard" | "deep") {
+    if (!scanChoice) return
+    show("")
+    const { name, removal } = scanChoice
+    if (removal) {
+      void analyze({ ...removal.app, receipt: removal.receipt }, mode, true)
+    } else {
+      // Older activity is only a name suggestion. Never reconstruct a receipt or app ID.
+      clean("manual", mode, name)
+    }
   }
   function clean(
     scope: Source,
@@ -786,6 +824,7 @@ function Workspace({
       return
     }
     setPoint(pref.checkpoint)
+    setBatchMode(pref.mode === "deep" ? "deep" : "standard")
     setResultError("")
     setQueue(items)
     setStatus([])
@@ -814,7 +853,11 @@ function Workspace({
     const report: string[] = []
     let interrupted = false
     for (const [index, a] of items.entries()) {
-      setBusy(index + 1 + " / " + items.length + " · " + a.name)
+      setBusy(
+        (items.length > 1 ? index + 1 + " / " + items.length + " · " : "") +
+          t("Désinstallation de ", "Uninstalling ") +
+          a.name,
+      )
       setCanStop(index + 1 < items.length)
       try {
         const store = a.kind === "Store"
@@ -873,16 +916,29 @@ function Workspace({
       }
     }
     setCanStop(false)
-    setBusy(t("Actualisation", "Refreshing"))
+    setBusy(t("Vérification du retrait", "Checking removal"))
     await Promise.all(Array.from(attempted, refreshKind))
     setBatch([])
     select("")
     setStatus(report)
     setBusy("")
     setQueue(removed)
-    if (!interrupted && pref.after && removed.length === 1 && items.length === 1) {
+    if (removed.length) {
+      setScan(null)
+      markFiles([])
+      setFilesTab(false)
+    }
+    void returnFromUninstaller()
+    if (!interrupted && removed.length === 1 && items.length === 1) {
       setMatch(null)
-      await analyze(removed[0], pref.mode, true)
+      const item = removed[0]
+      if (pref.after === "auto") await analyze(item, pref.mode, true)
+      else if (item.receipt)
+        chooseScan({
+          name: item.name,
+          completed: true,
+          removal: { app: item, receipt: item.receipt },
+        })
     } else show("result")
   }
   function change(restore: boolean, marked: Finding[], recycle = false) {
@@ -1090,7 +1146,7 @@ function Workspace({
         </div>
         <div className="heading row">
           {currentScan && (
-            <Btn icon={ArrowLeft} title={t("Retour", "Back")} action={closeScan} />
+            <Btn icon={ArrowLeft} label={t("Retour", "Back")} action={closeScan} />
           )}
           {currentScan?.removed ? (
             <div className="removedTitle">
@@ -1696,8 +1752,10 @@ function Workspace({
         {page === 2 && !scan && (
           <Cleaner
             scan={clean}
-            checkpoint={checkpoint}
-            open={tool}
+            catalog={catalog}
+            review={chooseScan}
+            files={filesTab}
+            setFiles={setFilesTab}
             notify={notify}
             level={pref.mode}
           />
@@ -1708,6 +1766,14 @@ function Workspace({
         {((currentScan && !scan?.error) || page === 3) && (
           <Findings
             key={page + "-" + scan?.revision}
+            appScan={page === 2 && !!(currentScan?.app || currentScan?.fields.query)}
+            deepScan={
+              currentScan &&
+              currentScan.mode === "standard" &&
+              (currentScan.app || currentScan.fields.query)
+                ? () => loadScan({ ...currentScan, mode: "deep" })
+                : undefined
+            }
             manage={() => show("exclusions")}
             exportMenu={(ids) => reportMenu(page === 3 ? "vault" : "results", ids)}
             saved={page === 3}
@@ -1755,7 +1821,10 @@ function Workspace({
               {systemTools
                 .filter(([, n]) => normalize(n).includes(normalize(filter)))
                 .map(([id, n, I]) => (
-                  <button key={id} onClick={() => tool(id)}>
+                  <button
+                    key={id}
+                    onClick={() => (id === "checkpoint" ? checkpoint() : tool(id))}
+                  >
                     <I />
                     {n}
                     <i />
@@ -1866,8 +1935,8 @@ function Workspace({
                   "Pour une seule application à la fois.",
                   "Only when uninstalling one app at a time.",
                 )}
-                enabled={pref.after}
-                set={() => settings({ after: !pref.after })}
+                enabled={pref.after === "auto"}
+                set={() => settings({ after: pref.after === "auto" ? "ask" : "auto" })}
               />
             </div>
             <div className="item">
@@ -1983,6 +2052,14 @@ function Workspace({
         </div>
       )}
       {modal === "tutorial" && <Tutorial close={() => show("")} />}
+      {modal === "postScan" && scanChoice && (
+        <ScanChoice
+          target={scanChoice}
+          start={startScan}
+          close={() => show("")}
+          error={resultError}
+        />
+      )}
       {modal === "updates" && (
         <Updates
           updates={updates}
@@ -2091,6 +2168,22 @@ function Workspace({
               <p key={i}>{s}</p>
             ))}
             {modal === "result" && resultError && <p role="alert">{resultError}</p>}
+            {modal === "result" && queue.length > 0 && (
+              <div className="row batchLevel">
+                <b>{t("Recherche de résidus", "Leftover scan")}</b>
+                <i />
+                <select
+                  aria-label={t("Mode de recherche", "Scan mode")}
+                  value={batchMode}
+                  onChange={(e) =>
+                    setBatchMode(e.target.value === "deep" ? "deep" : "standard")
+                  }
+                >
+                  <option value="standard">{t("Ciblée", "Targeted")}</option>
+                  <option value="deep">{t("Approfondie", "Deep")}</option>
+                </select>
+              </div>
+            )}
             {modal === "result" &&
               queue.map((a) => (
                 <button
@@ -2098,7 +2191,7 @@ function Workspace({
                   key={a.id}
                   onClick={() => {
                     show("")
-                    analyze(a, pref.mode, true)
+                    analyze(a, batchMode, true)
                   }}
                 >
                   <FolderSearch />

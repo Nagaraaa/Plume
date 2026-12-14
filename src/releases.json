@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.9.0",
+    "fr": [
+      "Choisissez une recherche ciblée ou approfondie après la désinstallation.",
+      "Retrouvez les désinstallations récentes dans Nettoyage, séparées des fichiers et caches."
+    ],
+    "en": [
+      "Choose a targeted or deep scan after uninstalling an app.",
+      "Revisit recent uninstalls in Cleanup, separately from files and caches."
+    ]
+  },
+  {
     "version": "0.8.3",
     "fr": ["Un tutoriel animé est disponible dans Réglages et Quarantaine."],
     "en": ["Replay the animated tutorial in Settings or Quarantine."]

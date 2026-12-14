@@ -4,7 +4,7 @@ const { version } = require("../package.json")
 module.exports = async function updatesPreview({ p, btn, check, snap }) {
   const calls = async (checks, installRequested = false) => {
     const expected = Array(checks).fill(["check_update", {}])
-    if (installRequested) expected.push(["install_update", { version: "0.9.0" }])
+    if (installRequested) expected.push(["install_update", { version: "0.9.1" }])
     const actual = await p.evaluate(() =>
       window.calls
         .filter(({ cmd }) => cmd === "check_update" || cmd === "install_update")
@@ -31,7 +31,7 @@ module.exports = async function updatesPreview({ p, btn, check, snap }) {
     await sheet
       .getByText(english ? "One fix." : "Un détail corrigé.", { exact: true })
       .waitFor()
-    assert.match(await sheet.innerText(), /0\.9\.0/)
+    assert.match(await sheet.innerText(), /0\.9\.1/)
     await sheet.getByText(english ? /Preview ·/ : /Préversion ·/).waitFor()
     await sheet
       .getByText((english ? "What’s new" : "Nouveautés") + " · " + version, { exact: true })

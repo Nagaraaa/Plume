@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://nagaraaa.github.io/Plume/?lang=fr"><strong>Essayer la démo</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases/tag/v0.8.3"><strong>Télécharger 0.8.3</strong></a><br>
+  <a href="https://nagaraaa.github.io/Plume/?lang=fr"><strong>Essayer la démo</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases/tag/v0.9.0"><strong>Télécharger 0.9.0</strong></a><br>
   Windows x64 · <strong>Préversion non signée</strong>
 </p>
 
@@ -26,7 +26,7 @@ Quand tu retires une application, ses réglages et ses caches peuvent rester sur
 
 Mesure un dossier sans rien désinstaller. Plume nécessite WebView2 et Windows PowerShell 5.1.
 
-1. Extrais le ZIP portable (`Plume-v0.8.3-windows-x64.zip`) puis lance `Plume.exe` avec ton compte habituel.
+1. Extrais le ZIP portable (`Plume-v0.9.0-windows-x64.zip`) puis lance `Plume.exe` avec ton compte habituel.
    Sur un nouveau profil, tu peux choisir **Passer** et revoir les quatre étapes du tutoriel dans **Réglages** ou **Quarantaine**.
 2. Dans **Applications**, clique sur le nom d’une application dont la fiche indique un **Emplacement**.
 3. Sous **Sur le disque**, clique sur **Mesurer**. Compare le résultat à la **Taille déclarée**. Le signe `≥` indique une mesure partielle.
@@ -51,7 +51,7 @@ Appuie sur <kbd>Ctrl</kbd> + <kbd>F</kbd> pour rechercher une application. La lo
 
 ## Mettre à jour Plume
 
-Si tu utilises la 0.7.0 ou une version antérieure, [télécharge la 0.8.3 manuellement](https://github.com/Nagaraaa/Plume/releases/tag/v0.8.3). Dès la 0.8.0, ouvre **Réglages → Mises à jour** et choisis **Vérifier maintenant**. L’option **Vérifier au démarrage** est désactivée par défaut.
+Si tu utilises la 0.7.0 ou une version antérieure, [télécharge la 0.9.0 manuellement](https://github.com/Nagaraaa/Plume/releases/tag/v0.9.0). Dès la 0.8.0, ouvre **Réglages → Mises à jour** et choisis **Vérifier maintenant**. L’option **Vérifier au démarrage** est désactivée par défaut.
 
 Lis les nouveautés, puis choisis **Installer et relancer**. Plume vérifie la mise à jour et garde l’ancien exécutable dans le même dossier. Exporte ton rapport de suivi avant le redémarrage.
 
@@ -67,11 +67,17 @@ Si le suivi repère une nouvelle application inscrite dans Windows, Plume protè
 
 ## Que faire des résidus ?
 
+Après le retrait confirmé d’une seule application sans redémarrage, choisis **Recherche ciblée**, **Recherche approfondie** ou **Plus tard**. La 0.9.0 rétablit ce choix pour tous. Tu peux réactiver **Analyse automatique après désinstallation** dans **Réglages** pour les retraits individuels.
+
+![Choix de la recherche après la désinstallation de Boreal Notes](docs/images/choix-recherche.png)
+
+Dans **Nettoyage → Résidus d’applications**, retrouve jusqu’à 20 désinstallations récentes. Après avoir relancé Plume, le journal permet seulement une recherche par nom. Vérifie les chemins avant de déplacer un fichier.
+
 | Mode | Usage |
 | --- | --- |
-| **Recherche ciblée** | Repérer les dossiers et clés de registre au nom de l’application. |
+| **Recherche ciblée** | Repérer les dossiers et clés de registre au nom de l’application. Les dossiers repérés en omettant le numéro de version du nom restent en lecture seule. |
 | **Recherche approfondie** | Examiner les associations, les chemins éditeur/produit, les raccourcis et les références de démarrage et de compatibilité. Retrouver certaines copies temporaires du désinstalleur par SHA-256. |
-| **Retrait manuel** | Dans **Nettoyage**, choisis un dossier ou un EXE. Seuls les dossiers de programme admissibles de ton profil peuvent être déplacés de cette façon. |
+| **Retrait manuel** | Dans **Résidus d’applications**, choisis un dossier ou un EXE. Seuls les dossiers de programme admissibles de ton profil peuvent être déplacés de cette façon. |
 | **Examiner l’entrée orpheline** | Si le désinstalleur EXE est introuvable, ouvre la fiche de l’application. Tu peux masquer une entrée admissible de ton compte sans retirer les fichiers du programme. |
 
 En recherche approfondie, le filtre **Système** regroupe les références trouvées dans les services, les pilotes et les tâches planifiées. Plume les affiche en lecture seule.
@@ -88,10 +94,11 @@ Pour certains produits Riot, Adobe, McAfee, Norton et Autodesk, la confirmation 
 - **Identifier** une application à partir d’un fichier EXE ou d’une fenêtre.
 - **Désinstaller en série** avec confirmation de chaque commande et arrêt du lot en cas d’échec ou de redémarrage demandé.
 - **Réparer** les produits Windows Installer compatibles et suspendre des entrées de démarrage du compte courant.
-- **Examiner** les fichiers temporaires, les caches de navigateurs et les raccourcis récents de Windows ou d’Office.
+- **Nettoyage → Fichiers et caches** regroupe les fichiers temporaires, les caches de navigateurs et les raccourcis récents.
+- **Outils Windows** regroupe les raccourcis système et l’action **Créer un point de restauration**.
 - **Exporter** la sélection filtrée en CSV, texte tabulé ou HTML autonome.
 
-![Page Nettoyage avec filtres par ancienneté et par type de fichier](docs/images/nettoyage.png)
+![Recherche manuelle et désinstallations récentes dans Nettoyage](docs/images/nettoyage.png)
 
 </details>
 

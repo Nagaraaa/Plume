@@ -279,17 +279,7 @@ fn run_uninstaller(fresh: App) -> Res<Value> {
         .inspect_err(|_| log(&fresh.name, "Désinstallation interrompue"))?;
     let gone = inventory::wait_removed(&fresh)
         .inspect_err(|_| log(&fresh.name, "Vérification impossible"))?;
-    let receipt = gone.then(stamp);
-    if let Some(token) = receipt.as_ref() {
-        REMOVED.lock().unwrap().insert(
-            fresh.id.clone(),
-            Removal {
-                app: fresh.clone(),
-                receipt: token.clone(),
-                snapshot,
-            },
-        );
-    }
+    let receipt = record_removal(&mut REMOVED.lock().unwrap(), &fresh, snapshot, status, gone);
     log(
         &fresh.name,
         if gone {
@@ -303,6 +293,67 @@ fn run_uninstaller(fresh: App) -> Res<Value> {
         log(&fresh.name, "Redémarrage demandé");
     }
     Ok(json!({"gone":gone,"restart":restart,"receipt":receipt}))
+}
+
+fn record_removal(
+    removed: &mut HashMap<String, Removal>,
+    app: &App,
+    snapshot: Option<trace::Snapshot>,
+    status: inventory::Outcome,
+    gone: bool,
+) -> Option<String> {
+    if !gone || status != inventory::Outcome::Completed {
+        return None;
+    }
+    let receipt = stamp();
+    removed.insert(
+        app.id.clone(),
+        Removal {
+            app: app.clone(),
+            receipt: receipt.clone(),
+            snapshot,
+        },
+    );
+    Some(receipt)
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RecentRemoval {
+    app: App,
+    receipt: String,
+}
+
+fn recent_from(removed: &HashMap<String, Removal>) -> Vec<RecentRemoval> {
+    // stamp() starts with UTC nanoseconds. Sort references, never copy the
+    // uninstall snapshots or evict receipts still in use by a large batch.
+    let mut entries: Vec<_> = removed
+        .iter()
+        .filter(|(id, r)| **id == r.app.id && !r.receipt.is_empty())
+        .map(|(_, r)| r)
+        .collect();
+    entries.sort_unstable_by_key(|r| {
+        std::cmp::Reverse(
+            r.receipt
+                .split_once('-')
+                .and_then(|(n, _)| n.parse::<u64>().ok()),
+        )
+    });
+    entries
+        .into_iter()
+        .take(20)
+        .map(|r| RecentRemoval {
+            app: r.app.clone(),
+            receipt: r.receipt.clone(),
+        })
+        .collect()
+}
+
+#[tauri::command]
+fn recent_removals() -> Vec<RecentRemoval> {
+    // Only list the current session. A scan and a subsequent move still each
+    // require removed_app() to check the live registration and the receipt.
+    recent_from(&REMOVED.lock().unwrap())
 }
 
 fn removed_app(id: &str, receipt: &str) -> Res<App> {
@@ -324,6 +375,28 @@ fn removed_app(id: &str, receipt: &str) -> Res<App> {
 struct ScanReport {
     hits: Vec<Item>,
     incomplete: Vec<&'static str>,
+}
+
+fn removal_scan_action(
+    removed: &HashMap<String, Removal>,
+    source: &ScanOrigin,
+    level: &str,
+    count: usize,
+    partial: bool,
+) -> Option<String> {
+    let receipt = source.receipt.as_deref()?;
+    if receipt.is_empty() || removed.get(&source.app.id)?.receipt != receipt {
+        return None;
+    }
+    let mode = match level {
+        "standard" => "Analyse ciblée",
+        "deep" => "Analyse approfondie",
+        "force" => "Retrait manuel",
+        _ => return None,
+    };
+    let plural = if count > 1 { "s" } else { "" };
+    let suffix = if partial { " · Partielle" } else { "" };
+    Some(format!("{mode} · {count} résultat{plural}{suffix}"))
 }
 
 #[tauri::command]
@@ -444,6 +517,19 @@ async fn scan(
     let seq = stamp();
     for (i, row) in result.iter_mut().enumerate() {
         row.id = format!("{seq}-{i}");
+    }
+    if let Some(source) = origin.as_ref().filter(|s| s.receipt.is_some()) {
+        let partial = !incomplete.is_empty() || result.iter().any(|row| row.partial);
+        let action = removal_scan_action(
+            &REMOVED.lock().unwrap(),
+            source,
+            level,
+            result.len(),
+            partial,
+        );
+        if let Some(action) = action {
+            log(&source.app.name, &action);
+        }
     }
     *SCAN.lock().unwrap() = result.clone();
     *SCAN_APP.lock().unwrap() = origin;
@@ -823,6 +909,7 @@ fn main() {
             open_app,
             identify,
             uninstall,
+            recent_removals,
             scan,
             reveal,
             backup_key,
@@ -835,6 +922,100 @@ fn main() {
         .run(tauri::generate_context!())
         .expect("Démarrage de Plume impossible");
 }
+
+#[cfg(test)]
+mod removal_tests {
+    use super::*;
+    use inventory::Outcome::{Completed, RestartRequested};
+
+    fn example(index: usize) -> App {
+        App {
+            id: format!("HKCU:fixture-{index}"),
+            name: format!("Demo {index}"),
+            kind: "EXE".into(),
+            ..App::default()
+        }
+    }
+
+    #[test]
+    fn only_a_completed_and_verified_removal_issues_a_receipt() {
+        let mut removed = HashMap::new();
+        let app = example(1);
+        for (status, gone) in [
+            (Completed, false),
+            (RestartRequested, false),
+            (RestartRequested, true),
+        ] {
+            assert!(record_removal(&mut removed, &app, None, status, gone).is_none());
+            assert!(recent_from(&removed).is_empty());
+        }
+        let token = record_removal(&mut removed, &app, None, Completed, true).unwrap();
+        let rows = serde_json::to_value(recent_from(&removed)).unwrap();
+        assert_eq!(rows, json!([{"app": app, "receipt": token}]));
+        assert_eq!(recent_from(&removed)[0].receipt, token);
+        removed.remove(&app.id);
+        assert!(recent_from(&removed).is_empty());
+    }
+
+    #[test]
+    fn recent_list_is_newest_first_and_does_not_invalidate_larger_batches() {
+        let mut removed = HashMap::new();
+        for i in 0..22 {
+            let app = example(i);
+            removed.insert(
+                app.id.clone(),
+                Removal {
+                    app,
+                    receipt: format!("{i}-42"),
+                    snapshot: None,
+                },
+            );
+        }
+        let rows = recent_from(&removed);
+        assert_eq!(rows.len(), 20);
+        for (index, row) in rows.iter().enumerate() {
+            assert_eq!(row.app.id, example(21 - index).id);
+            assert_eq!(row.receipt, removed[&row.app.id].receipt);
+        }
+        assert_eq!(removed.len(), 22);
+        removed.remove(&example(21).id);
+        removed.get_mut(&example(20).id).unwrap().receipt.clear();
+        assert_eq!(recent_from(&removed)[0].app.id, example(19).id);
+    }
+
+    #[test]
+    fn scan_history_requires_a_current_receipt_and_only_reports_totals() {
+        let mut removed = HashMap::new();
+        let app = example(2);
+        let receipt = record_removal(&mut removed, &app, None, Completed, true);
+        let mut source = ScanOrigin {
+            app,
+            was_registered: false,
+            receipt,
+        };
+        for (mode, count, partial, label) in [
+            ("standard", 1, false, "Analyse ciblée · 1 résultat"),
+            (
+                "deep",
+                0,
+                true,
+                "Analyse approfondie · 0 résultat · Partielle",
+            ),
+            ("force", 2, false, "Retrait manuel · 2 résultats"),
+        ] {
+            assert_eq!(
+                removal_scan_action(&removed, &source, mode, count, partial).as_deref(),
+                Some(label)
+            );
+        }
+        assert!(removal_scan_action(&HashMap::new(), &source, "deep", 1, false).is_none());
+        for invalid in [None, Some("expired".to_owned())] {
+            source.receipt = invalid;
+            assert!(removal_scan_action(&removed, &source, "deep", 1, false).is_none());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{quarantine_dialog, quarantine_notice, uninstall_question, Lang};

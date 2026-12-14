@@ -1,5 +1,13 @@
 # Historique
 
+## 0.9.0 · 14 décembre 2026
+
+- Après le retrait confirmé d’une seule application sans redémarrage, choisis **Recherche ciblée**, **Recherche approfondie** ou **Plus tard**. Ce choix revient pour tous les profils. Tu peux réactiver **Analyse automatique après désinstallation** dans **Réglages** pour les retraits individuels.
+- **Nettoyage → Résidus d’applications** permet de reprendre l’analyse des 20 derniers retraits confirmés de la session. Pour les retraits plus anciens, vérifie les résultats de la recherche par nom proposée à partir du journal. Les références expirent à la fermeture de Plume.
+- Le journal indique le mode, le nombre de résultats et les analyses partielles après une désinstallation confirmée.
+- Plume signale en lecture seule certains dossiers de profil et de mise à jour associés aux applications dont le nom contient une version.
+- **Nettoyage → Fichiers et caches** regroupe les autres opérations de nettoyage. Les raccourcis système, dont **Créer un point de restauration**, se trouvent dans **Outils Windows**.
+
 ## 0.8.3 · 14 décembre 2026
 
 - Un tutoriel en quatre étapes illustrées présente la désinstallation et la quarantaine avec des exemples fictifs. Il s’ouvre au premier lancement sur un profil vierge et reste accessible dans **Réglages** et **Quarantaine**.

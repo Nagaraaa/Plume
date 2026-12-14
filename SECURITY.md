@@ -1,6 +1,6 @@
 # Sécurité
 
-L’exécutable de Plume 0.8.3 ne porte pas de signature Windows Authenticode. Pour le premier téléchargement, utilise la [publication officielle](https://github.com/Nagaraaa/Plume/releases/tag/v0.8.3). Sauvegarde tes données avant de tester une désinstallation. Privilégie un environnement isolé et un compte standard. Vérifie la commande du désinstalleur avant de l’autoriser.
+L’exécutable de Plume 0.9.0 ne porte pas de signature Windows Authenticode. Pour le premier téléchargement, utilise la [publication officielle](https://github.com/Nagaraaa/Plume/releases/tag/v0.9.0). Sauvegarde tes données avant de tester une désinstallation. Privilégie un environnement isolé et un compte standard. Vérifie la commande du désinstalleur avant de l’autoriser.
 
 ## Signaler un problème sensible
 
@@ -23,6 +23,8 @@ Le suivi compare les métadonnées de deux relevés locaux. Il ne copie ni le co
 La présence d’un chemin ne prouve ni l’identité du fichier ni son appartenance à une application. Le rapport ne permet aucune mise en quarantaine. Pour une nouvelle inscription reconnue, les chemins déjà observés avant l’installation bénéficient d’une protection supplémentaire pendant l’analyse des résidus. Cette protection dépend du dernier rapport en mémoire et ne survit pas à la fermeture de Plume.
 
 ## Accès système et liens externes
+
+Les références de désinstallation qui permettent de reprendre une analyse restent en mémoire jusqu’à la fermeture de Plume. Une demande de redémarrage ne donne pas de référence réutilisable. Le journal permet une recherche par nom, sans rétablir les autorisations de la session précédente. Vérifie les chemins, surtout si tu as réinstallé l’application.
 
 La recherche approfondie consulte les services, pilotes et tâches planifiées en lecture seule. Si nécessaire, Plume interroge le Planificateur de tâches local via l’interface COM de Windows. Le rapport indique le nombre de correspondances par source sans exposer les arguments des commandes.
 

@@ -197,7 +197,7 @@ export type Prefs = {
   layout: "grid" | "list"
   mode: Mode
   checkpoint: boolean
-  after: boolean
+  after: "ask" | "auto"
   columns: Record<Column, boolean>
   ignored: string[]
 }
@@ -209,7 +209,7 @@ export const defaults: Prefs = {
   layout: "list",
   mode: "standard",
   checkpoint: false,
-  after: true,
+  after: "ask",
   columns: { name: true, publisher: true, version: true, when: true, bytes: true },
   ignored: [],
 }
@@ -384,10 +384,11 @@ export function preferenceData(raw: string | null, locale = "fr"): Prefs {
     const keys = Object.keys(labels) as Column[]
     return {
       language: p.language === "en" ? "en" : "fr",
-        checkUpdates: p.checkUpdates === true,
+      checkUpdates: p.checkUpdates === true,
       theme: p.theme === "light" || p.theme === "auto" ? p.theme : "dark",
       dense: p.dense === true,
-      after: p.after !== false,
+      // Earlier releases saved true on every new profile without an explicit choice.
+      after: p.after === "auto" ? "auto" : "ask",
       layout: p.layout === "grid" ? "grid" : "list",
       checkpoint: p.checkpoint === true,
       mode: p.mode === "deep" ? "deep" : "standard",

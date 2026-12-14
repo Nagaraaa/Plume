@@ -570,11 +570,6 @@ dialog:has(.aboutPlume) {
   margin: 0;
   font-size: 15px;
 }
-.manual > div.row svg {
-  color: var(--focus);
-  height: 18px;
-  width: 18px;
-}
 .manual form {
   margin-top: 15px;
   gap: 10px;
@@ -648,13 +643,6 @@ dialog:has(.aboutPlume) {
 .cleanLine > svg:last-child {
   color: var(--muted);
   height: 16px;
-}
-.otherClean {
-  padding: 22px 0;
-  flex-wrap: wrap;
-}
-.otherClean .btn {
-  font-size: 12.5px;
 }
 .results {
   min-height: 0;
@@ -814,9 +802,6 @@ dialog:has(.aboutPlume) {
   }
   .browser {
     margin-bottom: 12px;
-  }
-  .otherClean {
-    padding: 15px 0;
   }
 }
 

@@ -48,6 +48,8 @@ function ReadOnly({ note }: { note: string }) {
 }
 
 type Props = {
+  appScan: boolean
+  deepScan?: () => void
   incomplete?: string[]
   saved: boolean
   items: Finding[]
@@ -62,6 +64,8 @@ type Props = {
   manage: () => void
 }
 export function Findings({
+  appScan,
+  deepScan,
   incomplete = [],
   saved,
   items,
@@ -159,8 +163,18 @@ export function Findings({
       <Empty icon={warning ? TriangleAlert : saved ? Archive : Check}>
         {saved
           ? t("Quarantaine vide", "Quarantine is empty")
-          : t("Aucune correspondance", "No matches")}
+          : appScan
+            ? t("Aucun résidu trouvé", "No leftovers found")
+            : t("Aucune correspondance", "No matches")}
         {warning && <small>{warning}</small>}
+        {!saved && deepScan && (
+          <Btn
+            icon={Search}
+            label={t("Recherche approfondie", "Deep scan")}
+            style="primary"
+            action={deepScan}
+          />
+        )}
       </Empty>
     )
   return (
@@ -360,6 +374,9 @@ export function Findings({
         </div>
       </div>
       <div className="row status actions">
+        {!saved && appScan && !actionable.size && (
+          <span>{t("Résultats en lecture seule", "Read-only results")}</span>
+        )}
         {chosen.length > 0 && (
           <span>
             {number(chosen.length)}{" "}
@@ -368,6 +385,13 @@ export function Findings({
           </span>
         )}
         <i />
+        {!saved && deepScan && !actionable.size && (
+          <Btn
+            icon={Search}
+            label={t("Recherche approfondie", "Deep scan")}
+            action={deepScan}
+          />
+        )}
         {saved && (
           <Btn
             icon={Trash2}
@@ -387,7 +411,9 @@ export function Findings({
         <Btn
           icon={saved ? RotateCcw : Archive}
           label={
-            saved ? t("Restaurer", "Restore") : t("Mettre en quarantaine", "Move to quarantine")
+            saved
+              ? t("Restaurer", "Restore")
+              : t("Mettre en quarantaine", "Move to quarantine")
           }
           style="primary"
           disabled={!chosen.length}

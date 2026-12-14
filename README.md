@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://nagaraaa.github.io/Plume/?lang=en"><strong>Try the demo</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases/tag/v0.8.3"><strong>Download 0.8.3</strong></a><br>
+  <a href="https://nagaraaa.github.io/Plume/?lang=en"><strong>Try the demo</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases/tag/v0.9.0"><strong>Download 0.9.0</strong></a><br>
   Windows x64 · <strong>Unsigned preview</strong>
 </p>
 
@@ -26,7 +26,7 @@ Plume is an open-source uninstaller for Windows. It runs the app’s own uninsta
 
 Try measuring a folder without uninstalling anything. Plume requires WebView2 and Windows PowerShell 5.1.
 
-1. Extract the portable ZIP (`Plume-v0.8.3-windows-x64.zip`) and run `Plume.exe` with your usual Windows account.
+1. Extract the portable ZIP (`Plume-v0.9.0-windows-x64.zip`) and run `Plume.exe` with your usual Windows account.
    On a new profile, you can **Skip** the four-step tutorial and reopen it from **Settings** or **Quarantine**.
 2. In **Apps**, click an app’s name. Choose one that shows a **Location** in its details.
 3. Under **On disk**, select **Measure**. Compare the folder size with **Reported size**. The `≥` symbol means the measurement is incomplete.
@@ -51,7 +51,7 @@ Press <kbd>Ctrl</kbd> + <kbd>F</kbd> to search. Use the magnifying glass to choo
 
 ## Update Plume
 
-Using 0.7.0 or earlier? [Download 0.8.3 manually](https://github.com/Nagaraaa/Plume/releases/tag/v0.8.3). From 0.8.0 onward, open **Settings → Updates** and select **Check now**. **Check at startup** is off by default.
+Using 0.7.0 or earlier? [Download 0.9.0 manually](https://github.com/Nagaraaa/Plume/releases/tag/v0.9.0). From 0.8.0 onward, open **Settings → Updates** and select **Check now**. **Check at startup** is off by default.
 
 Review the changes, then select **Install and restart**. Plume verifies the update and keeps the previous executable in the same folder. Export any tracking report before restarting.
 
@@ -67,12 +67,18 @@ When Plume detects a new app registration, it protects the folders and registry 
 
 ## Reading the results
 
+When Plume confirms a single uninstall with no restart required, choose **Targeted scan**, **Deep scan** or **Later**. Version 0.9.0 asks even if you previously enabled automatic scans. To turn them back on for single apps, select **Settings → Scan automatically after uninstall**.
+
+![Scan options after uninstalling Boreal Notes](docs/images/en/uninstall-complete.png)
+
+Open **Cleanup → App leftovers** to revisit up to 20 recent uninstalls. After restarting Plume, history entries only let you search by name. Check each path before moving files.
+
 | Control | What it does |
 | --- | --- |
-| **Targeted scan** | Checks common application folders and registry keys. |
+| **Targeted scan** | Checks common app folders and registry keys. Folders matched by dropping a version number from the app name are read-only. |
 | **Deep scan** | Checks file associations, startup entries, registered paths, vendor folders, compatibility references and local shortcut targets. Looks for a newly created temporary copy of the uninstaller by SHA-256. |
 | **System** | Shows read-only references found in Windows services, drivers and scheduled tasks during a deep scan. |
-| **Manual removal** | In **Cleanup**, select a folder or EXE. Only eligible program folders in your user profile can be moved this way. |
+| **Manual removal** | In **App leftovers**, select a folder or EXE. Only eligible program folders in your user profile can be moved this way. |
 | **Review orphaned entry** | If an EXE uninstaller is missing, open the app’s details. You can hide an eligible entry for your account without removing the app’s files. |
 | **Available** | Shows only the results eligible for quarantine when a scan includes read-only items. |
 | **Quarantine → Restore** | Restores eligible items if the original parent exists and the destination is free. |
@@ -89,10 +95,11 @@ For supported Riot, Adobe, McAfee, Norton and Autodesk products, the uninstall d
 - Identify an app from a window or an executable.
 - Uninstall apps in batches. Plume asks for confirmation before each uninstall and stops on failure or a restart request.
 - Repair supported Windows Installer packages and disable startup entries for the current user.
-- Review temporary files, browser caches and recent Windows or Office shortcuts.
+- Review temporary files, browser caches and recent shortcuts under **Cleanup → Files and caches**.
+- Open **Windows tools** for system shortcuts and **Create a restore point**.
 - Export filtered lists to CSV, tab-separated text or offline HTML. Reports may contain personal file paths.
 
-![Cleanup tools with filters for file age and type](docs/images/en/cleanup.png)
+![Manual search and recent uninstalls in Cleanup](docs/images/en/cleanup.png)
 
 </details>
 

@@ -105,8 +105,8 @@ export function Tutorial({ close }: { close: () => void }) {
     [
       t("Vérifier les résidus", "Review leftovers"),
       t(
-        "Cochez uniquement les éléments à mettre de côté.",
-        "Select only the items you want to set aside.",
+        "Après la désinstallation, choisissez une recherche ciblée ou approfondie.",
+        "After uninstalling, choose a targeted or deep scan.",
       ),
     ],
     [

@@ -257,6 +257,51 @@ pub fn basic_name(n: &str) -> &str {
     }
     name
 }
+
+// Keep AppData hints separate from basic_name: that helper also identifies
+// executables, registry references and shortcuts outside the profile.
+pub(crate) fn profile_product(name: &str) -> bool {
+    cleanup::allowed_name(name)
+        && name.starts_with(char::is_alphabetic)
+        && name.ends_with(char::is_alphanumeric)
+        && name.chars().filter(|c| c.is_alphabetic()).count() >= 5
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_'))
+        && !matches!(
+            name.to_ascii_lowercase().as_str(),
+            "games"
+                | "saved games"
+                | "minecraft"
+                | "modpacks"
+                | "overwolf"
+                | "profile"
+                | "profiles"
+                | "user data"
+                | "updater"
+                | "launcher"
+        )
+}
+
+pub(crate) fn versioned_profile(display: &str) -> Option<&str> {
+    let (base, suffix) = display.trim().rsplit_once(' ')?;
+    let version = suffix.strip_prefix(['v', 'V']).unwrap_or(suffix);
+    let numeric = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let dotted = match version.split_once('-') {
+        Some((dotted, build)) if numeric(build) => dotted,
+        Some(_) => return None,
+        None => version,
+    };
+    if !dotted.contains('.')
+        || !dotted.split('.').all(numeric)
+        || version.bytes().filter(u8::is_ascii_digit).count() < 3
+    {
+        return None;
+    }
+    let product = base.strip_suffix(" version").unwrap_or(base);
+    profile_product(product).then_some(product)
+}
+
 fn similar(candidate: &str, name: &str) -> bool {
     let lc = candidate.to_lowercase();
     let base = name.to_lowercase();
@@ -551,9 +596,13 @@ pub fn protect_shared(items: &mut [Item], other: &[&crate::inventory::App]) {
         let folder = PathBuf::from(it.path.to_lowercase());
         if other.iter().any(|b| {
             let at = PathBuf::from(b.location.to_lowercase());
+            let candidate = it.name.trim_end_matches(".lnk");
             let same_name = [b.name.as_str(), basic_name(&b.name)]
                 .iter()
-                .any(|n| it.name.trim_end_matches(".lnk").eq_ignore_ascii_case(n));
+                .any(|n| candidate.eq_ignore_ascii_case(n))
+                || (it.category == "Dossier"
+                    && versioned_profile(&b.name)
+                        .is_some_and(|name| candidate.eq_ignore_ascii_case(name)));
             same_name
                 || (!b.location.is_empty() && (at.starts_with(&folder) || folder.starts_with(&at)))
         }) {
@@ -565,6 +614,45 @@ pub fn protect_shared(items: &mut [Item], other: &[&crate::inventory::App]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn profile_hints_require_a_distinct_product_and_complete_numeric_suffix() {
+        for name in [
+            "PolarisNotes 3.12.4-127",
+            "PolarisNotes 1.2.3",
+            "PolarisNotes v12.4",
+            "PolarisNotes version 1.2.3-456",
+        ] {
+            assert_eq!(versioned_profile(name), Some("PolarisNotes"));
+        }
+        assert_eq!(
+            basic_name("PolarisNotes 3.12.4-127"),
+            "PolarisNotes 3.12.4-127"
+        );
+        for invalid in [
+            "PolarisNotes 2025",
+            "PolarisNotes 1.2",
+            "PolarisNotes 1..2.3",
+            "PolarisNotes .1.23",
+            "PolarisNotes 1.2.3.",
+            "PolarisNotes 1.2.3-",
+            "PolarisNotes 1.2.3-4-5",
+            "PolarisNotes 1.2.3-beta",
+            "PolarisNotes 1.2.3 (Beta)",
+            "PolarisNotes vv1.2.3",
+            "PolarisNotes-1.2.3",
+            "PolarisNotes 1.2.3/456",
+            r"Other\PolarisNotes 1.2.3",
+            "123456 1.2.3",
+            "Apps 1.2.3",
+            "Overwolf 1.2.3",
+            "Microsoft 1.2.3",
+            "Games 1.2.3",
+            "Profiles 1.2.3",
+        ] {
+            assert_eq!(versioned_profile(invalid), None, "{invalid}");
+        }
+    }
+
     #[test]
     fn vendor_folders_have_exact_boundaries() {
         let root = Path::new(r"C:\Example");

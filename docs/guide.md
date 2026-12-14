@@ -16,7 +16,7 @@ Les profils existants restent en français. Au premier lancement sur un nouveau 
 
 ## Mettre à jour Plume
 
-**Tu utilises la 0.7.0 ou une version antérieure ?** Ferme Plume et [télécharge la 0.8.3 sur GitHub](https://github.com/Nagaraaa/Plume/releases/tag/v0.8.3). Tu peux lancer `Plume.exe` seul ou extraire `Plume-v0.8.3-windows-x64.zip` dans un nouveau dossier pour obtenir aussi les guides. Plume lit lui-même le fichier `plume-update.json` lors des vérifications suivantes.
+**Tu utilises la 0.7.0 ou une version antérieure ?** Ferme Plume et [télécharge la 0.9.0 sur GitHub](https://github.com/Nagaraaa/Plume/releases/tag/v0.9.0). Tu peux lancer `Plume.exe` seul ou extraire `Plume-v0.9.0-windows-x64.zip` dans un nouveau dossier pour obtenir aussi les guides. Plume lit lui-même le fichier `plume-update.json` lors des vérifications suivantes.
 
 À partir de la 0.8.0, utilise **Réglages → Mises à jour**.
 
@@ -68,8 +68,11 @@ Si une nouvelle inscription apparaît, Plume protège les dossiers et clés rele
 1. Sauvegarde les données à conserver et ferme les applications concernées. Pour tes premiers essais, privilégie un système de test.
 2. Choisis **Désinstaller**. Si tu demandes un point de restauration et que Plume ne peut pas le vérifier, le lot s’arrête avant la première application.
 3. Vérifie le produit et la commande affichés dans la confirmation Windows. L’assistant de l’éditeur peut demander des droits supplémentaires, supprimer les préférences ou redémarrer Windows.
-4. Plume vérifie deux fois que l’entrée a disparu. Certains assistants passent la main à un autre processus. Si un dossier est encore en cours de suppression, attends la fin de l’assistant, puis appuie sur **F5**.
-5. Examine les résultats et change de mode si nécessaire. Une réinstallation détectée invalide l’analyse précédente. Ouvre la nouvelle fiche pour recommencer. Une référence dans « Ouvrir avec » peut être ancienne.
+4. Attends la fin de l’assistant. Certains désinstalleurs passent la main à un autre processus. Plume vérifie deux fois que l’entrée a disparu de Windows.
+5. Si tu as désinstallé une seule application et que Plume confirme son retrait sans redémarrage, choisis **Recherche ciblée** pour les dossiers et clés habituels, **Recherche approfondie** pour examiner aussi les raccourcis, associations et références système, ou **Plus tard**.
+6. Vérifie les chemins trouvés. Dans les résultats, **F5** relance l’analyse sans relancer le désinstalleur. Une réinstallation détectée invalide l’analyse précédente. Ouvre alors la nouvelle fiche.
+
+La 0.9.0 te propose ce choix même si tu avais activé l’analyse automatique. Pour la réactiver, ouvre **Réglages**, choisis le mode de recherche puis active **Analyse automatique après désinstallation**. Elle ne s’applique qu’au retrait d’une seule application.
 
 **Arrêter après celle-ci** laisse finir l’assistant déjà lancé. Un refus, une erreur, une demande de redémarrage ou une entrée toujours présente interrompt la file.
 
@@ -85,6 +88,15 @@ Pour certains produits, la confirmation affiche une note par famille, même en l
 
 Plume garde en lecture seule les dossiers McAfee et les dossiers partagés Autodesk qu’il reconnaît, y compris les bibliothèques de matériaux. Cette protection s’applique aussi au retrait manuel. L’assistant de l’éditeur reste libre de modifier ces dossiers.
 
+## Reprendre une recherche de résidus
+
+Si tu as choisi **Plus tard** ou fermé les résultats, ouvre **Nettoyage → Résidus d’applications**.
+
+- **Pendant la session**, choisis l’un des 20 derniers retraits confirmés sans redémarrage pour en relancer l’analyse. Le journal indique le mode, le nombre de résultats et si l’analyse était partielle.
+- **Pour un retrait plus ancien**, utilise le nom conservé dans le journal. Quand tu fermes Plume, les références de désinstallation expirent. Après un redémarrage, seule la recherche par nom reste possible depuis le journal. Vérifie chaque chemin car une autre application peut utiliser le même nom.
+
+Si le nom d’une application comporte un numéro de version, Plume peut repérer son dossier de profil sans ce numéro. Une recherche approfondie peut aussi repérer le dossier de son outil de mise à jour. Ces correspondances restent en lecture seule.
+
 ## Lire les références système
 
 Lors d’une **Recherche approfondie**, le filtre **Système** regroupe les références à l’application par source. Plume compte les services, pilotes et tâches planifiées dont la cible correspond au programme. Un contrôle incomplet est signalé séparément.
@@ -93,7 +105,7 @@ Une référence peut subsister après un retrait réussi. Elle ne suffit pas à 
 
 ## Retrait manuel
 
-Depuis **Nettoyage**, cherche un nom précis ou choisis un dossier ou un fichier EXE. Le chemin sélectionné apparaît sous le champ. En modifiant le nom, tu repasses à une recherche par nom. Une correspondance de nom peut désigner des documents ou une autre application.
+Depuis **Nettoyage → Résidus d’applications**, cherche un nom précis ou choisis un dossier ou un fichier EXE. Le chemin sélectionné apparaît sous le champ. En modifiant le nom, tu repasses à une recherche par nom. Une correspondance de nom peut désigner des documents ou une autre application.
 
 Avec un EXE, Plume examine son dossier parent. Seuls les dossiers de programme admissibles directement sous `%LOCALAPPDATA%\Programs` peuvent être déplacés en retrait manuel. Les autres emplacements choisis sont consultatifs. Le filtre **Déplaçables** apparaît si la liste mélange les deux types de résultats.
 
@@ -113,7 +125,9 @@ Dans la fiche d’une application protégée, les fichiers restent en lecture se
 
 ## Nettoyage et données locales
 
-Les fichiers temporaires sont filtrés au premier niveau par extension, par ancienneté et par date de dernier accès. Windows peut fournir des dates incomplètes. Ferme les navigateurs avant de déplacer leurs caches. Les listes de documents récents ciblent les raccourcis locaux `.lnk`.
+Dans **Nettoyage → Fichiers et caches**, les fichiers temporaires sont filtrés au premier niveau par extension, par ancienneté et par date de dernier accès. Windows peut fournir des dates incomplètes. Ferme les navigateurs avant de déplacer leurs caches. Les listes de documents récents ciblent les raccourcis locaux `.lnk`.
+
+**Outils Windows** regroupe les raccourcis système, dont **Créer un point de restauration**.
 
 Le journal et la quarantaine se trouvent dans `%LOCALAPPDATA%\Plume-Data`. Les préférences et exclusions sont dans le profil WebView2. Les entrées de démarrage suspendues sont sous `HKCU\Software\Plume\Suspended`. Avant de cesser d’utiliser Plume, restaure les éléments et les démarrages à conserver.
 

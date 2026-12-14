@@ -67,8 +67,23 @@ module.exports = async function englishPreview({ p, btn, check, snap }) {
   await p.getByText(/outside quarantine/).waitFor()
   await shot("confirmation")
   await btn("Cancel").click()
+  await p.evaluate(() => {
+    window.sampleHistory = [
+      { name: "Ivoire Mail 2.4", action: "Entrée retirée de Windows", date: "14/12/2026 10:15" },
+      { name: "Polaris Music", action: "Entrée retirée de Windows", date: "13/12/2026 17:20" },
+    ]
+  })
   await btn("Cleanup").click()
+  await btn("App leftovers").waitFor()
+  await p.getByLabel("App name").waitFor()
+  await p.getByText("Ivoire Mail 2.4", { exact: true }).waitFor()
+  assert.doesNotMatch(await p.locator("main").innerText(), /Entrée retirée de Windows/)
   await shot("cleanup")
+  await btn("Files and caches").click()
+  await btn("Scan").waitFor()
+  await check()
+  await btn("App leftovers").click()
+  await p.getByLabel("App name").waitFor()
   await btn("Light theme").click()
   await btn("Tracking").click()
   await btn("Start tracking").click()
@@ -112,9 +127,32 @@ module.exports = async function englishPreview({ p, btn, check, snap }) {
   })
   await btn("Uninstall").click()
   await btn("Continue").click()
-  await p.getByText("No matches").waitFor()
+  const done = p.getByRole("dialog", { name: "Uninstall complete", exact: true })
+  const option = (name) => done.getByRole("button", { name })
+  await option("Later").waitFor()
+  await option("Targeted scan").waitFor()
+  await option("Deep scan").waitFor()
+  await shot("uninstall-complete")
+  const scans = () =>
+    p.evaluate(() =>
+      window.calls
+        .filter((c) => c.cmd === "scan")
+        .map(({ opt }) => [opt.id, opt.mode, opt.receipt]),
+    )
+  assert.deepEqual(await scans(), [])
+  await option("Targeted scan").click()
+  await p.getByText("No leftovers found").waitFor()
+  assert.deepEqual(await scans(), [["app1", "standard", "receipt-app1"]])
+  await btn("Deep scan").click()
+  await btn("Copy path").first().waitFor()
+  assert.equal(await p.getByLabel("Scan mode").inputValue(), "deep")
   await p.getByLabel("Scan mode").selectOption("force")
   await btn("Available").waitFor()
+  assert.deepEqual(await scans(), [
+    ["app1", "standard", "receipt-app1"],
+    ["app1", "deep", "receipt-app1"],
+    ["app1", "force", "receipt-app1"],
+  ])
   await p.setViewportSize({ width: 930, height: 620 })
   await shot("leftovers")
   assert.equal(await p.getByRole("img", { name: "Read-only" }).count(), 2)

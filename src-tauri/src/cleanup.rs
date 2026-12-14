@@ -300,6 +300,75 @@ fn add_key(items: &mut Vec<Item>, root: HKEY, prefix: &str, sub: &str, view: u32
         })
     }
 }
+
+// Probe only a direct child. Do not enumerate a profile, follow a junction,
+// measure game data, or infer ownership from a display name.
+fn profile_hint(out: &mut Vec<Item>, path: PathBuf) {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+        FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_ATTRIBUTE_REPARSE_POINT,
+    };
+    const SKIP: u32 = FILE_ATTRIBUTE_REPARSE_POINT
+        | FILE_ATTRIBUTE_OFFLINE
+        | FILE_ATTRIBUTE_RECALL_ON_OPEN
+        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+    let (Some(location), Some(name)) = (path.to_str(), path.file_name().and_then(|n| n.to_str()))
+    else {
+        return;
+    };
+    if crate::cancelled()
+        || !crate::fingerprint::valid_path(&path)
+        || out
+            .iter()
+            .any(|i| i.path.trim_end_matches('\\').eq_ignore_ascii_case(location))
+        || !path
+            .ancestors()
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .all(|p| {
+                fs::symlink_metadata(p).is_ok_and(|m| m.is_dir() && m.file_attributes() & SKIP == 0)
+            })
+    {
+        return;
+    }
+    out.push(Item {
+        id: location.into(),
+        name: name.into(),
+        path: location.into(),
+        category: "Emplacement".into(),
+        bytes: 0,
+        partial: false,
+        movable: false,
+        modified: 0,
+        note: "Nom dérivé ou données partagées · lecture seule".into(),
+        date: String::new(),
+        digest: String::new(),
+    });
+}
+
+fn profile_hints(out: &mut Vec<Item>, display: &str, deep: bool) {
+    if !allowed_name(display) {
+        return;
+    }
+    let product = if let Some(name) = crate::scope::versioned_profile(display) {
+        for root in ["APPDATA", "LOCALAPPDATA"] {
+            profile_hint(out, envpath(root).join(name));
+        }
+        name
+    } else {
+        display
+    };
+    if deep && crate::scope::profile_product(product) {
+        // No guessed slug, publisher, installation leaf or arbitrary sibling.
+        let label = product.to_ascii_lowercase();
+        let updater = format!("{label}-updater");
+        if !label.ends_with("-updater") && allowed_name(&updater) {
+            profile_hint(out, envpath("LOCALAPPDATA").join(updater));
+        }
+    }
+}
+
 pub fn leftovers(a: &App, manual: bool, deep: bool) -> Res<Vec<Item>> {
     let mut out = vec![];
     let exact = a.name.trim();
@@ -405,6 +474,9 @@ pub fn leftovers(a: &App, manual: bool, deep: bool) -> Res<Vec<Item>> {
                 KEY_WOW64_64KEY,
             );
         }
+    }
+    if a.kind != "Store" {
+        profile_hints(&mut out, exact, deep);
     }
     Ok(out)
 }
@@ -838,6 +910,68 @@ mod tests {
         assert_eq!(envpath("LOCALAPPDATA"), parent.join("Local"));
         assert_eq!(std::env::temp_dir(), parent);
         Some(parent)
+    }
+
+    #[test]
+    fn profile_hints_are_exact_read_only_and_cannot_be_promoted() {
+        let Some(_root) = isolated_profile() else {
+            return;
+        };
+        let roaming = envpath("APPDATA");
+        let local = envpath("LOCALAPPDATA");
+        for dir in [
+            roaming.join("PolarisNotes"),
+            local.join("polarisnotes-updater"),
+            roaming.join("polarisnotes-updater"),
+            local.join("polarisnotes-updater-old"),
+            local.join("Overwolf"),
+            local.join("Games"),
+            envpath("PROGRAMDATA").join("PolarisNotes"),
+        ] {
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("fixture.bin"), b"keep").unwrap();
+        }
+        let app = App {
+            name: "PolarisNotes 3.12.4-127".into(),
+            ..App::default()
+        };
+        let mut rows = vec![];
+        profile_hints(&mut rows, &app.name, false);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(Path::new(&rows[0].path), roaming.join("PolarisNotes"));
+        profile_hints(&mut rows, &app.name, true);
+        profile_hints(&mut rows, "PolarisNotes", true);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(Path::new(&rows[1].path), local.join("polarisnotes-updater"));
+        crate::scope::extend(&mut rows, &app, "force");
+        assert_eq!(rows.len(), 2);
+        for mut row in rows {
+            assert!(!row.movable && row.note.contains("lecture seule"));
+            assert_eq!(row.bytes, 0);
+            row.movable = true;
+            assert!(!permitted_origin(&row, Path::new(&row.path)));
+            assert!(check_source(&row).is_err());
+        }
+        let mut explicit = inspect(roaming.join("PolarisNotes"), "Dossier", "", true).unwrap();
+        assert!(explicit.movable);
+        crate::scope::protect_shared(std::slice::from_mut(&mut explicit), &[&app]);
+        assert!(!explicit.movable);
+    }
+
+    #[test]
+    #[ignore = "Reads direct directory metadata for a versioned test name on the current profile"]
+    fn live_profile_hints() {
+        let mut rows = vec![];
+        let display = std::env::var("PLUME_QA_DISPLAY_NAME").unwrap();
+        assert!(crate::scope::versioned_profile(&display).is_some());
+        profile_hints(&mut rows, &display, false);
+        let profiles = rows.len();
+        profile_hints(&mut rows, &display, true);
+        assert!(profiles <= 2 && rows.len() <= profiles + 1);
+        assert!(rows
+            .iter()
+            .all(|i| !i.movable && i.category == "Emplacement"));
+        eprintln!("profiles={profiles}, updater={}", rows.len() > profiles);
     }
 
     #[test]
