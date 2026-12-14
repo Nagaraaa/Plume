@@ -85,15 +85,18 @@ export function Switch({
   set,
   label,
   description,
+  disabled = false,
 }: {
   enabled: boolean
   set: () => void
   label: string
   description?: string
+  disabled?: boolean
 }) {
   return (
     <button
       role="switch"
+      disabled={disabled}
       aria-label={label}
       aria-description={description}
       aria-checked={enabled}
@@ -147,10 +150,12 @@ export function Dialog({
   title,
   close,
   children,
+  lock = false,
 }: {
   title: string
   close: () => void
   children: ReactNode
+  lock?: boolean
 }) {
   const { t } = useI18n()
   const ref = useRef<HTMLDialogElement>(null)
@@ -171,7 +176,13 @@ export function Dialog({
       <div className="row">
         <h2>{title}</h2>
         <i />
-        <Btn title={t("Fermer", "Close")} icon={X} style="flat" action={close} />
+        <Btn
+          title={t("Fermer", "Close")}
+          icon={X}
+          style="flat"
+          action={close}
+          disabled={lock}
+        />
       </div>
       {children}
     </dialog>

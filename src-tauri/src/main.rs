@@ -22,6 +22,7 @@ mod startup;
 mod system_links;
 mod trace;
 mod tracking;
+mod updates;
 mod watch;
 use cleanup::Item;
 use i18n::Lang;
@@ -776,7 +777,15 @@ fn rendered(app: tauri::AppHandle, rows: usize, complete: bool) {
 }
 fn main() {
     use tauri::Manager;
+    updates::remember_executable();
     tauri::Builder::default()
+        .on_window_event(|_, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if updates::swapping() {
+                    api.prevent_close();
+                }
+            }
+        })
         .setup(|app| {
             if diagnostic() {
                 let handle = app.handle().clone();
@@ -792,6 +801,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             rendered,
             i18n::set_language,
+            updates::check_update,
+            updates::install_update,
             cancel_scan,
             diagnostic_mode,
             maintenance::checkpoint,

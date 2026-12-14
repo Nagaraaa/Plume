@@ -76,6 +76,7 @@ import mark from "./mark.svg"
 import "./style.css"
 import "./polish.css"
 import { Inspector } from "./Inspector"
+import { Updates, useUpdates, version } from "./Updates"
 import { Cleaner } from "./Cleaner"
 import { Findings } from "./Findings"
 import {
@@ -234,6 +235,8 @@ function Workspace({
     [toast, setToast] = useState(""),
     [countdown, setCount] = useState(0)
   const notify = (message: string) => setToast(localize(message))
+  const updates = useUpdates(pref.checkUpdates, () => show((current) => current || "updates"))
+  const updateLabel = t("Mises à jour", "Updates")
   const [switching, setSwitching] = useState(false)
   async function switchLanguage(language: Language) {
     if (pref.language === language || switching) return
@@ -521,7 +524,10 @@ function Workspace({
         } catch {
           complete = false
         }
-        await invoke("rendered", { rows: document.querySelectorAll(".entry").length, complete })
+        await invoke("rendered", {
+          rows: document.querySelectorAll(".entry").length,
+          complete,
+        })
       })
       .catch(() => {})
   }, [loading, storeLoading, storeError])
@@ -1008,6 +1014,12 @@ function Workspace({
               </React.Fragment>
             )
           })}
+          {updates.offer && (
+            <button className="newRelease" onClick={() => show("updates")}>
+              <Download />
+              Plume {updates.offer.version}
+            </button>
+          )}
         </nav>
         <div className="asidefoot">
           <button className={page === 6 ? "current" : ""} onClick={() => go(6)}>
@@ -1354,7 +1366,10 @@ function Workspace({
                       onClick={() => flip(k)}
                       title={
                         k === "bytes"
-                          ? t("Taille déclarée par l’éditeur", "Size reported by the publisher")
+                          ? t(
+                              "Taille déclarée par l’éditeur",
+                              "Size reported by the publisher",
+                            )
                           : columnTitle(k)
                       }
                     >
@@ -1849,6 +1864,18 @@ function Workspace({
                 action={() => tool("data")}
               />
             </div>
+            <button
+              type="button"
+              className="item info updateSetting"
+              aria-label={updateLabel}
+              onClick={() => show("updates")}
+            >
+              <RefreshCw />
+              {updateLabel}
+              <i />
+              {updates.offer && <span>Plume {updates.offer.version}</span>}
+              <ChevronRight />
+            </button>
             <button type="button" className="item info" onClick={() => show("about")}>
               <img src={mark} width="21" alt="" />
               {t("À propos", "About")}
@@ -1929,12 +1956,21 @@ function Workspace({
           )}
         </div>
       )}
+      {modal === "updates" && (
+        <Updates
+          updates={updates}
+          auto={pref.checkUpdates}
+          setAuto={(checkUpdates) => settings({ checkUpdates })}
+          tracking={!!watch?.active}
+          close={() => show("")}
+        />
+      )}
       {modal === "about" && (
         <Dialog title={t("À propos", "About")} close={() => show("")}>
           <div className="row aboutPlume">
             <img src={mark} width="44" alt="" />
             <div>
-              <b>Plume 0.7.0</b>
+              <b>Plume {version}</b>
               <small>Windows x64 · MIT</small>
             </div>
           </div>
@@ -2092,7 +2128,10 @@ function Workspace({
         <div className="overlay">
           <div className="progress">
             <Crosshair />
-            {t("Passez à la fenêtre à identifier ·", "Switch to the window to identify ·")}{" "}
+            {t(
+              "Passez à la fenêtre à identifier ·",
+              "Switch to the window to identify ·",
+            )}{" "}
             {countdown} s
             <Btn
               label={t("Annuler", "Cancel")}

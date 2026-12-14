@@ -191,6 +191,7 @@ export type Column = "name" | "publisher" | "version" | "when" | "bytes"
 export type Language = "fr" | "en"
 export type Prefs = {
   language: Language
+  checkUpdates: boolean
   theme: "dark" | "light" | "auto"
   dense: boolean
   layout: "grid" | "list"
@@ -202,6 +203,7 @@ export type Prefs = {
 }
 export const defaults: Prefs = {
   language: "fr",
+  checkUpdates: false,
   theme: "dark",
   dense: false,
   layout: "list",
@@ -382,6 +384,7 @@ export function preferenceData(raw: string | null, locale = "fr"): Prefs {
     const keys = Object.keys(labels) as Column[]
     return {
       language: p.language === "en" ? "en" : "fr",
+        checkUpdates: p.checkUpdates === true,
       theme: p.theme === "light" || p.theme === "auto" ? p.theme : "dark",
       dense: p.dense === true,
       after: p.after !== false,

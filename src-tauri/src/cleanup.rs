@@ -587,7 +587,7 @@ fn retire_manifest(dir: &Path, it: &Item) {
         retire(&folder);
     }
 }
-fn move_once(src: &Path, dest: &Path) -> Res<()> {
+pub(crate) fn move_once(src: &Path, dest: &Path) -> Res<()> {
     use std::os::windows::ffi::OsStrExt;
     if src.components().next() != dest.components().next() {
         return Err("La quarantaine et le fichier doivent être sur le même lecteur.".into());

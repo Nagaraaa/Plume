@@ -1,0 +1,103 @@
+[
+  {
+    "version": "0.8.0",
+    "fr": [
+      "Vérifie les mises à jour depuis les réglages ou au démarrage.",
+      "Lis les nouveautés avant d’installer. Plume vérifie le fichier et garde la version précédente."
+    ],
+    "en": [
+      "Check for updates in Settings or at startup.",
+      "Read what’s new before installing. Plume verifies the file and keeps the previous version."
+    ]
+  },
+  {
+    "version": "0.7.0",
+    "fr": [
+      "Passe du français à l’anglais sans redémarrer. Les rapports suivent la langue choisie."
+    ],
+    "en": [
+      "Switch between English and French without restarting. Reports follow your language choice."
+    ]
+  },
+  {
+    "version": "0.6.0",
+    "fr": [
+      "Compare deux relevés d’installation et vérifie les ajouts encore présents après le retrait."
+    ],
+    "en": [
+      "Compare installation snapshots and check which additions remain after uninstalling."
+    ]
+  },
+  {
+    "version": "0.5.2",
+    "fr": [
+      "Avant de retirer Vanguard, vérifie quels jeux Riot en ont encore besoin."
+    ],
+    "en": [
+      "See which Riot games still need Vanguard before removing it."
+    ]
+  },
+  {
+    "version": "0.5.1",
+    "fr": [
+      "Une réinstallation invalide les anciennes analyses. Plume revérifie les fichiers avant de les restaurer."
+    ],
+    "en": [
+      "Reinstalling an app invalidates old scans. Plume rechecks files before restoring them."
+    ]
+  },
+  {
+    "version": "0.5.0",
+    "fr": [
+      "Repère les dossiers partagés et recherche les applications par éditeur, chemin ou version."
+    ],
+    "en": [
+      "Find shared folders and search apps by publisher, path or version."
+    ]
+  },
+  {
+    "version": "0.4.1",
+    "fr": [
+      "La confirmation de mise en quarantaine précise les conséquences de ta sélection."
+    ],
+    "en": [
+      "Quarantine confirmations explain how your selection affects the app."
+    ]
+  },
+  {
+    "version": "0.4.0",
+    "fr": [
+      "L’analyse approfondie vérifie aussi les raccourcis. Les fichiers de programme sont contrôlés par SHA-256."
+    ],
+    "en": [
+      "Deep scans now check shortcuts. Plume verifies program files with SHA-256."
+    ]
+  },
+  {
+    "version": "0.3.2",
+    "fr": [
+      "Les fichiers des applications protégées restent en lecture seule pendant le retrait manuel."
+    ],
+    "en": [
+      "Protected apps’ files stay read-only during manual removal."
+    ]
+  },
+  {
+    "version": "0.3.1",
+    "fr": [
+      "Repère les associations de fichiers dans « Ouvrir avec »."
+    ],
+    "en": [
+      "See file associations listed under Open with."
+    ]
+  },
+  {
+    "version": "0.3.0",
+    "fr": [
+      "Relance l’analyse sans rouvrir le désinstalleur."
+    ],
+    "en": [
+      "Rescan without reopening the uninstaller."
+    ]
+  }
+]

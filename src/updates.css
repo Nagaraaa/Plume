@@ -1,0 +1,89 @@
+dialog:has(.updateSheet) {
+  width: 468px;
+  max-height: calc(100vh - 42px);
+  overflow-y: auto;
+}
+.updateRow {
+  padding: 18px 0;
+}
+.updateSheet small {
+  display: block;
+  color: var(--secondary);
+  margin-top: 3px;
+}
+.updateSheet b {
+  font-weight: 600;
+}
+.updateSheet .link {
+  margin: 18px 0 0;
+  gap: 7px;
+  color: var(--focus);
+  font-size: 13px;
+}
+.updateSheet .link svg {
+  width: 14px;
+}
+.updateSheet ul {
+  margin: 9px 0 12px;
+  padding-left: 18px;
+  color: var(--secondary);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.updateSheet li + li {
+  margin-top: 5px;
+}
+.updateSheet .offer {
+  background: var(--tint);
+  padding: 16px;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.updateSheet .offer b,
+.updateStatus {
+  color: var(--focus);
+}
+.updateSheet .offer ul,
+.updateSheet .offer span {
+  color: var(--text);
+}
+.updateSheet .offer b {
+  font-size: 15px;
+}
+.updateSheet .offer span {
+  font-size: 12px;
+}
+.updateSheet p.updateError {
+  margin: 0;
+  color: var(--danger);
+}
+.releaseNotes {
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
+.releaseNotes summary {
+  cursor: pointer;
+  color: var(--secondary);
+}
+.releaseNotes summary:hover {
+  color: var(--text);
+}
+.releaseNotes details > div {
+  margin-top: 14px;
+}
+.settings .updateSetting {
+  border-bottom: 1px solid var(--rule);
+}
+.updateSetting span {
+  font-weight: 500;
+  color: var(--focus);
+}
+nav button.newRelease {
+  margin-top: 12px;
+  color: var(--focus);
+  background: var(--tint);
+}
+nav button.newRelease:hover {
+  background: var(--hover);
+}

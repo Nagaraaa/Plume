@@ -30,7 +30,7 @@ foreach ($scale in '1','1.25','1.5') {
 
 [Le scénario](qa/preview.cjs) lit `dist` et crée les captures dans `qa/output/playwright`. Les fichiers d’essai natifs se trouvent dans `src-tauri/target/qa`. Le [workflow Windows](.github/workflows/windows.yml) permet de lancer ces vérifications manuellement depuis GitHub Actions.
 
-Les quatre tests Rust marqués `#[ignore]` dépendent du profil réel. Ils lisent les inventaires, une référence PDF précise, les références système et les métadonnées du suivi. Le contrôle PDF suppose que l’association existe déjà. N’ajoute pas de clé pour faire réussir ces tests.
+Certains tests Rust marqués `#[ignore]` lisent les inventaires, une référence PDF précise, les références système ou les métadonnées du suivi sur le profil réel. Le contrôle PDF suppose que l’association existe déjà. N’ajoute pas de clé pour le faire réussir. Les tests de mise à jour utilisent un dossier de publication local ou accèdent à GitHub selon le scénario.
 
 Pour tester le suivi et la protection des réglages dans des ruches privées, exécute
 

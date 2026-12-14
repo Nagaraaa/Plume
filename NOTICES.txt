@@ -1,4 +1,4 @@
-Plume 0.7.0 — Notices des composants tiers
+Plume 0.8.0 — Notices des composants tiers
 
 Les composants tiers conservent leurs licences respectives. La liste comprend aussi les dépendances de compilation. Les versions Rust non modifiées sont accessibles à l’adresse indiquée pour chaque composant. Les textes identiques sont regroupés.
 

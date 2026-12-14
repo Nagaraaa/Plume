@@ -1,0 +1,271 @@
+import { useEffect, useRef, useState } from "react"
+import { invoke } from "@tauri-apps/api/core"
+import { Check, Download, ExternalLink, LoaderCircle, RefreshCw } from "lucide-react"
+import { Btn, Dialog, Switch } from "./components"
+import { useI18n, type Translator } from "./i18n"
+import releases from "./releases.json"
+import { isUpgrade } from "./updateModel"
+import "./updates.css"
+
+export const version = releases[0].version
+type Note = (typeof releases)[number]
+type Offer = Note & { preview: boolean; size: number }
+type Status = "idle" | "checking" | "current" | "available" | "installing" | "error"
+
+function message(t: Translator, reason: string) {
+  switch (reason) {
+    case "signature":
+      return t("Signature de mise à jour invalide.", "Invalid update signature.")
+    case "integrity":
+      return t(
+        "Le fichier téléchargé ne correspond pas à la version annoncée.",
+        "The download doesn’t match the release.",
+      )
+    case "rate":
+      return t(
+        "Limite GitHub atteinte. Réessaie plus tard.",
+        "GitHub limit reached. Try again later.",
+      )
+    case "network":
+      return t(
+        "GitHub est inaccessible. Vérifie ta connexion.",
+        "Can’t reach GitHub. Check your connection.",
+      )
+    case "location":
+      return t(
+        "Utilise un dossier local accessible en écriture.",
+        "Use a writable folder on a local drive.",
+      )
+    case "admin":
+      return t(
+        "Relance Plume sans droits administrateur.",
+        "Restart Plume without administrator privileges.",
+      )
+    case "unavailable":
+      return t("Mise à jour manuelle sur GitHub.", "Update manually on GitHub.")
+    case "busy":
+      return t("Une autre opération est en cours.", "Another operation is in progress.")
+    case "tracking":
+      return t("Termine le suivi avant de redémarrer.", "Finish tracking before restarting.")
+    case "launch":
+      return t(
+        "Échec du lancement. Version précédente rétablie.",
+        "Launch failed. Previous version restored.",
+      )
+    case "recovery":
+      return t(
+        "Remplacement interrompu. Vérifie le fichier .previous dans le dossier de Plume.",
+        "Update interrupted. Check the .previous file in the Plume folder.",
+      )
+    case "changed":
+      return t(
+        "Version modifiée. Relance la vérification.",
+        "The release changed. Check again.",
+      )
+    case "install":
+      return t(
+        "Remplacement impossible. Ferme les autres copies de Plume.",
+        "Can’t replace Plume. Close any other copies.",
+      )
+    default:
+      return t("Impossible de vérifier cette version.", "Couldn’t verify this release.")
+  }
+}
+
+export function useUpdates(auto: boolean, openNews: () => void) {
+  const [offer, setOffer] = useState<Offer | null>(null)
+  const [status, setStatus] = useState<Status>("idle")
+  const [error, setError] = useState("")
+  const busy = useRef(false)
+  async function check() {
+    if (busy.current) return
+    busy.current = true
+    setStatus("checking")
+    setOffer(null)
+    try {
+      const result = await invoke<Offer | null>("check_update")
+      setOffer(result)
+      setStatus(result ? "available" : "current")
+    } catch (e) {
+      setStatus("error")
+      setError(String(e))
+    } finally {
+      busy.current = false
+    }
+  }
+  async function install() {
+    if (!offer || busy.current) return
+    busy.current = true
+    setStatus("installing")
+    try {
+      const restarting = await invoke<boolean>("install_update", { version: offer.version })
+      if (!restarting) setStatus("available")
+    } catch (e) {
+      setOffer(null)
+      setStatus("error")
+      setError(String(e))
+    } finally {
+      busy.current = false
+    }
+  }
+  useEffect(() => {
+    let disposed = false
+    void invoke<boolean>("diagnostic_mode")
+      .then((diagnostic) => {
+        if (disposed || diagnostic) return
+        try {
+          const previous = localStorage.getItem("plume.version")
+          if (isUpgrade(previous, version)) openNews()
+          localStorage.setItem("plume.version", version)
+        } catch {
+          /* Updates also work without saved preferences. */
+        }
+        if (auto) void check()
+      })
+      .catch(() => {})
+    return () => {
+      disposed = true
+    }
+  }, [])
+  return { offer, status, check, install, error }
+}
+
+function Summary({ note }: { note: Note }) {
+  const { language } = useI18n()
+  return (
+    <ul>
+      {note[language].map((line) => (
+        <li key={line}>{line}</li>
+      ))}
+    </ul>
+  )
+}
+
+type UpdateProps = {
+  updates: ReturnType<typeof useUpdates>
+  auto: boolean
+  setAuto: (value: boolean) => void
+  tracking: boolean
+  close: () => void
+}
+export function Updates({ updates, auto, setAuto, tracking, close }: UpdateProps) {
+  const { t, size } = useI18n()
+  const { status, offer, check, install, error } = updates
+  const installing = status === "installing"
+  const running = installing || status === "checking"
+  const autoLabel = t("Vérifier au démarrage", "Check at startup")
+  const [linkError, setLinkError] = useState(false)
+  return (
+    <Dialog
+      title={t("Mises à jour", "Updates")}
+      close={installing ? () => {} : close}
+      lock={installing}
+    >
+      <div className="updateSheet">
+        <div className="row updateRow">
+          <div>
+            <b>Plume {version}</b>
+            <small>Windows x64</small>
+          </div>
+          <i />
+          <Btn
+            label={
+              status === "checking"
+                ? t("Vérification…", "Checking…")
+                : t("Vérifier maintenant", "Check now")
+            }
+            action={check}
+            disabled={running}
+            icon={RefreshCw}
+          />
+        </div>
+        <div aria-live="polite">
+          {status === "current" && (
+            <div className="row updateStatus">
+              <Check />
+              {t("Plume est à jour.", "Plume is up to date.")}
+            </div>
+          )}
+          {status === "error" && (
+            <p className="updateError" role="alert">
+              {message(t, error)}
+            </p>
+          )}
+          {offer && (
+            <div className="offer">
+              <div className="row">
+                <b>Plume {offer.version}</b>
+                <i />
+                <span>
+                  {offer.preview ? t("Préversion · ", "Preview · ") : ""}
+                  {size(offer.size)}
+                </span>
+              </div>
+              <Summary note={offer} />
+              {tracking && <p>{message(t, "tracking")}</p>}
+              {installing ? (
+                <div role="status" className="row">
+                  <LoaderCircle className="spin" />
+                  {t("Mise à jour en cours…", "Updating Plume…")}
+                </div>
+              ) : (
+                <Btn
+                  label={t("Installer et relancer", "Install and restart")}
+                  style="primary"
+                  icon={Download}
+                  disabled={tracking}
+                  action={install}
+                />
+              )}
+            </div>
+          )}
+        </div>
+        <div className="row updateRow">
+          <div>
+            <b>{autoLabel}</b>
+            <small>{t("GitHub · préversions incluses", "GitHub · includes previews")}</small>
+          </div>
+          <i />
+          <Switch
+            label={autoLabel}
+            enabled={auto}
+            disabled={running}
+            set={() => {
+              setAuto(!auto)
+              if (!auto) void check()
+            }}
+          />
+        </div>
+        <div className="releaseNotes">
+          <b>
+            {t("Nouveautés", "What’s new")} · {version}
+          </b>
+          <Summary note={releases[0]} />
+          <details>
+            <summary>{t("Versions précédentes", "Previous versions")}</summary>
+            {releases.slice(1).map((note) => (
+              <div key={note.version}>
+                <b>{note.version}</b>
+                <Summary note={note} />
+              </div>
+            ))}
+          </details>
+        </div>
+        <button
+          className="link"
+          disabled={installing}
+          onClick={() => {
+            setLinkError(false)
+            void invoke("tool", { id: "plume-releases" }).catch(() => setLinkError(true))
+          }}
+        >
+          {t("Versions sur GitHub", "Releases on GitHub")}
+          <ExternalLink />
+        </button>
+        {linkError && (
+          <span role="alert">{t("Ouverture impossible.", "Couldn’t open the link.")}</span>
+        )}
+      </div>
+    </Dialog>
+  )
+}

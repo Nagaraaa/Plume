@@ -1,5 +1,11 @@
 # Historique
 
+## 0.8.0 · 14 décembre 2026
+
+- **Réglages → Mises à jour** permet de vérifier les nouvelles versions, préversions comprises. La vérification au démarrage est facultative.
+- Plume résume les nouveautés avant et après l’installation. Les résumés des versions précédentes restent consultables.
+- Après confirmation, Plume vérifie le manifeste signé et le fichier téléchargé, garde l’ancien exécutable dans le même dossier et redémarre. Le passage de la 0.7.0 à la 0.8.0 nécessite un téléchargement manuel.
+
 ## 0.7.0 · 14 décembre 2026
 
 - **Réglages → Langue** permet de passer du français à l’anglais sans redémarrage. Le choix reste enregistré pour les prochaines sessions.

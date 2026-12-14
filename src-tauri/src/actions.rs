@@ -20,6 +20,9 @@ fn support_page(id: &str) -> Option<&'static str> {
 }
 
 pub fn tools(id: &str) -> Res<()> {
+    if id == "plume-releases" {
+        return shell("https://github.com/Nagaraaa/Plume/releases", "", false).map(|_| ());
+    }
     if let Some(page) = support_page(id) {
         return shell(page, "", false).map(|_| ());
     }

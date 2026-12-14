@@ -4,6 +4,7 @@ const { chromium } = require("playwright"),
   assert = require("node:assert/strict")
 const scale = Number(process.env.PLUME_QA_SCALE || 1)
 const englishPreview = require("./language.cjs")
+const updatesPreview = require("./updates.cjs")
 assert([1, 1.25, 1.5].includes(scale))
 const out = path.join(
   __dirname,
@@ -173,6 +174,18 @@ fs.mkdirSync(out, { recursive: true })
             window.nativeLanguage = opt.language
             return
           }
+          if (cmd === "check_update") {
+            if (window.simulate === "update-signature") throw "signature"
+            if (window.simulate !== "update-available") return null
+            return {
+              version: "0.9.0",
+              fr: ["Un détail corrigé."],
+              en: ["One fix."],
+              size: 12345678,
+              preview: true,
+            }
+          }
+          if (cmd === "install_update") return false // Native confirmation cancelled.
           if (
             cmd === "tool" &&
             [
@@ -1244,6 +1257,8 @@ fs.mkdirSync(out, { recursive: true })
     assert.equal(await p.getByText("Services Windows", { exact: true }).count(), 0)
     assert.deepEqual(errors, [])
     await englishPreview({ p, btn, check, snap })
+    assert.deepEqual(errors, [])
+    await updatesPreview({ p, btn, check, snap })
     assert.deepEqual(errors, [])
     console.log("Scale " + scale + ", axe-core, " + checked + " audits", JSON.stringify(issues))
     console.log(

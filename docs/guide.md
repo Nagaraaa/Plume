@@ -8,6 +8,22 @@ Dans **Réglages → Langue**, choisis **Français** ou **English**. Le changeme
 
 Les profils existants restent en français. Au premier lancement sur un nouveau profil, Plume utilise le français si la langue du système commence par « fr », sinon l’anglais. Les désinstalleurs des éditeurs et les fenêtres de Windows gardent leurs propres réglages.
 
+## Mettre à jour Plume
+
+**Tu utilises la 0.7.0 ?** Ferme Plume et [télécharge la 0.8.0 sur GitHub](https://github.com/Nagaraaa/Plume/releases/tag/v0.8.0). Tu peux lancer `Plume.exe` seul ou extraire `Plume-v0.8.0-windows-x64.zip` dans un nouveau dossier pour obtenir aussi les guides. Plume lit lui-même le fichier `plume-update.json` lors des vérifications suivantes.
+
+À partir de la 0.8.0, utilise **Réglages → Mises à jour**.
+
+1. Clique sur **Vérifier maintenant**. Plume recherche une version plus récente sur GitHub, préversions comprises. L’option **Vérifier au démarrage**, désactivée par défaut, lance une vérification dès son activation puis à chaque démarrage.
+2. Lis le résumé des nouveautés. Termine ou annule tout suivi en cours. Exporte le rapport si tu veux le conserver, car le redémarrage efface le rapport en mémoire.
+3. Choisis **Installer et relancer** puis confirme dans la fenêtre de Plume. L’application vérifie le téléchargement, remplace son exécutable et redémarre. Tu retrouves alors les nouveautés en un à trois points. Les résumés précédents restent disponibles dans l’historique des versions.
+
+Plume conserve tes réglages, ton journal et ta quarantaine. Il garde aussi l’ancien exécutable dans le même dossier sous le nom `Plume-<ancienne version>-<id>.previous`. Pour actualiser les guides, télécharge le nouveau ZIP.
+
+Si l’installation est bloquée, vérifie que Plume fonctionne sans élévation de privilèges et que tu peux écrire dans son dossier. Utilise un disque local fixe et un chemin sans lien symbolique ni jonction. En cas d’erreur de signature ou d’intégrité, interromps la mise à jour et conserve la version actuelle.
+
+Si la nouvelle version se ferme pendant les premières secondes, Plume tente de remettre l’ancienne en place. Si le problème survient plus tard, ferme Plume. Pour revenir à la version précédente, copie le fichier `.previous` créé pendant la mise à jour dans un nouveau dossier et renomme cette copie `Plume.exe`. En cas de doute sur l’origine de ce fichier, reprends la version voulue sur GitHub.
+
 ## Trouver une application
 
 | Raccourci | Action |

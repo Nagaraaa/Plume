@@ -1,12 +1,20 @@
 # Sécurité
 
-Plume 0.7.0 est une préversion non signée. Sauvegarde tes données avant de tester une désinstallation. Privilégie un environnement isolé et un compte standard. Vérifie la commande du désinstalleur avant de l’autoriser.
+L’exécutable de Plume 0.8.0 ne porte pas de signature Windows Authenticode. Pour le premier téléchargement, utilise la [publication officielle](https://github.com/Nagaraaa/Plume/releases/tag/v0.8.0). Sauvegarde tes données avant de tester une désinstallation. Privilégie un environnement isolé et un compte standard. Vérifie la commande du désinstalleur avant de l’autoriser.
 
 ## Signaler un problème sensible
 
 Utilise le signalement privé de GitHub dans **Security → Report a vulnerability** si ce bouton est disponible. À défaut, ouvre une demande de contact sans publier de détail technique sensible. N’envoie jamais de journal brut, de fichier de registre, de manifeste de quarantaine ou de capture contenant des chemins personnels.
 
 Indique la version de Plume, la version de Windows, la portée du compte et les étapes minimales pour reproduire le problème avec des données fictives. Si une opération a déplacé des fichiers inattendus, conserve leur quarantaine et son manifeste. Ne poursuis pas le nettoyage.
+
+## Mises à jour portables
+
+Le module de mise à jour accède au réseau quand tu demandes une vérification ou une installation. **Vérifier au démarrage** est désactivé par défaut. Les requêtes HTTPS passent par WinHTTP vers GitHub et ses serveurs de téléchargement. Plume ne transmet pas l’inventaire des applications.
+
+Plume vérifie localement la signature ECDSA P-256 du champ `payload` décodé de `plume-update.json`. Il utilise SHA-256, la clé publique intégrée à Plume et les fonctions cryptographiques de Windows (CNG). La signature couvre la version, les notes dans les deux langues, la taille et l’empreinte SHA-256 de `Plume.exe`. Elle ne couvre pas le ZIP. Ce contrôle suppose que tu fais déjà confiance à la copie de Plume utilisée pour la mise à jour.
+
+Après confirmation, Plume vérifie à nouveau l’offre puis compare la taille et l’empreinte du fichier reçu aux valeurs attendues. Il refuse le remplacement en mode administrateur, pendant un suivi actif ou dans un dossier redirigé. La version précédente reste dans le même dossier.
 
 ## Suivi et rapports
 

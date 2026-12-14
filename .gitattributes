@@ -2,4 +2,5 @@
 *.ico binary
 *.png binary
 *.zip binary
+*.bin binary
 NOTICES.txt -whitespace linguist-generated=true
