@@ -66,6 +66,7 @@ import {
   refine,
   sameInstallation,
   scanMatchesInventory,
+  vanguardNote,
   selectRange,
   statusLabels,
   normalize,
@@ -200,6 +201,7 @@ function App() {
     [withPoint, setPoint] = useState(false),
     [shortcuts, setShortcuts] = useState<{ name: string; path: string; scope: string }[]>([])
   const currentScan = page === 2 ? scan?.request : undefined
+  const riotNote = modal === "uninstall" ? vanguardNote(queue, catalog) : ""
   const inventories = useRef(new Map<boolean, AppInfo[]>()),
     refreshing = useRef(new Map<boolean, Promise<void>>()),
     list = useRef<HTMLDivElement>(null),
@@ -1628,7 +1630,7 @@ function App() {
           <div className="row aboutPlume">
             <img src={mark} width="44" alt="" />
             <div>
-              <b>Plume 0.5.1</b>
+              <b>Plume 0.5.2</b>
               <small>Windows x64 · MIT</small>
             </div>
           </div>
@@ -1656,6 +1658,15 @@ function App() {
               </div>
             ))}
           </div>
+          {riotNote && (
+            <div className="uninstallNote" role="note">
+              {riotNote}{" "}
+              <button className="link" onClick={() => tool("riot-vanguard")}>
+                Guide Riot
+                <ArrowUpRight aria-hidden="true" />
+              </button>
+            </div>
+          )}
           <p>
             {queue.length > 1 && "Confirmez chaque désinstallation séparément. "}
             Le désinstalleur peut effacer des données hors quarantaine.

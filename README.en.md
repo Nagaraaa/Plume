@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="#build-on-windows"><strong>Build Plume 0.5.1</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases">Published releases</a> · <a href="docs/guide.md">French user guide</a>
+  <a href="#build-on-windows"><strong>Build Plume 0.5.2</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases">Published releases</a> · <a href="docs/guide.md">French user guide</a>
 </p>
 
 ![Plume showing installed applications and comparing reported size with folder size](docs/images/detail.png)
@@ -24,7 +24,7 @@ Extract the portable ZIP or [build Plume from source](#build-on-windows).
 Run `Plume.exe` as your regular user. You need WebView2 and Windows PowerShell 5.1. Press <kbd>Ctrl</kbd> + <kbd>F</kbd>, open an application and choose **Rechercher les résidus** to inspect paths without moving anything.
 
 > [!IMPORTANT]
-> **Unsigned preview 0.5.1.** Use a test environment for uninstalls. Quarantine can restore items moved by Plume. It cannot undo changes made by a publisher’s uninstaller. Quarantined files still occupy disk space.
+> **Unsigned preview 0.5.2.** Use a test environment for uninstalls. Quarantine can restore items moved by Plume. It cannot undo changes made by a publisher’s uninstaller. Quarantined files still occupy disk space.
 
 Use the magnifying glass to search a particular field. The **Dossier partagé** filter shows apps that share an installation folder. Plume identifies the other programs in the details panel and prevents quarantining ambiguous data.
 

@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="#compiler-sur-windows"><strong>Compiler Plume 0.5.1</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases">Versions publiées</a> · <a href="docs/guide.md">Guide</a>
+  <a href="#compiler-sur-windows"><strong>Compiler Plume 0.5.2</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases">Versions publiées</a> · <a href="docs/guide.md">Guide</a>
 </p>
 
 ![Liste des applications et fiche d’Atlas Studio avec sa taille déclarée et la mesure du dossier](docs/images/detail.png)
@@ -26,7 +26,7 @@ Extrais le ZIP portable dans un dossier ou [compile Plume](#compiler-sur-windows
 3. Choisis **Rechercher les résidus** pour examiner les chemins sans déplacer de fichier.
 
 > [!IMPORTANT]
-> **Préversion 0.5.1 non signée.** Utilise un environnement de test pour les désinstallations. La quarantaine peut restaurer les éléments que Plume a déplacés. Elle ne peut pas annuler les actions du désinstalleur de l’éditeur.
+> **Préversion 0.5.2 non signée.** Utilise un environnement de test pour les désinstallations. La quarantaine peut restaurer les éléments que Plume a déplacés. Elle ne peut pas annuler les actions du désinstalleur de l’éditeur.
 
 La loupe permet de cibler un champ. Le filtre **Dossier partagé** regroupe les applications qui utilisent le même emplacement. Plume affiche les autres logiciels concernés dans la fiche et protège les résidus ambigus.
 

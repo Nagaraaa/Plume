@@ -9,6 +9,11 @@ pub fn tools(id: &str) -> Res<()> {
         "storage" => "ms-settings:storagesense".to_string(),
         "temp" => "ms-settings:storagesense".to_string(),
         "restore" => local("SystemPropertiesProtection.exe"),
+        // A fixed support page, never a URL from a registry entry or the WebView.
+        "riot-vanguard" => {
+            "https://support.riotgames.com/fr-fr/riot/performance/uninstall-and-disable-vanguard"
+                .into()
+        }
         "manager" => local("Taskmgr.exe"),
         "programs" => local("appwiz.cpl"),
         "services" => local("services.msc"),

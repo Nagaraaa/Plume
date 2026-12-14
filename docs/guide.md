@@ -34,6 +34,8 @@ Quand plusieurs logiciels partagent un dossier, vérifie les noms dans la fiche 
 
 **Arrêter après celle-ci** laisse finir l’assistant déjà lancé. Un refus, une erreur, une demande de redémarrage ou une entrée toujours présente interrompt la file.
 
+Pour Riot Vanguard, VALORANT et League of Legends, la confirmation tient compte des jeux détectés que tu conserves. **Guide Riot** ouvre [l’aide officielle](https://support.riotgames.com/fr-fr/riot/performance/uninstall-and-disable-vanguard) dans ton navigateur, uniquement sur demande.
+
 ## Retrait manuel
 
 Depuis **Nettoyage**, cherche un nom précis ou choisis un dossier ou un fichier EXE. Le chemin sélectionné apparaît sous le champ. En modifiant le nom, tu repasses à une recherche par nom. Une correspondance de nom peut désigner des documents ou une autre application.

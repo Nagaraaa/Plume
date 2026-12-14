@@ -161,6 +161,7 @@ fs.mkdirSync(out, { recursive: true })
         metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
         invoke: async (cmd, opt) => {
           window.calls.push({ cmd, opt })
+          if (cmd === "tool" && opt.id === "riot-vanguard") return
           if (cmd === "uninstall") {
             if (window.simulate === "success" && opt.id === "app1") return removed(opt.id)
             if (window.simulate === "inventory-error") {
@@ -443,6 +444,8 @@ fs.mkdirSync(out, { recursive: true })
     const restorePoint = p.getByRole("checkbox", { name: "Créer un point de restauration" })
     await restorePoint.waitFor()
     await p.getByText(/hors quarantaine/).waitFor()
+    assert.equal(await p.getByRole("dialog").getByRole("note").count(), 0)
+    assert.equal(await btn("Guide Riot").count(), 0)
     await snap("confirmation")
     await p.locator("label.pointRow").click()
     assert(await restorePoint.isChecked())
@@ -926,6 +929,65 @@ fs.mkdirSync(out, { recursive: true })
       ],
     )
     assert(!(await p.evaluate(() => window.calls.some((c) => c.cmd === "change_files"))))
+
+    // Keep these registrations out of all the general inventory and removal fixtures.
+    await p.setViewportSize({ width: 1216, height: 780 })
+    await resetApps()
+    const riotApps = ["Riot Vanguard", "VALORANT", "League of Legends"]
+    await p.evaluate(
+      (names) => {
+        for (const name of names) {
+          const location = "C:\\Program Files\\" + name
+          window.apps.push({
+            ...window.apps[1],
+            id: "qa-" + name,
+            name,
+            publisher: name === "Vanguard" ? "" : "Riot Games, Inc.",
+            version: "",
+            location,
+            key: "HKLM\\Software\\Demo\\" + name,
+            uninstall: location + "\\uninstall.exe",
+          })
+        }
+      },
+      ["Vanguard", ...riotApps],
+    )
+    await p.keyboard.press("F5")
+    const confirmation = p.getByRole("dialog", { name: /Désinstaller/ })
+    const note = confirmation.getByRole("note")
+    const guide = confirmation.getByRole("button", { name: "Guide Riot", exact: true })
+    const externalActions = () =>
+      p.evaluate(() => window.calls.filter((c) => ["tool", "uninstall"].includes(c.cmd)))
+    for (const name of ["Vanguard", ...riotApps]) {
+      await btn("Détails de " + name).click()
+      await btn("Désinstaller").click()
+      await confirmation.waitFor()
+      const expected = name === "Vanguard" ? 0 : 1
+      assert.equal(await note.count(), expected, name)
+      assert.equal(await guide.count(), expected, name)
+      if (name === "Riot Vanguard") {
+        assert.match(await note.innerText(), /VALORANT et League of Legends/)
+        await snap("vanguard")
+      }
+      await btn("Annuler").click()
+      await btn("Fermer les détails").click()
+      assert.deepEqual(await externalActions(), [])
+    }
+    await p.setViewportSize({ width: 930, height: 620 })
+    for (const name of riotApps) await selectApp(name).click()
+    await btn("Désinstaller").click()
+    await confirmation.waitFor()
+    for (const name of riotApps)
+      await confirmation.locator(".dialogList").getByText(name, { exact: true }).waitFor()
+    assert.equal(await note.count(), 1)
+    assert.equal(await guide.count(), 1)
+    assert.doesNotMatch(await note.innerText(), /VALORANT|League of Legends/)
+    assert(await confirmation.evaluate((el) => el.scrollHeight <= el.clientHeight + 1))
+    await snap("vanguard-lot")
+    assert.deepEqual(await externalActions(), [])
+    await guide.click()
+    await btn("Annuler").click()
+    assert.deepEqual(await externalActions(), [{ cmd: "tool", opt: { id: "riot-vanguard" } }])
     assert.deepEqual(errors, [])
     console.log("Scale " + scale + ", axe-core, " + checked + " audits", JSON.stringify(issues))
     console.log(

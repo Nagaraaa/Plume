@@ -62,6 +62,43 @@ export function manualReview(a: AppInfo) {
     a.kind !== "Store" && (!a.protected || (a.kind === "EXE" && !!a.missing && !!a.canHide))
   )
 }
+
+type UninstallTarget = Pick<AppInfo, "id" | "kind" | "name" | "publisher">
+
+function riotProduct(app: UninstallTarget) {
+  if (app.kind === "Store") return
+  const name = app.name.trim().replace(/\s+/g, " ").toLowerCase()
+  const publisher = app.publisher.trim().replace(/\s+/g, " ")
+  // Only the full branded name is distinctive enough without a publisher.
+  if (!publisher && name === "riot vanguard") return "Vanguard"
+  if (!/^riot games(?:,? (?:inc|ltd)\.?)?$/i.test(publisher)) return
+  if (name === "riot vanguard" || name === "vanguard") return "Vanguard"
+  if (name === "valorant") return "VALORANT"
+  if (name === "league of legends") return "League of Legends"
+}
+
+export function vanguardNote(queue: UninstallTarget[], catalog: UninstallTarget[]) {
+  const products = queue.map(riotProduct)
+  if (!products.some(Boolean)) return ""
+  const selected = new Set(queue.map((a) => a.id))
+  const remaining = new Set(catalog.filter((a) => !selected.has(a.id)).map(riotProduct))
+  const games = (["VALORANT", "League of Legends"] as const).filter((game) =>
+    remaining.has(game),
+  )
+  if (products.includes("Vanguard")) {
+    const dependency = games.length
+      ? games.join(" et ") + (games.length === 1 ? " a" : " ont") + " besoin de Vanguard. "
+      : ""
+    return (
+      dependency +
+      "Quittez les jeux et le client Riot. Après redémarrage, vérifiez que l’icône Vanguard a disparu."
+    )
+  }
+  if (games.length)
+    return "Quittez le client Riot. Gardez Vanguard pour " + games.join(" et ") + "."
+  return "Quittez le client Riot. Si Vanguard reste installé, vérifiez si un autre jeu en a besoin avant de le retirer."
+}
+
 export type Finding = {
   digest?: string
   id: string

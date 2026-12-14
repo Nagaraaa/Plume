@@ -8,7 +8,48 @@ import {
   selectRange,
   sameInstallation,
   scanMatchesInventory,
+  vanguardNote,
 } from "./model"
+
+const riot = (name: string, publisher = "Riot Games, Inc.") => ({
+  id: name,
+  name,
+  publisher,
+  kind: "EXE" as const,
+})
+const vg = riot("Riot Vanguard")
+const valorant = riot("VALORANT")
+const league = riot("League of Legends")
+
+it("reconnaît Vanguard sans se fier à une correspondance partielle", () => {
+  for (const app of [vg, riot(" Riot  Vanguard ", ""), riot("Vanguard", "Riot Games")]) {
+    expect(vanguardNote([app], [app])).toContain("redémarrage")
+  }
+  for (const app of [
+    riot("Vanguard", ""),
+    riot("Riot Vanguard", "Autre"),
+    riot("Vanguard", "Vanguard Group"),
+    riot("VALORANT", "Riot Games Tools"),
+    riot("League of Legends", ""),
+    riot("VALORANT Tracker"),
+    riot("Riot Client"),
+    { ...vg, kind: "Store" as const },
+  ]) {
+    expect(vanguardNote([app], [app, vg])).toBe("")
+  }
+})
+
+it("ne cite que les jeux Riot qui restent hors du lot", () => {
+  const all = [vg, valorant, league]
+  expect(vanguardNote([vg], all)).toContain("VALORANT et League of Legends")
+  expect(vanguardNote([valorant], all)).toContain("Gardez Vanguard pour League of Legends")
+  expect(vanguardNote([vg, league], all)).toContain("VALORANT a besoin de Vanguard")
+  expect(vanguardNote([vg, league], all)).not.toContain("League of Legends")
+  expect(vanguardNote(all, all)).not.toContain("besoin")
+  expect(vanguardNote(all, all)).toEqual(vanguardNote([...all].reverse(), all))
+  expect(vanguardNote([valorant, league], all)).toContain("Si Vanguard reste installé")
+})
+
 const apps = [
   { name: "Éditeur 10", publisher: "Alpha", kind: "Store", version: "2", bytes: 1056 },
   { name: "Éditeur 2", publisher: "Alpha", kind: "MSI", version: "3", bytes: 9 },

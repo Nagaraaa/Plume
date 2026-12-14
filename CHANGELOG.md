@@ -1,5 +1,9 @@
 # Historique
 
+## 0.5.2 · 14 décembre 2026
+
+- Avant de désinstaller Riot Vanguard, VALORANT ou League of Legends, une note indique les jeux qui utilisent encore Vanguard et donne accès au guide de Riot. Elle apparaît une seule fois par lot.
+
 ## 0.5.1 · 14 décembre 2026
 
 - Une réinstallation invalide l’ancienne analyse. Plume revérifie le programme après confirmation et retire les résultats périmés en cas d’échec.

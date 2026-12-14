@@ -870,6 +870,20 @@ dialog p {
   display: flex;
   padding: 7px 0;
 }
+dialog:has(.uninstallNote) .dialogList {
+  max-height: clamp(68px, 100vh - 446px, 37vh);
+}
+.uninstallNote {
+  margin: 14px 0;
+  padding-left: 12px;
+  border-left: 2px solid var(--focus);
+  line-height: 1.5;
+}
+.uninstallNote .link {
+  gap: 2px;
+  white-space: nowrap;
+  vertical-align: baseline;
+}
 .footer {
   margin-top: 22px;
 }
