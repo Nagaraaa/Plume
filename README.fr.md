@@ -6,24 +6,33 @@
 
 <p align="center">
   <strong>Désinstalle une application Windows et choisis ce que tu gardes.</strong><br>
-  Windows x64 · Français et anglais · <a href="LICENSE">MIT</a> · <a href="README.md">English</a>
+  Français et anglais · <a href="LICENSE">MIT</a> · <a href="README.md">English</a>
 </p>
 
 <p align="center">
-  <a href="#compiler-sur-windows"><strong>Compiler Plume 0.7.0</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases">Versions publiées</a> · <a href="docs/guide.md">Guide</a>
+  <a href="https://nagaraaa.github.io/Plume/?lang=fr"><strong>Essayer la démo</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases/tag/v0.7.0"><strong>Télécharger 0.7.0</strong></a><br>
+  Windows x64 · <strong>Préversion non signée</strong>
 </p>
+
+Dans ton navigateur, désinstalle une application fictive et restaure ses fichiers depuis la quarantaine. La démo n’accède pas à ton PC.
 
 ![Liste des applications et fiche d’Atlas Studio avec sa taille déclarée et la mesure du dossier](docs/images/detail.png)
 
 Quand tu retires une application, ses réglages et ses caches peuvent rester sur le disque. Plume lance le désinstalleur de l’éditeur et vérifie que Windows a retiré l’entrée. Tu peux ensuite examiner les traces, garder tes réglages pour une réinstallation ou déplacer les éléments sélectionnés en quarantaine.
 
+[Compiler Plume](#compiler-sur-windows) · [Versions publiées](https://github.com/Nagaraaa/Plume/releases) · [Guide](docs/guide.md)
+
 ## Premier essai
 
-Extrais le ZIP portable dans un dossier ou [compile Plume](#compiler-sur-windows).
+Mesure un dossier sans rien désinstaller. Plume nécessite WebView2 et Windows PowerShell 5.1.
 
-1. Lance `Plume.exe` avec ton compte habituel. WebView2 et Windows PowerShell 5.1 sont requis.
-2. Appuie sur <kbd>Ctrl</kbd> + <kbd>F</kbd> et ouvre la fiche d’une application.
-3. Choisis **Rechercher les résidus** pour examiner les chemins sans déplacer de fichier.
+1. Extrais le ZIP portable (`Plume-v0.7.0-windows-x64.zip`) puis lance `Plume.exe` avec ton compte habituel.
+2. Dans **Applications**, clique sur le nom d’une application dont la fiche indique un **Emplacement**.
+3. Sous **Sur le disque**, clique sur **Mesurer**. Compare le résultat à la **Taille déclarée**. Le signe `≥` indique une mesure partielle.
+
+**Rechercher les résidus** affiche les chemins sans rien déplacer. Une application encore installée peut utiliser les fichiers trouvés. Appuie sur <kbd>Échap</kbd> pour revenir sans rien cocher.
+
+<sub>Résultat inattendu ? [Indique l’étape et le résultat attendu](https://github.com/Nagaraaa/Plume/issues/new?template=bug.md) avec des noms et des chemins fictifs.</sub>
 
 Pour changer de langue, ouvre **Réglages → Langue**. Si Plume s’ouvre en anglais, choisis **Settings → Language → Français**. Plume mémorise ton choix.
 
@@ -35,9 +44,9 @@ Pour changer de langue, ouvre **Réglages → Langue**. Si Plume s’ouvre en an
 </details>
 
 > [!IMPORTANT]
-> **Préversion 0.7.0 non signée.** Utilise un environnement de test pour les désinstallations. La quarantaine peut restaurer les éléments que Plume a déplacés. Elle ne peut pas annuler les actions du désinstalleur de l’éditeur.
+> Utilise un environnement de test pour les désinstallations. La quarantaine peut restaurer les éléments que Plume a déplacés. Elle ne peut pas annuler les actions du désinstalleur de l’éditeur. Les fichiers en quarantaine occupent toujours de l’espace.
 
-La loupe permet de cibler un champ. Le filtre **Dossier partagé** regroupe les applications qui utilisent le même emplacement. Plume affiche les autres logiciels concernés dans la fiche et protège les résidus ambigus.
+Appuie sur <kbd>Ctrl</kbd> + <kbd>F</kbd> pour rechercher une application. La loupe permet de cibler un champ. Le filtre **Dossier partagé** regroupe les applications qui utilisent le même emplacement. Plume affiche les autres logiciels concernés dans la fiche et protège les résidus ambigus.
 
 ## Suivre une installation
 
@@ -55,11 +64,12 @@ Si le suivi repère une nouvelle application inscrite dans Windows, Plume protè
 | --- | --- |
 | **Recherche ciblée** | Repérer les dossiers et clés de registre au nom de l’application. |
 | **Recherche approfondie** | Examiner les associations, les chemins éditeur/produit, les raccourcis et les références de démarrage et de compatibilité. Retrouver certaines copies temporaires du désinstalleur par SHA-256. |
-| **Retrait manuel** | Choisir un dossier ou un EXE, puis vérifier les dossiers de programme et les entrées orphelines. Les fichiers d’une application protégée restent en lecture seule. |
+| **Retrait manuel** | Dans **Nettoyage**, choisis un dossier ou un EXE. Seuls les dossiers de programme admissibles de ton profil peuvent être déplacés de cette façon. |
+| **Examiner l’entrée orpheline** | Si le désinstalleur EXE est introuvable, ouvre la fiche de l’application. Tu peux masquer une entrée admissible de ton compte sans retirer les fichiers du programme. |
 
 En recherche approfondie, le filtre **Système** regroupe les références trouvées dans les services, les pilotes et les tâches planifiées. Plume les affiche en lecture seule.
 
-Dans cet exemple, **Déplaçables** isole le dossier du programme. Les deux associations restent en lecture seule. La touche <kbd>F5</kbd> relance l’analyse sans relancer le désinstalleur.
+Ici, Windows ne liste plus Boreal Notes. **Déplaçables** isole le dossier du programme. Les deux associations restent en lecture seule. La touche <kbd>F5</kbd> relance l’analyse sans relancer le désinstalleur.
 
 ![Résultats du retrait manuel de Boreal Notes avec les deux associations protégées](docs/images/apres-retrait.png)
 

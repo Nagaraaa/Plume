@@ -6,24 +6,33 @@
 
 <p align="center">
   <strong>Uninstall Windows apps and choose what to keep.</strong><br>
-  Windows x64 · English and French · <a href="LICENSE">MIT</a> · <a href="README.fr.md">Français</a>
+  English and French · <a href="LICENSE">MIT</a> · <a href="README.fr.md">Français</a>
 </p>
 
 <p align="center">
-  <a href="#build-on-windows"><strong>Build Plume 0.7.0</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases">Releases</a> · <a href="docs/guide.md">User guide (FR)</a>
+  <a href="https://nagaraaa.github.io/Plume/?lang=en"><strong>Try the demo</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases/tag/v0.7.0"><strong>Download 0.7.0</strong></a><br>
+  Windows x64 · <strong>Unsigned preview</strong>
 </p>
+
+Try uninstalling a sample app in your browser. You can quarantine and restore its files without giving the demo access to your PC.
 
 ![Plume showing installed apps and comparing reported size with folder size](docs/images/en/details.png)
 
 Plume is an open-source uninstaller for Windows. It runs the app’s own uninstaller, checks that Windows no longer lists the app, then lets you review leftover files and registry keys. You can keep your settings for a future reinstall, exclude a folder or move selected items to quarantine.
 
+[Build from source](#build-on-windows) · [Releases](https://github.com/Nagaraaa/Plume/releases) · [User guide (FR)](docs/guide.md)
+
 ## First run
 
-Extract the portable ZIP or [build Plume from source](#build-on-windows).
+Try measuring a folder without uninstalling anything. Plume requires WebView2 and Windows PowerShell 5.1.
 
-1. Run `Plume.exe` with your usual Windows account. You’ll need WebView2 and Windows PowerShell 5.1.
-2. Press <kbd>Ctrl</kbd> + <kbd>F</kbd> to find an app and open its details.
-3. Select **Scan for leftovers** to review files and registry keys without moving anything.
+1. Extract the portable ZIP (`Plume-v0.7.0-windows-x64.zip`) and run `Plume.exe` with your usual Windows account.
+2. In **Apps**, click an app’s name. Choose one that shows a **Location** in its details.
+3. Under **On disk**, select **Measure**. Compare the folder size with **Reported size**. The `≥` symbol means the measurement is incomplete.
+
+**Scan for leftovers** lists paths without moving anything. An installed app may still use the files it finds. Press <kbd>Esc</kbd> to go back without selecting anything.
+
+<sub>Unexpected result? [Tell us which step and what you expected](https://github.com/Nagaraaa/Plume/issues/new?template=bug.md). Use sample names and paths.</sub>
 
 Switch languages in **Settings → Language**. If Plume opens in French, choose **Réglages → Langue → English**. Plume remembers your choice.
 
@@ -35,9 +44,9 @@ Switch languages in **Settings → Language**. If Plume opens in French, choose 
 </details>
 
 > [!IMPORTANT]
-> **Unsigned preview 0.7.0.** Use a test environment for uninstalls. Quarantine can restore items moved by Plume. It cannot undo changes made by a publisher’s uninstaller. Quarantined files still occupy disk space.
+> Use a test environment for uninstalls. Quarantine can restore items moved by Plume. It cannot undo changes made by a publisher’s uninstaller. Quarantined files still occupy disk space.
 
-Use the magnifying glass to search a particular field. The **Shared folder** filter shows apps that share an installation folder. Plume lists the other programs in the details panel and protects shared data from quarantine.
+Press <kbd>Ctrl</kbd> + <kbd>F</kbd> to search. Use the magnifying glass to choose a field. The **Shared folder** filter shows apps that share an installation folder. Plume lists the other programs in the details panel and protects shared data from quarantine.
 
 ## Track an installation
 
@@ -56,11 +65,12 @@ When Plume detects a new app registration, it protects the folders and registry 
 | **Targeted scan** | Checks common application folders and registry keys. |
 | **Deep scan** | Checks file associations, startup entries, registered paths, vendor folders, compatibility references and local shortcut targets. Looks for a newly created temporary copy of the uninstaller by SHA-256. |
 | **System** | Shows read-only references found in Windows services, drivers and scheduled tasks during a deep scan. |
-| **Manual removal** | Select an EXE or folder to inspect per-user program folders and orphaned entries. Files from protected applications remain read-only. |
+| **Manual removal** | In **Cleanup**, select a folder or EXE. Only eligible program folders in your user profile can be moved this way. |
+| **Review orphaned entry** | If an EXE uninstaller is missing, open the app’s details. You can hide an eligible entry for your account without removing the app’s files. |
 | **Available** | Shows only the results eligible for quarantine when a scan includes read-only items. |
 | **Quarantine → Restore** | Restores eligible items if the original parent exists and the destination is free. |
 
-In this example, only the program folder is eligible for quarantine. File associations are read-only. Press <kbd>F5</kbd> to rescan without rerunning the uninstaller.
+Here, Windows no longer lists Boreal Notes. Only the program folder is eligible for quarantine. File associations are read-only. Press <kbd>F5</kbd> to rescan without rerunning the uninstaller.
 
 ![A selectable folder and two read-only registry references](docs/images/en/leftovers.png)
 
