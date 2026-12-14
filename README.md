@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="#compiler-sur-windows"><strong>Compiler depuis les sources</strong></a> · <a href="docs/guide.md">Guide</a>
+  <a href="https://github.com/Nagaraaa/Plume/releases/download/v0.3.2/Plume-v0.3.2-windows-x64.zip"><strong>Télécharger pour Windows x64</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases/tag/v0.3.2">Préversion 0.3.2</a> · <a href="docs/guide.md">Guide</a>
 </p>
 
 ![Liste des applications et fiche d’Atlas Studio avec sa taille déclarée et la mesure du dossier](docs/images/detail.png)
@@ -19,7 +19,7 @@ Quand tu retires une application, ses réglages et ses caches peuvent rester sur
 
 ## Premier essai
 
-Commence par [compiler l’exécutable](#compiler-sur-windows) sur Windows x64.
+Vérifie l’empreinte SHA-256 du ZIP sur la [page de la version](https://github.com/Nagaraaa/Plume/releases/tag/v0.3.2), puis extrais son contenu. Tu peux aussi [compiler Plume](#compiler-sur-windows).
 
 1. Lance `Plume.exe` avec ton compte habituel. WebView2 et Windows PowerShell 5.1 sont requis.
 2. Appuie sur <kbd>Ctrl</kbd> + <kbd>F</kbd> et ouvre la fiche d’une application.
