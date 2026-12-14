@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Plume — Windows uninstaller · Interactive demo</title>
+    <meta
+      name="description"
+      content="Try Plume, an open-source Windows uninstaller. Remove a sample app, choose which files to keep and restore items from quarantine in your browser."
+    />
+    <meta property="og:title" content="Plume — What’s left after an uninstall?" />
+    <meta
+      property="og:description"
+      content="Try an open-source Windows uninstaller with sample apps in your browser."
+    />
+    <meta property="og:image" content="https://nagaraaa.github.io/Plume/demo/preview.png" />
+    <meta
+      property="og:image:alt"
+      content="Plume showing six sample apps and the Simulate uninstall button for Boreal Notes."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://nagaraaa.github.io/Plume/" />
+    <link rel="icon" href="demo/feather.svg" />
+    <link rel="stylesheet" href="demo/style.css" />
+    <script defer src="demo/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="https://github.com/Nagaraaa/Plume"
+        ><img src="demo/feather.svg" width="36" height="36" alt="" />Plume</a
+      >
+      <nav aria-label="Plume">
+        <button id="language"></button>
+        <a id="github" href="https://github.com/Nagaraaa/Plume"></a>
+        <a
+          class="primary"
+          id="download"
+          href="https://github.com/Nagaraaa/Plume/releases/tag/v0.7.0"
+        ></a>
+      </nav>
+    </header>
+    <main>
+      <h1>What’s left after an uninstall?</h1>
+      <p class="intro">Try removing a sample app. Nothing changes on your PC.</p>
+      <section id="window" aria-label="Plume">
+        <div class="bar" id="bar"></div>
+        <div id="panel"></div>
+        <noscript
+          >JavaScript is required for the interactive demo.
+          <a href="https://github.com/Nagaraaa/Plume">View Plume on GitHub</a></noscript
+        >
+      </section>
+      <div id="status" role="status" aria-atomic="true"></div>
+    </main>
+    <footer></footer>
+  </body>
+</html>
