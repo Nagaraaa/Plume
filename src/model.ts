@@ -20,6 +20,43 @@ export type AppInfo = {
   uninstall: string
   icon: string
 }
+
+// An inventory ID can be reused by an upgrade or a different installation.
+export function sameInstallation(before: AppInfo, after: AppInfo | undefined) {
+  return (
+    !!after &&
+    before.id === after.id &&
+    before.name === after.name &&
+    before.publisher === after.publisher &&
+    before.version === after.version &&
+    before.kind === after.kind &&
+    before.location === after.location &&
+    before.uninstall === after.uninstall &&
+    before.key === after.key &&
+    before.family === after.family &&
+    before.icon === after.icon &&
+    before.when === after.when &&
+    before.protected === after.protected &&
+    !!before.missing === !!after.missing &&
+    !!before.canHide === !!after.canHide &&
+    before.shared === after.shared
+  )
+}
+
+export function scanMatchesInventory(app: AppInfo, current: AppInfo[], removed: boolean) {
+  if (removed)
+    return !current.some(
+      (a) =>
+        a.id === app.id ||
+        a.name.toLowerCase() === app.name.toLowerCase() ||
+        (!!app.family && app.family === a.family),
+    )
+  return sameInstallation(
+    app,
+    current.find((a) => a.id === app.id),
+  )
+}
+
 export function manualReview(a: AppInfo) {
   return (
     a.kind !== "Store" && (!a.protected || (a.kind === "EXE" && !!a.missing && !!a.canHide))

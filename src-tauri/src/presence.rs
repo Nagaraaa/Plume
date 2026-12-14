@@ -11,6 +11,7 @@ use winreg::{enums::KEY_QUERY_VALUE, RegKey, HKEY};
 
 const LIMIT: Duration = Duration::from_secs(13);
 const INTERVAL: Duration = Duration::from_millis(500);
+const CLEANUP_GRACE: Duration = Duration::from_secs(2);
 const UNKNOWN: &str = "Désinstallation non vérifiée. Actualisez la liste des applications.";
 
 fn registration(id: &str) -> Res<(HKEY, u32, &str)> {
@@ -100,10 +101,11 @@ fn store_present(a: &App, budget: Duration) -> Res<bool> {
 
 fn poll(
     mut present: impl FnMut(Duration) -> Res<bool>,
+    mut finishing: impl FnMut() -> bool,
     elapsed: impl Fn() -> Duration,
     mut pause: impl FnMut(Duration),
 ) -> Res<bool> {
-    let mut absent_once = false;
+    let mut absent_since = None;
     loop {
         let remaining = LIMIT.saturating_sub(elapsed());
         if remaining.is_zero() {
@@ -113,10 +115,20 @@ fn poll(
         if elapsed() > LIMIT {
             return Err(UNKNOWN.into());
         }
-        if !found && absent_once {
-            return Ok(true);
+        if found {
+            absent_since = None;
+        } else if let Some(first) = absent_since {
+            // Some per-user uninstallers remove the registry key before a
+            // helper removes the EXE. Allow a short, bounded grace period.
+            if elapsed().saturating_sub(first) >= INTERVAL + CLEANUP_GRACE
+                || LIMIT.saturating_sub(elapsed()) <= INTERVAL
+                || !finishing()
+            {
+                return Ok(true);
+            }
+        } else {
+            absent_since = Some(elapsed());
         }
-        absent_once = !found;
         if LIMIT.saturating_sub(elapsed()) <= INTERVAL {
             return if found {
                 Ok(false)
@@ -125,6 +137,14 @@ fn poll(
             };
         }
         pause(INTERVAL);
+    }
+}
+
+pub(super) fn registered(a: &App) -> Res<bool> {
+    if a.kind == "Store" {
+        store_present(a, LIMIT)
+    } else {
+        desktop_present(&a.id)
     }
 }
 
@@ -138,6 +158,7 @@ pub(super) fn wait_removed(a: &App) -> Res<bool> {
                 desktop_present(&a.id)
             }
         },
+        || crate::scope::local_uninstaller_present(a),
         || start.elapsed(),
         std::thread::sleep,
     )
@@ -151,8 +172,37 @@ mod tests {
 
     fn simulate(mut read: impl FnMut() -> Res<bool>) -> (Res<bool>, Duration) {
         let time = Cell::new(Duration::ZERO);
-        let result = poll(|_| read(), || time.get(), |d| time.set(time.get() + d));
+        let result = poll(
+            |_| read(),
+            || false,
+            || time.get(),
+            |d| time.set(time.get() + d),
+        );
         (result, time.get())
+    }
+
+    #[test]
+    fn late_uninstaller_cleanup_is_bounded_and_checks_registration_again() {
+        let run = |entries: &[bool], until: Duration| {
+            let mut entries = entries.iter();
+            let time = Cell::new(Duration::ZERO);
+            let result = poll(
+                |_| Ok(entries.next().copied().unwrap_or(false)),
+                || time.get() < until,
+                || time.get(),
+                |d| time.set(time.get() + d),
+            );
+            (result, time.get())
+        };
+        assert_eq!(run(&[], INTERVAL * 2), (Ok(true), INTERVAL * 2));
+        assert_eq!(run(&[], LIMIT), (Ok(true), INTERVAL + CLEANUP_GRACE));
+        assert_eq!(
+            run(&[false, false, true], INTERVAL * 2),
+            (Ok(true), INTERVAL * 4)
+        );
+        let mut reinstalled = [true; 30];
+        reinstalled[..2].fill(false);
+        assert_eq!(run(&reinstalled, LIMIT), (Ok(false), LIMIT - INTERVAL));
     }
 
     #[test]

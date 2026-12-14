@@ -1,10 +1,51 @@
 import { it, expect } from "vitest"
-import { AppInfo, refine, formatSize, displayDate, manualReview, selectRange } from "./model"
+import {
+  AppInfo,
+  refine,
+  formatSize,
+  displayDate,
+  manualReview,
+  selectRange,
+  sameInstallation,
+  scanMatchesInventory,
+} from "./model"
 const apps = [
   { name: "Éditeur 10", publisher: "Alpha", kind: "Store", version: "2", bytes: 1056 },
   { name: "Éditeur 2", publisher: "Alpha", kind: "MSI", version: "3", bytes: 9 },
   { name: "Beta", publisher: "Nord", kind: "EXE", version: "10", bytes: 0 },
 ] as AppInfo[]
+it("ne reporte pas la sélection sur une autre installation après actualisation", () => {
+  const before = { ...apps[2], id: "desktop:1", protected: false }
+  expect(sameInstallation(before, { ...before, bytes: 42, comments: "Note" })).toBe(true)
+  expect(sameInstallation(before, undefined)).toBe(false)
+  for (const change of [
+    { name: "Beta Pro" },
+    { id: "desktop:2" },
+    { version: "11" },
+    { protected: true },
+    { uninstall: "changed" },
+    { location: "changed" },
+    { publisher: "Autre" },
+    { shared: "Suite" },
+    { when: "2026-12-10" },
+    { missing: true },
+  ]) {
+    expect(sameInstallation(before, { ...before, ...change })).toBe(false)
+  }
+})
+it("refuse la réutilisation d’une fiche retirée, y compris une mise à jour Store", () => {
+  const removed = { ...apps[0], id: "store:1", family: "sample" }
+  expect(scanMatchesInventory(removed, [removed], false)).toBe(true)
+  expect(scanMatchesInventory(removed, [], false)).toBe(false)
+  expect(scanMatchesInventory(removed, [], true)).toBe(true)
+  for (const replacement of [
+    { ...removed, name: "Autre", family: "" },
+    { ...removed, id: "store:2", name: "Autre" },
+    { ...removed, id: "store:3", name: removed.name.toUpperCase(), family: "" },
+  ]) {
+    expect(scanMatchesInventory(removed, [replacement], true)).toBe(false)
+  }
+})
 it("recherche sur plusieurs champs, sans accents", () =>
   expect(refine(apps, "alpha editeur", 0, "name", false).map((a) => a.name)).toEqual([
     "Éditeur 2",

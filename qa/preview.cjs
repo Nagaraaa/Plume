@@ -143,6 +143,12 @@ fs.mkdirSync(out, { recursive: true })
         icons[apps[i].id] = "data:image/svg+xml;base64," + btoa(img)
       }
       window.calls = []
+      window.apps = apps
+      const removals = new Set()
+      function removed(id) {
+        removals.add(id)
+        return { gone: true, restart: false, receipt: "receipt-" + id }
+      }
       Object.defineProperty(navigator, "clipboard", {
         value: {
           writeText: async (value) => {
@@ -156,8 +162,21 @@ fs.mkdirSync(out, { recursive: true })
         invoke: async (cmd, opt) => {
           window.calls.push({ cmd, opt })
           if (cmd === "uninstall") {
-            if (window.simulate === "success" && opt.id === "app1") {
-              window.removedId = opt.id
+            if (window.simulate === "success" && opt.id === "app1") return removed(opt.id)
+            if (window.simulate === "inventory-error") {
+              window.failInventory = true
+              return removed(opt.id)
+            }
+            if (window.simulate === "batch") {
+              if (opt.id === "app2") throw "Désinstallation annulée."
+              return removed(opt.id)
+            }
+            if (window.simulate === "replacement") {
+              apps[1] = { ...apps[1], name: "Nouvelle application", version: "5.0" }
+              return { gone: true, restart: false, receipt: "old-receipt" }
+            }
+            if (window.simulate === "missing-receipt") {
+              removals.add(opt.id)
               return { gone: true, restart: false }
             }
             if (window.simulate === "pending")
@@ -190,10 +209,25 @@ fs.mkdirSync(out, { recursive: true })
                 .map((it) => ({ ...it, date: "14/12/2026 10:30" }))
             return { done: opt.ids, errors: [] }
           }
-          if (cmd === "inventory_list")
-            return apps.filter(
-              (a) => a.id !== window.removedId && (a.kind === "Store") === opt.store,
-            )
+          if (cmd === "inventory_list") {
+            if (!opt.store && window.failInventory) {
+              window.failInventory = false
+              throw "Lecture impossible."
+            }
+            if (!opt.store && window.holdRefresh) {
+              window.holdRefresh = false
+              await new Promise((resolve) => {
+                window.releaseRefresh = resolve
+              })
+            }
+            return apps
+              .filter((a) => !removals.has(a.id) && (a.kind === "Store") === opt.store)
+              .map((a) => ({ ...a }))
+          }
+          if (cmd === "scan" && window.failNextScan) {
+            window.failNextScan = false
+            throw "Analyse interrompue."
+          }
           if (cmd === "rendered") return
           if (cmd === "icons") return icons
           if (cmd === "scan" && opt.query === "SlowMock")
@@ -223,7 +257,7 @@ fs.mkdirSync(out, { recursive: true })
               })),
             ]
           }
-          if (cmd === "scan" && window.removedId && opt.id === window.removedId) {
+          if (cmd === "scan" && removals.has(opt.id) && opt.id === "app1") {
             if (opt.mode === "standard") return []
             return [
               {
@@ -268,7 +302,11 @@ fs.mkdirSync(out, { recursive: true })
                 writable: true,
               },
             ]
-          if (cmd === "identify") return { path: apps[0].location, ids: ["app0"] }
+          if (cmd === "identify")
+            return {
+              path: apps[0].location,
+              ids: window.ambiguous ? ["app0", "app1"] : ["app0"],
+            }
           throw new Error("unexpected command " + cmd)
         },
       }
@@ -689,7 +727,15 @@ fs.mkdirSync(out, { recursive: true })
       scans.map((x) => x.mode),
       ["standard", "deep", "force", "force", "standard"],
     )
-    assert(scans.every((x) => x.id === "app1" && x.query === null && x.source === null))
+    assert(
+      scans.every(
+        (x) =>
+          x.id === "app1" &&
+          x.receipt === "receipt-app1" &&
+          x.query === null &&
+          x.source === null,
+      ),
+    )
     assert.equal(successCalls.filter((x) => x.cmd === "uninstall").length, 1)
     assert(!successCalls.some((x) => x.cmd === "change_files"))
     await btn("Applications").click()
@@ -707,8 +753,184 @@ fs.mkdirSync(out, { recursive: true })
     await btn("Recherche approfondie").click()
     await mode.waitFor()
     assert.equal(await mode.locator("option[value=force]").count(), 0)
+    assert(
+      await p.evaluate(() =>
+        window.calls
+          .filter((c) => c.cmd === "scan" && c.opt.id !== "app1")
+          .every((c) => !("receipt" in c.opt)),
+      ),
+    )
+
+    // Keep selections only for the same installation, including the other inventory source.
+    const resetApps = async () => {
+      await p.reload()
+      await btn("Détails de Cadence Audio").waitFor()
+      await btn("Détails de Atlas Studio").waitFor()
+    }
+    await resetApps()
+    await selectApp("Atlas Studio").click()
+    await selectApp("Boreal Notes").click()
+    await selectApp("Cadence Audio").click()
+    await btn("Détails de Boreal Notes").click()
+    await p.evaluate(() => {
+      window.apps[0].version = "11.0"
+      window.apps[1].name = "Remplacement"
+    })
+    await p.keyboard.press("F5")
+    await btn("Détails de Remplacement").waitFor()
+    assert.equal(await p.locator(".inspector").count(), 0)
+    assert(!(await selectApp("Remplacement").isChecked()))
+    assert(!(await selectApp("Atlas Studio").isChecked()))
+    assert(await selectApp("Cadence Audio").isChecked())
+    await p.evaluate(() => {
+      window.apps[2].protected = true
+    })
+    await p.keyboard.press("F5")
+    await selectApp("Cadence Audio").waitFor({ state: "hidden" })
+    await p.evaluate(() => {
+      window.apps[2].protected = false
+    })
+    await p.keyboard.press("F5")
+    await selectApp("Cadence Audio").waitFor()
+    assert(!(await selectApp("Cadence Audio").isChecked()))
+    await p.evaluate(() => {
+      window.ambiguous = true
+    })
+    await btn("Identifier une application").click()
+    await btn("Choisir un fichier .exe").click()
+    await btn("Tout afficher").waitFor()
+    assert.equal(await p.locator(".entry").count(), 2)
+    assert.equal(await p.locator(".inspector").count(), 0)
+
+    const result = p.getByRole("dialog", { name: "Résultat" })
+    const scanCalls = () =>
+      p.evaluate(() => window.calls.filter((c) => c.cmd === "scan").map((c) => c.opt))
+    const startSingle = async (scenario) => {
+      await resetApps()
+      await p.evaluate((s) => {
+        window.simulate = s
+        if (s === "success") {
+          window.holdRefresh = true
+          window.failNextScan = true
+        }
+      }, scenario)
+      await btn("Détails de Boreal Notes").click()
+      await btn("Désinstaller").click()
+      await btn("Continuer").click()
+    }
+    await startSingle("missing-receipt")
+    await result.getByText(/Analyse indisponible/).waitFor()
+    assert.equal(await result.getByRole("button", { name: /Résidus/ }).count(), 0)
+    assert.deepEqual(await scanCalls(), [])
+    await startSingle("inventory-error")
+    await result
+      .getByRole("alert")
+      .filter({ hasText: /Inventaire indisponible/ })
+      .waitFor()
+    assert.deepEqual(await scanCalls(), [])
+    await btn("Résidus · Boreal Notes").click()
+    await removed.waitFor()
+    assert.deepEqual(
+      (await scanCalls()).map((c) => c.receipt),
+      ["receipt-app1"],
+    )
+    await startSingle("replacement")
+    await result
+      .getByRole("alert")
+      .filter({ hasText: /installation a changé/ })
+      .waitFor()
+    await btn("Résidus · Boreal Notes").click()
+    await result.getByRole("alert").waitFor()
+    assert.deepEqual(await scanCalls(), [])
+    await p.keyboard.press("Escape")
+    await btn("Détails de Nouvelle application").click()
+    await btn("Rechercher les résidus").click()
+    await mode.waitFor()
+    assert.equal((await scanCalls()).length, 1)
+    assert(!("receipt" in (await scanCalls())[0]))
+    await btn("Applications").click()
+    await p.evaluate(() => {
+      window.apps[1].name = "Nouvelle entrée"
+    })
+    await p.keyboard.press("F5")
+    await btn("Détails de Nouvelle entrée").waitFor()
+    await btn("Nettoyage").click()
+    await btn("Analyser").waitFor()
+    assert.equal(await btn("Réanalyser · F5").count(), 0)
+
+    await startSingle("success")
+    await p.waitForFunction(() => !!window.releaseRefresh)
+    assert.deepEqual(await scanCalls(), [])
+    await p.evaluate(() => window.releaseRefresh())
+    await result
+      .getByRole("alert")
+      .filter({ hasText: /Analyse interrompue/ })
+      .waitFor()
+    await btn("Résidus · Boreal Notes").click()
+    await removed.waitFor()
+    assert.deepEqual(
+      (await scanCalls()).map((c) => c.receipt),
+      ["receipt-app1", "receipt-app1"],
+    )
+
+    // Two successes, one native refusal, one unstarted program. Each retry retains its receipt.
+    await resetApps()
+    await p.evaluate(() => {
+      window.simulate = "batch"
+    })
+    for (const name of ["Atlas Studio", "Boreal Notes", "Cadence Audio", "Cobalt Agenda"])
+      await selectApp(name).click()
+    await btn("Désinstaller").click()
+    await btn("Continuer").click()
+    await result.getByText(/Cadence Audio .+ annulée/).waitFor()
+    await result.getByText("Une désinstallation non lancée.").waitFor()
+    assert.deepEqual(
+      await p.evaluate(() =>
+        window.calls.filter((c) => c.cmd === "uninstall").map((c) => c.opt.id),
+      ),
+      ["app0", "app1", "app2"],
+    )
+    assert.equal(await result.getByRole("button", { name: /Résidus/ }).count(), 2)
+    await p.evaluate(() => {
+      window.failNextScan = true
+    })
+    await btn("Résidus · Boreal Notes").click()
+    await result
+      .getByRole("alert")
+      .filter({ hasText: /Analyse interrompue/ })
+      .waitFor()
+    await btn("Résidus · Atlas Studio").click()
+    await removed.waitFor()
+    await p.getByRole("checkbox").last().click()
+    assert(await btn("Mettre en quarantaine").isEnabled())
+    await p.evaluate(() => {
+      window.failNextScan = true
+    })
+    await p.keyboard.press("F5")
+    await p.getByText("Analyse interrompue.", { exact: true }).waitFor()
+    assert.equal(await btn("Mettre en quarantaine").count(), 0)
+    await p.keyboard.press("F5")
+    await btn("Mettre en quarantaine").waitFor()
+    assert(await btn("Mettre en quarantaine").isDisabled())
+    await btn("Retour").click()
+    await btn("Résidus · Boreal Notes").click()
+    await removed.waitFor()
+    assert.deepEqual(
+      (await scanCalls()).map((c) => [c.id, c.receipt]),
+      [
+        ["app1", "receipt-app1"],
+        ["app0", "receipt-app0"],
+        ["app0", "receipt-app0"],
+        ["app0", "receipt-app0"],
+        ["app1", "receipt-app1"],
+      ],
+    )
+    assert(!(await p.evaluate(() => window.calls.some((c) => c.cmd === "change_files"))))
     assert.deepEqual(errors, [])
     console.log("Scale " + scale + ", axe-core, " + checked + " audits", JSON.stringify(issues))
+    console.log(
+      "OK · Refresh identity, replacement protection, receipt-bound retries, missing receipt and inventory failure, interrupted batch review, no stale selections or results.",
+    )
     assert.equal(issues.length, 0)
     console.log(
       "OK · Single EXE uninstall, rescan, switch modes after removal, Store restrictions, exports, exclusion rules, temp types, batch stop and restart, keyboard, scan cancellation, grid/list, checkpoint failure blocks uninstall, move/restore, web caches, Windows & Office shortcuts, force mode, 90-day filter. 2 themes, 2 sizes, 7 pages, details, sort, filter, single & batch cancel, protected items, exclusions/scan, identify. No JavaScript errors.",

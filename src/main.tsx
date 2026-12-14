@@ -64,6 +64,8 @@ import {
   labels,
   manualReview,
   refine,
+  sameInstallation,
+  scanMatchesInventory,
   selectRange,
   statusLabels,
   normalize,
@@ -105,9 +107,10 @@ type ScanRequest = {
   mode: Mode
   removed?: boolean
   allowManual?: boolean
-  kind?: AppInfo["kind"]
+  app?: AppInfo
   fields: {
     id?: string
+    receipt?: string
     query?: string | null
     target?: string
     source?: Source | null
@@ -115,7 +118,8 @@ type ScanRequest = {
     types?: string[] | null
   }
 }
-type ScanResult = { request: ScanRequest; hits: Finding[]; revision: number }
+type ScanResult = { request: ScanRequest; hits: Finding[]; revision: number; error?: string }
+type QueueItem = AppInfo & { receipt?: string }
 
 function readPrefs(): Prefs {
   try {
@@ -181,7 +185,9 @@ function App() {
     [countdown, setCount] = useState(0)
   const stopAfterCurrent = useRef(false)
   const [canStop, setCanStop] = useState(false)
-  const [queue, setQueue] = useState<AppInfo[]>([]),
+  const [queue, setQueue] = useState<QueueItem[]>([]),
+    [resultError, setResultError] = useState(""),
+    [fileErrors, setFileErrors] = useState<string[]>([]),
     [status, setStatus] = useState<string[]>([]),
     [match, setMatch] = useState<{ path: string; ids: string[] } | null>(null)
   const [starts, setStarts] = useState<Launch[]>([]),
@@ -194,7 +200,8 @@ function App() {
     [withPoint, setPoint] = useState(false),
     [shortcuts, setShortcuts] = useState<{ name: string; path: string; scope: string }[]>([])
   const currentScan = page === 2 ? scan?.request : undefined
-  const epoch = useRef(0),
+  const inventories = useRef(new Map<boolean, AppInfo[]>()),
+    refreshing = useRef(new Map<boolean, Promise<void>>()),
     list = useRef<HTMLDivElement>(null),
     cancelTarget = useRef(false)
   const shown = useMemo(
@@ -255,7 +262,11 @@ function App() {
       .then(() => notify("Copié"))
       .catch(() => notify("Copie indisponible"))
   const tool = (id: string) => invoke("tool", { id }).catch((e) => notify(String(e)))
-  async function work(label: string, fn: () => Promise<void>) {
+  async function work(
+    label: string,
+    fn: () => Promise<void>,
+    onError: (message: string) => void = notify,
+  ) {
     if (busy) return
     setBusy(label)
     pop("")
@@ -263,47 +274,75 @@ function App() {
       await fn()
       return true
     } catch (err) {
-      notify(String(err))
+      onError(String(err))
       return false
     } finally {
       setBusy("")
     }
   }
-  async function refresh() {
-    const token = ++epoch.current
-    setLoading(true)
-    setStoreLoading(true)
-    setStoreError(false)
-    setLogos({})
+  function refreshKind(store: boolean) {
+    // Each native request also replaces a per-source cache. Do not let two
+    // refreshes for the same source complete in the opposite order.
+    const pending = refreshing.current.get(store)
+    if (pending) return pending
+    const setReading = store ? setStoreLoading : setLoading
+    setReading(true)
+    if (store) setStoreError(false)
+    const previous = inventories.current.get(store) ?? []
+    const update = invoke<AppInfo[]>("inventory_list", { store })
+      .then((data) => {
+        inventories.current.set(store, data)
+        const ids = refine(data, "", 0, "name", false)
+          .filter((a) => a.icon || a.location)
+          .map((a) => a.id)
+        void (async () => {
+          while (ids.length && inventories.current.get(store) === data) {
+            const images = await invoke<Record<string, string>>("icons", {
+              ids: ids.splice(0, 20),
+            }).catch(() => ({}))
+            if (inventories.current.get(store) === data)
+              setLogos((old) => ({ ...old, ...images }))
+          }
+        })()
+      })
+      .catch((e) => {
+        inventories.current.delete(store)
+        if (store) setStoreError(true)
+        else notify(String(e))
+      })
+      .finally(() => {
+        const current = inventories.current.get(store)
+        const data = current ?? []
+        const fresh = new Map(data.map((app) => [app.id, app]))
+        const stale = new Set(
+          previous.filter((a) => !sameInstallation(a, fresh.get(a.id))).map((a) => a.id),
+        )
+        if (stale.size) {
+          const keep = (id: string) => !stale.has(id)
+          setBatch((ids) => ids.filter(keep))
+          select((id) => (keep(id) ? id : ""))
+          setMatch((m) => m && { ...m, ids: m.ids.filter(keep) })
+        }
+        setScan((old) => {
+          const app = old?.request.app
+          if (!app || (app.kind === "Store") !== store) return old
+          return current && scanMatchesInventory(app, current, !!old?.request.removed)
+            ? old
+            : null
+        })
+        setCatalog(Array.from(inventories.current.values()).flat())
+        refreshing.current.delete(store)
+        setReading(false)
+      })
+    refreshing.current.set(store, update)
+    return update
+  }
+  function refresh() {
     pop("")
-    const fetchKind = async (store: boolean) => {
-      try {
-        const data = await invoke<AppInfo[]>("inventory_list", { store })
-        if (token !== epoch.current) return
-        setCatalog((cur) => [...cur.filter((a) => (a.kind === "Store") !== store), ...data])
-        {
-          const ids = refine(data, "", 0, "name", false)
-            .filter((a) => a.icon || a.location)
-            .map((a) => a.id)
-          ;(async () => {
-            while (ids.length && token === epoch.current) {
-              const images = await invoke<Record<string, string>>("icons", {
-                ids: ids.splice(0, 20),
-              }).catch(() => ({}))
-              if (token === epoch.current) setLogos((old) => ({ ...old, ...images }))
-            }
-          })()
-        }
-      } catch (e) {
-        if (token === epoch.current) {
-          if (store) setStoreError(true)
-          else notify(String(e))
-        }
-      } finally {
-        if (token === epoch.current) store ? setStoreLoading(false) : setLoading(false)
-      }
-    }
-    await Promise.all([fetchKind(false), fetchKind(true)])
+    setContext(null)
+    setLogos({})
+    void refreshKind(false)
+    void refreshKind(true)
   }
   function aux(n: number) {
     if (n === 1)
@@ -408,8 +447,7 @@ function App() {
       }
       if (modal || busy) return
       if (e.key === "Escape" && currentScan) {
-        setScan(null)
-        markFiles([])
+        closeScan()
         return
       }
       if (
@@ -439,7 +477,20 @@ function App() {
     }
     window.addEventListener("keydown", key)
     return () => window.removeEventListener("keydown", key)
-  }, [popup, selected, page, busy, modal, countdown, match, currentScan, shown, context])
+  }, [
+    popup,
+    selected,
+    page,
+    busy,
+    modal,
+    countdown,
+    match,
+    currentScan,
+    shown,
+    context,
+    queue,
+    status,
+  ])
   async function identify(file: boolean, pointer = false) {
     pop("")
     cancelTarget.current = false
@@ -457,39 +508,95 @@ function App() {
         pointer,
       })
       if (!v) return
+      const ids = v.ids.filter((id) => {
+        const before = catalog.find((a) => a.id === id)
+        return (
+          before &&
+          sameInstallation(
+            before,
+            inventories.current.get(before.kind === "Store")?.find((a) => a.id === id),
+          )
+        )
+      })
       go(0)
       filterStatus("all")
       setField("all")
-      setMatch(v)
+      setMatch({ path: v.path, ids })
       setGroup(0)
       search("")
-      select(v.ids[0] || "")
+      select(ids.length === 1 ? ids[0] : "")
       setBatch([])
     })
   }
-  function loadScan(request: ScanRequest) {
-    return work("Analyse en cours", async () => {
-      const hits = await invoke<Finding[]>("scan", {
-        id: null,
-        query: null,
-        source: null,
-        days: 7,
-        types: null,
-        ...request.fields,
-        mode: request.mode,
-      })
-      setScan((previous) => ({ request, hits, revision: (previous?.revision ?? 0) + 1 }))
-      go(2)
-    })
+  function closeScan() {
+    setScan(null)
+    markFiles([])
+    if (
+      currentScan?.removed &&
+      status.length > 1 &&
+      queue.some((a) => a.receipt === currentScan.fields.receipt)
+    ) {
+      go(0)
+      show("result")
+    }
   }
-  function analyze(a: AppInfo, mode: Mode = pref.mode, removed = false) {
+  function loadScan(request: ScanRequest) {
+    markFiles([])
+    setResultError("")
+    return work(
+      "Analyse en cours",
+      async () => {
+        if (request.removed && !request.fields.receipt)
+          throw "Retrait non vérifié. Analyse indisponible."
+        if (request.app) {
+          const store = request.app.kind === "Store"
+          if (request.removed && modal === "result" && !inventories.current.has(store))
+            await refreshKind(store)
+          else await refreshing.current.get(store)
+          const current = inventories.current.get(store)
+          if (!current) throw "Inventaire indisponible. Actualisez la liste."
+          if (!scanMatchesInventory(request.app, current, !!request.removed))
+            throw "L’installation a changé. Vérifiez la liste des applications."
+        }
+        const hits = await invoke<Finding[]>("scan", {
+          id: null,
+          query: null,
+          source: null,
+          days: 7,
+          types: null,
+          ...request.fields,
+          mode: request.mode,
+        })
+        setScan((previous) => ({ request, hits, revision: (previous?.revision ?? 0) + 1 }))
+        go(2)
+      },
+      (message) => {
+        if (currentScan) {
+          // Never leave stale movable results behind after an unsuccessful rescan.
+          setScan((previous) => ({
+            request,
+            hits: [],
+            revision: (previous?.revision ?? 0) + 1,
+            error: message,
+          }))
+          return
+        }
+        setScan(null)
+        if (request.removed) {
+          setResultError(request.title + " — " + message)
+          show("result")
+        } else notify(message)
+      },
+    )
+  }
+  function analyze(a: QueueItem, mode: Mode = pref.mode, removed = false) {
     return loadScan({
       title: a.name,
-      kind: a.kind,
+      app: a,
       mode,
       removed,
       allowManual: manualReview(a),
-      fields: { id: a.id },
+      fields: removed ? { id: a.id, receipt: a.receipt } : { id: a.id },
     })
   }
   function clean(
@@ -520,7 +627,12 @@ function App() {
   }
   function ask(items: AppInfo[]) {
     if (!items.length) return
+    if (items.some((a) => refreshing.current.has(a.kind === "Store"))) {
+      notify("Actualisation en cours.")
+      return
+    }
     setPoint(pref.checkpoint)
+    setResultError("")
     setQueue(items)
     setStatus([])
     show("uninstall")
@@ -540,24 +652,41 @@ function App() {
         return
       }
     }
-    const removed: AppInfo[] = []
+    const removed: QueueItem[] = []
+    const attempted = new Set<boolean>()
     const report: string[] = []
     let interrupted = false
     for (const [index, a] of items.entries()) {
       setBusy(index + 1 + " / " + items.length + " · " + a.name)
       setCanStop(index + 1 < items.length)
       try {
-        const { gone, restart } = await invoke<{ gone: boolean; restart: boolean }>(
-          "uninstall",
-          {
-            id: a.id,
-          },
+        const store = a.kind === "Store"
+        const current = inventories.current.get(store)
+        if (
+          refreshing.current.has(store) ||
+          !current ||
+          !scanMatchesInventory(a, current, false)
         )
+          throw "L’installation a changé. Vérifiez la liste des applications."
+        attempted.add(store)
+        const { gone, restart, receipt } = await invoke<{
+          gone: boolean
+          restart: boolean
+          receipt?: string
+        }>("uninstall", {
+          id: a.id,
+        })
         const message = gone
           ? "Entrée retirée de Windows."
           : "Toujours répertoriée dans Windows."
         report.push(a.name + " — " + message + (restart ? " Redémarrage demandé." : ""))
-        if (gone && !restart) removed.push(a)
+        if (gone && !restart) {
+          if (receipt?.trim()) removed.push({ ...a, receipt })
+          else
+            report.push(
+              a.name + " — Analyse indisponible. Référence de désinstallation manquante.",
+            )
+        }
         interrupted = restart || !gone || stopAfterCurrent.current
       } catch (e) {
         report.push(a.name + " — " + String(e))
@@ -575,18 +704,17 @@ function App() {
       }
     }
     setCanStop(false)
+    setBusy("Actualisation")
+    await Promise.all(Array.from(attempted, refreshKind))
     setBatch([])
     select("")
     setStatus(report)
     setBusy("")
     setQueue(removed)
-    show("result")
-    refresh()
     if (!interrupted && pref.after && removed.length === 1 && items.length === 1) {
-      show("")
       setMatch(null)
-      if (!(await analyze(removed[0], pref.mode, true))) show("result")
-    }
+      await analyze(removed[0], pref.mode, true)
+    } else show("result")
   }
   function change(restore: boolean, marked: Finding[], recycle = false) {
     work(recycle ? "Corbeille" : restore ? "Restauration" : "Mise en quarantaine", async () => {
@@ -611,7 +739,7 @@ function App() {
             (recycle ? "Corbeille" : restore ? "Restauration terminée" : "En quarantaine"),
         )
       if (result.errors.length) {
-        setStatus(result.errors)
+        setFileErrors(result.errors)
         show("errors")
       }
     })
@@ -745,16 +873,7 @@ function App() {
           </button>
         </div>
         <div className="heading row">
-          {currentScan && (
-            <Btn
-              icon={ArrowLeft}
-              title="Retour"
-              action={() => {
-                setScan(null)
-                markFiles([])
-              }}
-            />
-          )}
+          {currentScan && <Btn icon={ArrowLeft} title="Retour" action={closeScan} />}
           {currentScan?.removed ? (
             <div className="removedTitle">
               <h1 title={pageTitle}>{pageTitle}</h1>
@@ -769,7 +888,7 @@ function App() {
           <i />
           {currentScan && (
             <div className="row scanControls">
-              {(currentScan.kind || currentScan.fields.query) && (
+              {(currentScan.app || currentScan.fields.query) && (
                 <select
                   aria-label="Mode de recherche"
                   value={currentScan.mode}
@@ -1295,7 +1414,8 @@ function App() {
             level={pref.mode}
           />
         )}
-        {(currentScan || page === 3) && (
+        {currentScan && scan?.error && <Empty icon={TriangleAlert}>{scan.error}</Empty>}
+        {((currentScan && !scan?.error) || page === 3) && (
           <Findings
             key={page + "-" + scan?.revision}
             manage={() => show("exclusions")}
@@ -1508,7 +1628,7 @@ function App() {
           <div className="row aboutPlume">
             <img src={mark} width="44" alt="" />
             <div>
-              <b>Plume 0.5.0</b>
+              <b>Plume 0.5.1</b>
               <small>Windows x64 · MIT</small>
             </div>
           </div>
@@ -1572,9 +1692,10 @@ function App() {
           close={() => show("")}
         >
           <div className="dialogList">
-            {status.map((s, i) => (
+            {(modal === "errors" ? fileErrors : status).map((s, i) => (
               <p key={i}>{s}</p>
             ))}
+            {modal === "result" && resultError && <p role="alert">{resultError}</p>}
             {modal === "result" &&
               queue.map((a) => (
                 <button

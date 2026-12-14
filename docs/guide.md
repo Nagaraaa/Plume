@@ -29,8 +29,8 @@ Quand plusieurs logiciels partagent un dossier, vérifie les noms dans la fiche 
 1. Sauvegarde les données à conserver et ferme les applications concernées. Pour tes premiers essais, privilégie un système de test.
 2. Choisis **Désinstaller**. Si tu demandes un point de restauration et que Plume ne peut pas le vérifier, le lot s’arrête avant la première application.
 3. Vérifie le produit et la commande affichés dans la confirmation Windows. L’assistant de l’éditeur peut demander des droits supplémentaires, supprimer les préférences ou redémarrer Windows.
-4. Plume vérifie deux fois que l’entrée a disparu. Si elle reste inscrite, vérifie que l’assistant est terminé, puis actualise l’inventaire. Certains assistants passent la main à un autre processus.
-5. Examine les résultats et change de mode si nécessaire. Le contexte de l’application retirée reste disponible pendant la session. Une référence dans « Ouvrir avec » peut être ancienne.
+4. Plume vérifie deux fois que l’entrée a disparu. Certains assistants passent la main à un autre processus. Si un dossier est encore en cours de suppression, attends la fin de l’assistant, puis appuie sur **F5**.
+5. Examine les résultats et change de mode si nécessaire. Une réinstallation détectée invalide l’analyse précédente. Ouvre la nouvelle fiche pour recommencer. Une référence dans « Ouvrir avec » peut être ancienne.
 
 **Arrêter après celle-ci** laisse finir l’assistant déjà lancé. Un refus, une erreur, une demande de redémarrage ou une entrée toujours présente interrompt la file.
 

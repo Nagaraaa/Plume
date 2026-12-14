@@ -5,6 +5,8 @@ mod associations;
 mod cleanup;
 mod fingerprint;
 mod inventory;
+#[cfg(test)]
+mod isolated;
 mod maintenance;
 mod manual;
 mod native;
@@ -31,6 +33,7 @@ type Res<T> = Result<T, String>;
 static APPS: LazyLock<Mutex<HashMap<String, App>>> = LazyLock::new(Default::default);
 struct Removal {
     app: App,
+    receipt: String,
     snapshot: Option<trace::Snapshot>,
 }
 static REMOVED: LazyLock<Mutex<HashMap<String, Removal>>> = LazyLock::new(Default::default);
@@ -57,6 +60,7 @@ static SCAN: Mutex<Vec<Item>> = Mutex::new(Vec::new());
 struct ScanOrigin {
     app: App,
     was_registered: bool,
+    receipt: Option<String>,
 }
 static SCAN_APP: Mutex<Option<ScanOrigin>> = Mutex::new(None);
 static ACTION: Mutex<()> = Mutex::new(());
@@ -113,7 +117,16 @@ async fn inventory_list(store: bool) -> Res<Vec<App>> {
         inventory::desktop()
     };
     if !store {
+        inventory::label_msi_scopes(&mut apps);
         shared::annotate(&mut apps);
+    }
+    // A reinstall invalidates the previous removal even if Windows reuses
+    // the same key, product name and version.
+    {
+        let mut removed = REMOVED.lock().unwrap();
+        for item in &apps {
+            removed.remove(&item.id);
+        }
     }
     let mut m = APPS.lock().unwrap();
     m.retain(|_, a| (a.kind == "Store") != store);
@@ -180,10 +193,7 @@ async fn identify(file: bool, pointer: Option<bool>) -> Res<Value> {
     matches.sort_by_key(|x| std::cmp::Reverse(x.0));
     Ok(json!({"path":exe,"ids":matches.into_iter().map(|x|x.1).collect::<Vec<_>>()}))
 }
-#[tauri::command]
-async fn uninstall(id: String) -> Res<Value> {
-    let _guard = operation()?;
-    let item = app(&id)?;
+fn confirmed_candidate(item: &App) -> Res<App> {
     let current = if item.kind == "Store" {
         inventory::store()?
     } else {
@@ -191,7 +201,7 @@ async fn uninstall(id: String) -> Res<Value> {
     };
     let mut fresh = current
         .iter()
-        .find(|a| a.id == id)
+        .find(|a| a.id == item.id)
         .cloned()
         .ok_or("Application introuvable. Actualisez la liste.")?;
     if item.uninstall != fresh.uninstall
@@ -199,11 +209,21 @@ async fn uninstall(id: String) -> Res<Value> {
         || item.version != fresh.version
         || item.publisher != fresh.publisher
         || item.location != fresh.location
+        || item.kind != fresh.kind
+        || item.protected != fresh.protected
+        || item.family != fresh.family
     {
         return Err("L’application a changé. Actualisez la liste.".into());
     }
-    let (exe, args) = fresh.plan()?;
     fresh.shared = shared::peers(&fresh, &current);
+    Ok(fresh)
+}
+
+#[tauri::command]
+async fn uninstall(id: String) -> Res<Value> {
+    let _guard = operation()?;
+    let fresh = confirmed_candidate(&app(&id)?)?;
+    let (exe, args) = fresh.plan()?;
     let warning = if fresh.shared.is_empty() {
         String::new()
     } else {
@@ -219,7 +239,11 @@ async fn uninstall(id: String) -> Res<Value> {
     if !actions::confirm("Plume · Désinstallation", &question) {
         return Err("Désinstallation annulée.".into());
     }
-    run_uninstaller(fresh)
+    let verified = confirmed_candidate(&fresh)?;
+    if verified.shared != fresh.shared {
+        return Err("Le dossier d’installation a changé. Actualisez la liste.".into());
+    }
+    run_uninstaller(verified)
 }
 
 // The caller holds ACTION, has refreshed the catalogue and obtained native confirmation.
@@ -236,11 +260,13 @@ fn run_uninstaller(fresh: App) -> Res<Value> {
         .inspect_err(|_| log(&fresh.name, "Désinstallation interrompue"))?;
     let gone = inventory::wait_removed(&fresh)
         .inspect_err(|_| log(&fresh.name, "Vérification impossible"))?;
-    if gone {
+    let receipt = gone.then(stamp);
+    if let Some(token) = receipt.as_ref() {
         REMOVED.lock().unwrap().insert(
             fresh.id.clone(),
             Removal {
                 app: fresh.clone(),
+                receipt: token.clone(),
                 snapshot,
             },
         );
@@ -257,10 +283,26 @@ fn run_uninstaller(fresh: App) -> Res<Value> {
     if restart {
         log(&fresh.name, "Redémarrage demandé");
     }
-    Ok(json!({"gone":gone,"restart":restart}))
+    Ok(json!({"gone":gone,"restart":restart,"receipt":receipt}))
+}
+
+fn removed_app(id: &str, receipt: &str) -> Res<App> {
+    let item = REMOVED
+        .lock()
+        .unwrap()
+        .get(id)
+        .filter(|r| r.receipt == receipt)
+        .map(|r| r.app.clone())
+        .ok_or("Analyse expirée. Actualisez les applications.")?;
+    if inventory::registered(&item)? {
+        REMOVED.lock().unwrap().remove(id);
+        return Err("L’application est de nouveau inscrite. Actualisez la liste.".into());
+    }
+    Ok(item)
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn scan(
     id: Option<String>,
     query: Option<String>,
@@ -269,6 +311,7 @@ async fn scan(
     days: Option<u64>,
     types: Option<Vec<String>>,
     target: Option<String>,
+    receipt: Option<String>,
 ) -> Res<Vec<Item>> {
     let _guard = operation()?;
     CANCEL.store(false, Ordering::Release);
@@ -279,6 +322,11 @@ async fn scan(
         return Err("Niveau inconnu.".into());
     }
     let mut origin = None;
+    if receipt.is_some()
+        && (id.is_none() || query.is_some() || source.is_some() || target.is_some())
+    {
+        return Err("Référence de désinstallation invalide.".into());
+    }
     if target.is_some() && (query.is_none() || id.is_some() || source.is_some()) {
         return Err("Sélection incohérente.".into());
     }
@@ -287,14 +335,10 @@ async fn scan(
     } else if id.is_some() || query.is_some() {
         let manual = id.is_none();
         let mut a = match id {
-            Some(key) => app(&key).or_else(|_| {
-                REMOVED
-                    .lock()
-                    .unwrap()
-                    .get(&key)
-                    .map(|r| r.app.clone())
-                    .ok_or("Rechargez la liste.")
-            })?,
+            Some(key) => match receipt.as_deref() {
+                Some(token) => removed_app(&key, token)?,
+                None => app(&key)?,
+            },
             None if target.is_some() => manual::resolve(
                 target.as_deref().unwrap_or_default(),
                 query.as_deref().unwrap_or_default(),
@@ -316,14 +360,20 @@ async fn scan(
             references::extend(&mut out, &a);
             shortcuts::extend(&mut out, &a);
         }
-        let removed = !manual
-            && a.kind != "Store"
-            && REMOVED
-                .lock()
-                .unwrap()
-                .get(&a.id)
-                .is_some_and(|r| r.app.name == a.name && r.app.version == a.version);
+        let removed = receipt.is_some() && a.kind != "Store";
+        if removed && scope::local_uninstaller_present(&a) {
+            for item in out
+                .iter_mut()
+                .filter(|row| row.category == "Programme local" && row.movable)
+            {
+                item.movable = false;
+                item.note = "Désinstalleur encore présent · lecture seule".into();
+            }
+        }
         let fresh = current.iter().find(|b| b.id == a.id);
+        if !manual && a.kind != "Store" && fresh.is_some() == removed {
+            return Err("L’installation a changé. Actualisez la liste.".into());
+        }
         let other = current.iter().filter(|b| b.id != a.id).collect::<Vec<_>>();
         scope::protect_shared(&mut out, &other);
         if removed
@@ -352,6 +402,7 @@ async fn scan(
         origin = Some(ScanOrigin {
             app: a,
             was_registered: fresh.is_some(),
+            receipt,
         });
         out
     } else {
@@ -508,6 +559,9 @@ async fn change_files(ids: Vec<String>, restore: bool, recycle: Option<bool>) ->
     let mut errors = vec![];
     if !restore {
         if let Some(source) = SCAN_APP.lock().unwrap().as_ref() {
+            if let Some(receipt) = &source.receipt {
+                removed_app(&source.app.id, receipt)?;
+            }
             let current = inventory::desktop();
             if source.was_registered != current.iter().any(|a| a.id == source.app.id) {
                 return Err("L’installation a changé. Relancez l’analyse.".into());

@@ -55,6 +55,14 @@ fn component(name: &str) -> bool {
         && !name.chars().any(char::is_control)
 }
 
+/// Reject ambiguous Win32 paths before probing an origin from a manifest.
+pub(crate) fn valid_path(path: &Path) -> bool {
+    crate::native::local(path)
+        && path
+            .to_str()
+            .is_some_and(|s| s[3..].split('\\').all(component))
+}
+
 #[derive(PartialEq)]
 struct State {
     attrs: u32,
@@ -146,10 +154,8 @@ impl Guard {
 /// Bound the number of open handles as well as the bytes read. An incomplete
 /// traversal never returns a digest. The filesystem is not locked after return.
 pub fn program(root: &Path) -> Res<String> {
-    let raw = root.to_str().ok_or(UNSAFE)?;
-    if !crate::native::local(root)
-        || raw.len() > MAX_PATH_BYTES
-        || !raw[3..].split('\\').all(component)
+    if !valid_path(root)
+        || root.as_os_str().len() > MAX_PATH_BYTES
         || root.components().count() > MAX_DEPTH + 2
     {
         return Err(UNSAFE.into());

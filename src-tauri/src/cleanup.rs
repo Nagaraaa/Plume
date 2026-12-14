@@ -412,15 +412,39 @@ pub fn vault() -> Res<PathBuf> {
     }
     Ok(d)
 }
+
+// Each category has its own origin rules. An existing file or folder in the
+// vault is not evidence that it may be moved to any other supported location.
+fn permitted_origin(it: &Item, content: &Path) -> bool {
+    let path = Path::new(&it.path);
+    if !it.movable
+        || it.partial
+        || !crate::fingerprint::valid_path(path)
+        || path.file_name() != Some(std::ffi::OsStr::new(&it.name))
+    {
+        return false;
+    }
+    let Ok(meta) = fs::symlink_metadata(content) else {
+        return false;
+    };
+    if meta.file_attributes() & 0x400 != 0 || !(meta.is_dir() || meta.is_file()) {
+        return false;
+    }
+    match it.category.as_str() {
+        "Dossier" => meta.is_dir() && valid_folder(path),
+        "Temporaire" => {
+            meta.is_file()
+                && path.parent() == Some(std::env::temp_dir().as_path())
+                && supported_extension(path)
+        }
+        crate::trace::CATEGORY => meta.is_file() && crate::trace::verify(it, content),
+        _ => crate::scope::permitted(path, &it.category, meta.is_dir()),
+    }
+}
+
 fn check_source(it: &Item) -> Res<()> {
     let p = Path::new(&it.path);
-    if !it.movable
-        || !plain(p)
-        || !(p.is_dir() && valid_folder(p)
-            || old_temp(p, 7)
-            || crate::trace::verify(it, p)
-            || crate::scope::permitted(p, &it.category, p.is_dir()))
-    {
+    if !plain(p) || !permitted_origin(it, p) || (it.category == "Temporaire" && !old_temp(p, 7)) {
         return Err("Emplacement protégé ou modifié.".into());
     }
     let fresh =
@@ -430,6 +454,7 @@ fn check_source(it: &Item) -> Res<()> {
     }
     Ok(())
 }
+const MAX_MANIFEST: usize = 65536;
 pub fn hold(it: &Item) -> Res<()> {
     if it.category != "Registre" {
         check_source(it)?;
@@ -439,10 +464,15 @@ pub fn hold(it: &Item) -> Res<()> {
         saved.digest = crate::fingerprint::program(Path::new(&it.path))?;
         check_source(it)?;
     }
-    let dir = vault()?.join(stamp());
-    fs::create_dir(&dir).map_err(|e| e.to_string())?;
-    saved.id = dir.file_name().unwrap().to_string_lossy().into();
+    saved.id = stamp();
     saved.date = chrono::Local::now().format("%d/%m/%Y %H:%M").to_string();
+    let json = serde_json::to_vec_pretty(&saved).map_err(|e| e.to_string())?;
+    // Never move content if the vault reader would ignore its manifest.
+    if json.len() > MAX_MANIFEST {
+        return Err("Fiche de quarantaine trop volumineuse.".into());
+    }
+    let dir = vault()?.join(&saved.id);
+    fs::create_dir(&dir).map_err(|e| e.to_string())?;
     use std::io::Write;
     let mut manifest = fs::OpenOptions::new()
         .create_new(true)
@@ -450,14 +480,104 @@ pub fn hold(it: &Item) -> Res<()> {
         .open(dir.join("origine.json"))
         .map_err(|e| e.to_string())?;
     manifest
-        .write_all(&serde_json::to_vec_pretty(&saved).map_err(|e| e.to_string())?)
+        .write_all(&json)
         .and_then(|_| manifest.sync_all())
         .map_err(|e| e.to_string())?;
+    drop(manifest);
     if it.category == "Registre" {
+        // A failed registry exchange may still need its recovery record.
         return crate::registry::exchange(&saved, false);
     }
     // The destination is new. Reject cross-drive moves even for individual files.
-    move_once(Path::new(&it.path), &dir.join("contenu"))
+    let src = Path::new(&it.path);
+    let result = move_once(src, &dir.join("contenu"));
+    if result.is_err() && permitted_origin(&saved, src) && verify_saved_content(&saved, src).is_ok()
+    {
+        retire_manifest(&dir, &saved);
+    }
+    result
+}
+
+// Best effort only. Never scan for old receipts or undo a successful restore.
+// The handles prevent replacement while we check the exact files being retired.
+fn retire_manifest(dir: &Path, it: &Item) {
+    use std::io::Read;
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::*;
+
+    fn open(path: &Path, directory: bool) -> Option<fs::File> {
+        let flags = FILE_FLAG_OPEN_NO_RECALL | FILE_FLAG_OPEN_REPARSE_POINT;
+        let file = fs::File::options()
+            .access_mode(FILE_GENERIC_READ | DELETE)
+            .share_mode(FILE_SHARE_READ)
+            .custom_flags(if directory {
+                flags | FILE_FLAG_BACKUP_SEMANTICS
+            } else {
+                flags
+            })
+            .open(path)
+            .ok()?;
+        let meta = file.metadata().ok()?;
+        let skip = FILE_ATTRIBUTE_REPARSE_POINT
+            | FILE_ATTRIBUTE_OFFLINE
+            | FILE_ATTRIBUTE_RECALL_ON_OPEN
+            | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+        (meta.is_dir() == directory && meta.file_attributes() & skip == 0).then_some(file)
+    }
+
+    fn retire(file: &fs::File) -> bool {
+        let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
+        // The borrowed handle and disposition remain alive for the call. Windows
+        // rejects nonempty directories. No path-based or recursive fallback.
+        unsafe {
+            SetFileInformationByHandle(
+                file.as_raw_handle(),
+                FileDispositionInfo,
+                std::ptr::from_ref(&disposition).cast(),
+                size_of::<FILE_DISPOSITION_INFO>() as u32,
+            ) != 0
+        }
+    }
+
+    if dir.file_name().and_then(|s| s.to_str()) != Some(it.id.as_str())
+        || !it.id.bytes().all(|c| c.is_ascii_digit() || c == b'-')
+        || !vault().is_ok_and(|base| dir.parent() == Some(base.as_path()))
+        || !plain(dir)
+    {
+        return;
+    }
+    let Some(folder) = open(dir, true) else {
+        return;
+    };
+    let Some(file) = open(&dir.join("origine.json"), false) else {
+        return;
+    };
+    let Ok(expected) = serde_json::to_vec_pretty(it) else {
+        return;
+    };
+    let mut actual = Vec::new();
+    if expected.len() > MAX_MANIFEST
+        || (&file)
+            .take((MAX_MANIFEST + 1) as u64)
+            .read_to_end(&mut actual)
+            .is_err()
+        || actual != expected
+    {
+        return;
+    }
+    let Ok(mut entries) = fs::read_dir(dir) else {
+        return;
+    };
+    if !matches!(entries.next(), Some(Ok(entry)) if entry.file_name() == "origine.json")
+        || entries.next().is_some()
+    {
+        return;
+    }
+    drop(entries);
+    if retire(&file) {
+        drop(file);
+        retire(&folder);
+    }
 }
 fn move_once(src: &Path, dest: &Path) -> Res<()> {
     use std::os::windows::ffi::OsStrExt;
@@ -472,13 +592,24 @@ fn move_once(src: &Path, dest: &Path) -> Res<()> {
     Ok(())
 }
 fn get_saved(dir: &Path) -> Option<Item> {
-    if !plain(dir)
-        || !plain(&dir.join("origine.json"))
-        || fs::metadata(dir.join("origine.json")).ok()?.len() > 65536
-    {
+    use std::io::Read;
+    let path = dir.join("origine.json");
+    if !plain(dir) || !plain(&path) {
         return None;
     }
-    let item: Item = serde_json::from_slice(&fs::read(dir.join("origine.json")).ok()?).ok()?;
+    let file = fs::File::open(path).ok()?;
+    let metadata = file.metadata().ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_MANIFEST as u64 {
+        return None;
+    }
+    let mut json = Vec::new();
+    file.take((MAX_MANIFEST + 1) as u64)
+        .read_to_end(&mut json)
+        .ok()?;
+    if json.len() > MAX_MANIFEST {
+        return None;
+    }
+    let item: Item = serde_json::from_slice(&json).ok()?;
     if dir.file_name()?.to_str()? != item.id
         || !item.id.bytes().all(|x| x.is_ascii_digit() || x == b'-')
     {
@@ -504,35 +635,28 @@ pub fn saved() -> Res<Vec<Item>> {
 }
 pub fn restore(it: &Item) -> Res<()> {
     let dir = vault()?.join(&it.id);
-    if it.category == "Registre" && get_saved(&dir).as_ref() == Some(it) {
-        return crate::registry::exchange(it, true);
+    if get_saved(&dir).as_ref() != Some(it) {
+        return Err("Élément de quarantaine absent ou modifié.".into());
+    }
+    if it.category == "Registre" {
+        crate::registry::exchange(it, true)?;
+        retire_manifest(&dir, it);
+        return Ok(());
     }
     let src = dir.join("contenu");
     let p = Path::new(&it.path);
-    if get_saved(&dir).as_ref() != Some(it)
-        || !local(p)
-        || p.file_name() != Some(std::ffi::OsStr::new(&it.name))
-        || !p.parent().is_some_and(plain)
-        || p.exists()
-        || it.path.contains('\0')
+    if !permitted_origin(it, &src) {
+        return Err("Destination non autorisée.".into());
+    }
+    if !p.parent().is_some_and(plain)
+        || !matches!(fs::symlink_metadata(p), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
     {
         return Err("Destination occupée ou modifiée. Aucun remplacement.".into());
     }
-    if !(crate::trace::verify(it, &src)
-        || crate::scope::permitted(p, &it.category, src.is_dir())
-        || src.is_dir() && valid_folder(p)
-        || src.is_file()
-            && p.parent() == Some(std::env::temp_dir().as_path())
-            && supported_extension(p))
-    {
-        return Err("Destination non autorisée.".into());
-    }
-    if it.category == "Programme local" {
-        verify_saved_content(it, &src)?;
-    } else if src.is_dir() && measure(&src).1 {
-        return Err("Le dossier contient un lien ou des éléments inaccessibles.".into());
-    }
-    move_once(&src, p)
+    verify_saved_content(it, &src)?;
+    move_once(&src, p)?;
+    retire_manifest(&dir, it);
+    Ok(())
 }
 fn prepare_recycle(it: &Item) -> Res<PathBuf> {
     if it.category == "Programme local" && it.digest.is_empty() {
@@ -543,13 +667,19 @@ fn prepare_recycle(it: &Item) -> Res<PathBuf> {
     let dir = vault()?.join(&it.id);
     if it.category == "Registre"
         || get_saved(&dir).as_ref() != Some(it)
-        || it.partial
+        || !permitted_origin(it, &dir.join("contenu"))
         || dir.as_os_str().len() > 220
     {
         return Err("Élément non admissible ou modifié.".into());
     }
-    let entries = fs::read_dir(&dir).map_err(|e| e.to_string())?;
-    if entries.count() != 2 {
+    let mut entries = fs::read_dir(&dir).map_err(|e| e.to_string())?;
+    let mut expected = ["origine.json", "contenu"]
+        .into_iter()
+        .collect::<std::collections::HashSet<_>>();
+    if !entries.all(|entry| {
+        entry.is_ok_and(|e| e.file_name().to_str().is_some_and(|s| expected.remove(s)))
+    }) || !expected.is_empty()
+    {
         return Err("Le dossier de quarantaine a changé.".into());
     }
     verify_saved_content(it, &dir.join("contenu"))?;
@@ -557,8 +687,7 @@ fn prepare_recycle(it: &Item) -> Res<PathBuf> {
 }
 fn verify_saved_content(it: &Item, src: &Path) -> Res<()> {
     let actual = inspect(src.to_owned(), &it.category, "", false).ok_or("Contenu inaccessible.")?;
-    if (it.category == crate::trace::CATEGORY && !crate::trace::verify(it, src))
-        || actual.partial
+    if actual.partial
         || actual.bytes != it.bytes
         || actual.modified != it.modified
         || (it.category == "Programme local"
@@ -655,40 +784,282 @@ mod tests {
         assert!(!valid_folder(&envpath("APPDATA").join("Microsoft")));
         assert!(valid_folder(&envpath("APPDATA").join("TestPlume123")));
     }
-    // A child process gets independent profile paths. No test changes the live registry.
-    #[test]
-    fn isolated_roundtrip() {
+    // Keep every test in a separate process with its own profile, Temp and vault.
+    fn isolated_profile() -> Option<PathBuf> {
         const MARK: &str = "PLUME_TEST_FIXTURE";
+        let qa = std::env::current_dir().unwrap().join("target").join("qa");
         if std::env::var_os(MARK).is_none() {
-            let root = std::env::current_dir()
-                .unwrap()
-                .join("target")
-                .join("qa")
-                .join(stamp());
+            fs::create_dir_all(&qa).unwrap();
+            assert!(plain(&qa));
+            let root = qa.join(stamp());
+            fs::create_dir(&root).unwrap();
             let roaming = root.join("Roaming");
             let local = root.join("Local");
-            fs::create_dir_all(&roaming).unwrap();
-            fs::create_dir_all(&local).unwrap();
+            fs::create_dir(&roaming).unwrap();
+            fs::create_dir(&local).unwrap();
             let r = std::process::Command::new(std::env::current_exe().unwrap())
-                .env(MARK, "1")
+                .env(MARK, &root)
                 .env("TEMP", &root)
                 .env("TMP", &root)
                 .env("APPDATA", roaming)
                 .env("LOCALAPPDATA", local)
+                .env("USERPROFILE", root.join("User"))
+                .env("PUBLIC", root.join("Public"))
+                .env("PROGRAMDATA", root.join("ProgramData"))
+                .env("ProgramFiles", root.join("ProgramFiles"))
+                .env("ProgramFiles(x86)", root.join("ProgramFiles32"))
                 .args([
                     "--exact",
-                    "cleanup::tests::isolated_roundtrip",
+                    std::thread::current().name().unwrap(),
                     "--nocapture",
                 ])
                 .status()
                 .unwrap();
             assert!(r.success());
-            return;
+            return None;
         }
-        let parent = envpath("APPDATA").parent().unwrap().to_path_buf();
-        assert!(parent.starts_with(std::env::current_dir().unwrap().join("target").join("qa")));
+        let parent = envpath(MARK);
+        assert_eq!(parent.parent(), Some(qa.as_path()));
+        assert!(plain(&parent));
+        assert_eq!(envpath("APPDATA"), parent.join("Roaming"));
         assert_eq!(envpath("LOCALAPPDATA"), parent.join("Local"));
         assert_eq!(std::env::temp_dir(), parent);
+        Some(parent)
+    }
+
+    #[test]
+    fn refuses_missing_or_added_content_before_restore() {
+        let Some(root) = isolated_profile() else {
+            return;
+        };
+        for (dir, category) in [
+            (envpath("APPDATA").join("StudioFixture"), "Dossier"),
+            (
+                envpath("LOCALAPPDATA").join(r"Google\Chrome\User Data\Default\Cache"),
+                "Cache web",
+            ),
+            (
+                envpath("LOCALAPPDATA").join(r"Programs\EditorFixture"),
+                "Programme local",
+            ),
+        ] {
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("data.bin"), b"original").unwrap();
+            let it = inspect(dir.clone(), category, "", true).unwrap();
+            hold(&it).unwrap();
+            let item = saved()
+                .unwrap()
+                .into_iter()
+                .find(|r| r.path == it.path)
+                .unwrap();
+            let content = vault().unwrap().join(&item.id).join("contenu");
+            let missing = root.join(&item.id);
+            fs::rename(content.join("data.bin"), &missing).unwrap();
+            assert!(prepare_recycle(&item).is_err());
+            assert!(restore(&item).is_err(), "missing: {category}");
+            fs::rename(&missing, content.join("data.bin")).unwrap();
+            fs::write(content.join("extra.bin"), b"extra").unwrap();
+            assert!(prepare_recycle(&item).is_err());
+            assert!(restore(&item).is_err(), "added: {category}");
+            assert!(content.join("extra.bin").is_file() && !dir.exists());
+        }
+    }
+
+    #[test]
+    fn rejects_inconsistent_and_incomplete_manifests() {
+        let Some(root) = isolated_profile() else {
+            return;
+        };
+        let dir = envpath("LOCALAPPDATA").join(r"Google\Chrome\User Data\Default\Cache");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("data.bin"), b"original").unwrap();
+        let app = inspect(dir.clone(), "Cache web", "", true).unwrap();
+        let oversized = Item {
+            note: "x".repeat(MAX_MANIFEST),
+            ..app.clone()
+        };
+        assert!(hold(&oversized).is_err());
+        assert!(dir.join("data.bin").exists() && saved().unwrap().is_empty());
+        hold(&app).unwrap();
+        let item = saved().unwrap().pop().unwrap();
+        let held = vault().unwrap().join(&item.id);
+        let manifest = held.join("origine.json");
+        let json = fs::read(&manifest).unwrap();
+        fs::rename(&manifest, root.join("backup.json")).unwrap();
+        assert!(saved().unwrap().is_empty());
+        assert!(restore(&item).is_err());
+        fs::write(&manifest, b"{").unwrap();
+        assert!(saved().unwrap().is_empty());
+        assert!(prepare_recycle(&item).is_err());
+        let mut oversized = json.clone();
+        oversized.resize(MAX_MANIFEST + 1, b' ');
+        fs::write(&manifest, oversized).unwrap();
+        assert!(saved().unwrap().is_empty());
+        let other = envpath("APPDATA").join("EditorFixture");
+        let tampered = Item {
+            name: "EditorFixture".into(),
+            path: other.display().to_string(),
+            ..item.clone()
+        };
+        fs::write(&manifest, serde_json::to_vec(&tampered).unwrap()).unwrap();
+        assert!(restore(&tampered).is_err());
+        assert!(prepare_recycle(&tampered).is_err());
+        assert!(!other.exists());
+        fs::write(&manifest, json).unwrap();
+        let content = held.join("contenu");
+        fs::rename(&content, root.join("aside")).unwrap();
+        assert!(saved().unwrap().is_empty());
+        assert!(restore(&item).is_err());
+        fs::rename(root.join("aside"), &content).unwrap();
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("new.bin"), b"new").unwrap();
+        assert!(restore(&item).is_err());
+        assert_eq!(fs::read(dir.join("new.bin")).unwrap(), b"new");
+        fs::rename(&dir, root.join("existing")).unwrap();
+        restore(&item).unwrap();
+        assert_eq!(fs::read(dir.join("data.bin")).unwrap(), b"original");
+    }
+
+    #[test]
+    fn rejects_changed_shortcut_and_mismatched_destination_type() {
+        let Some(root) = isolated_profile() else {
+            return;
+        };
+        let recent = envpath("APPDATA").join(r"Microsoft\Office\Recent");
+        fs::create_dir_all(&recent).unwrap();
+        let link = recent.join("demo.lnk");
+        fs::write(&link, b"fixture").unwrap();
+        let it = inspect(link.clone(), "Récents Office", "", true).unwrap();
+        hold(&it).unwrap();
+        let saved = saved().unwrap().pop().unwrap();
+        let held = vault().unwrap().join(&saved.id).join("contenu");
+        fs::rename(&held, root.join("old.lnk")).unwrap();
+        fs::create_dir(&held).unwrap();
+        assert!(restore(&saved).is_err());
+        fs::rename(&held, root.join("wrong-type")).unwrap();
+        fs::write(&held, b"longer than before").unwrap();
+        assert!(prepare_recycle(&saved).is_err());
+        assert!(restore(&saved).is_err());
+        assert!(held.exists() && !link.exists());
+    }
+
+    #[test]
+    fn retires_only_the_verified_receipt_and_keeps_failed_restores_recoverable() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+        let Some(_root) = isolated_profile() else {
+            return;
+        };
+        let recent = envpath("APPDATA").join(r"Microsoft\Office\Recent");
+        fs::create_dir_all(&recent).unwrap();
+        let original = recent.join("fixture.lnk");
+        fs::write(&original, b"preserve").unwrap();
+        let entry = inspect(original.clone(), "Récents Office", "", true).unwrap();
+        let vault_dir = vault().unwrap();
+        let lock = |p: &Path| {
+            fs::File::options()
+                .read(true)
+                .share_mode(FILE_SHARE_READ)
+                .open(p)
+                .unwrap()
+        };
+        let source_lock = lock(&original);
+        assert!(hold(&entry).is_err());
+        assert_eq!(fs::read(&original).unwrap(), b"preserve");
+        assert!(fs::read_dir(&vault_dir).unwrap().next().is_none());
+        drop(source_lock);
+
+        hold(&entry).unwrap();
+        let item = saved().unwrap().pop().unwrap();
+        let dir = vault_dir.join(&item.id);
+        let source = dir.join("contenu");
+        let manifest = dir.join("origine.json");
+        let receipt = fs::read(&manifest).unwrap();
+        let held_lock = lock(&source);
+        assert!(restore(&item).is_err());
+        assert_eq!(fs::read(&source).unwrap(), b"preserve");
+        assert_eq!(fs::read(&manifest).unwrap(), receipt);
+        assert!(!original.exists());
+        drop(held_lock);
+
+        // A pre-existing receipt in a different directory is never swept up.
+        let other = vault_dir.join(stamp());
+        fs::create_dir(&other).unwrap();
+        fs::write(other.join("origine.json"), &receipt).unwrap();
+        retire_manifest(&other, &item);
+        restore(&item).unwrap();
+        assert_eq!(fs::read(&original).unwrap(), b"preserve");
+        assert!(!dir.exists());
+        assert_eq!(fs::read(other.join("origine.json")).unwrap(), receipt);
+    }
+
+    #[test]
+    fn preserves_an_unexpected_receipt_even_if_json_decodes_to_the_same_item() {
+        let Some(_root) = isolated_profile() else {
+            return;
+        };
+        let original = envpath("APPDATA").join("PrivateFixture");
+        fs::create_dir(&original).unwrap();
+        fs::write(original.join("data"), b"keep").unwrap();
+        let entry = inspect(original.clone(), "Dossier", "", true).unwrap();
+        hold(&entry).unwrap();
+        let item = saved().unwrap().pop().unwrap();
+        let manifest = vault().unwrap().join(&item.id).join("origine.json");
+        let mut altered = serde_json::to_value(&item).unwrap();
+        altered["extra"] = serde_json::json!("unrecognized");
+        let bytes = serde_json::to_vec_pretty(&altered).unwrap();
+        fs::write(&manifest, &bytes).unwrap();
+        restore(&item).unwrap();
+        assert_eq!(fs::read(original.join("data")).unwrap(), b"keep");
+        assert_eq!(fs::read(manifest).unwrap(), bytes);
+    }
+
+    #[test]
+    fn temporary_files_cannot_change_category_or_overwrite_new_files() {
+        let Some(root) = isolated_profile() else {
+            return;
+        };
+        let original = root.join("original.tmp");
+        fs::write(&original, b"old data").unwrap();
+        let old = SystemTime::now() - std::time::Duration::from_secs(31 * 86400);
+        fs::File::options()
+            .write(true)
+            .open(&original)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(old).set_accessed(old))
+            .unwrap();
+        let entry = temps(7, None).unwrap().pop().unwrap();
+        let wrong = Item {
+            category: "Récents Windows".into(),
+            ..entry.clone()
+        };
+        assert!(hold(&wrong).is_err());
+        hold(&entry).unwrap();
+        let item = saved().unwrap().pop().unwrap();
+        let dir = vault().unwrap().join(&item.id);
+        let content = dir.join("contenu");
+        let wrong = Item {
+            category: "Cache web".into(),
+            ..item.clone()
+        };
+        assert!(!permitted_origin(&wrong, &content));
+        fs::write(&original, b"new data").unwrap();
+        assert!(restore(&item).is_err());
+        assert_eq!(fs::read(&original).unwrap(), b"new data");
+        fs::rename(&original, root.join("kept.bin")).unwrap();
+        fs::write(dir.join("unrelated.dat"), b"keep").unwrap();
+        assert!(prepare_recycle(&item).is_err());
+        restore(&item).unwrap();
+        assert_eq!(fs::read(original).unwrap(), b"old data");
+        assert_eq!(fs::read(dir.join("unrelated.dat")).unwrap(), b"keep");
+        assert!(dir.join("origine.json").exists());
+    }
+
+    #[test]
+    fn isolated_roundtrip() {
+        let Some(parent) = isolated_profile() else {
+            return;
+        };
         let old = SystemTime::now() - std::time::Duration::from_secs(31 * 86400);
         for name in ["file.tmp", "log.LOG", "save.bak", "current.tmp", "doc.txt"] {
             let f = fs::File::create_new(parent.join(name)).unwrap();
@@ -727,14 +1098,31 @@ mod tests {
         let items = saved().unwrap();
         assert_eq!(items.len(), 1);
         let saved_dir = prepare_recycle(&items[0]).unwrap();
-        let extra = saved_dir.join("contenu").join("NewFile.txt");
+        let content = saved_dir.join("contenu");
+        let modified = fs::metadata(&content).unwrap().modified().unwrap();
+        let extra = content.join("NewFile.txt");
         fs::write(&extra, b"do not recycle").unwrap();
         assert!(prepare_recycle(&items[0]).is_err());
+        assert!(restore(&items[0]).is_err());
         fs::rename(extra, parent.join("kept.txt")).unwrap();
+        // Return the entire fixture, including the directory timestamp, to its saved state.
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_WRITE_ATTRIBUTES,
+        };
+        fs::File::options()
+            .access_mode(FILE_WRITE_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(&content)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+        assert!(prepare_recycle(&items[0]).is_ok());
         fs::create_dir(&folder).unwrap();
         assert!(restore(&items[0]).is_err());
         fs::rename(&folder, parent.join("occupant-conserve")).unwrap();
         restore(&items[0]).unwrap();
+        assert!(!saved_dir.exists());
         assert_eq!(
             fs::read(folder.join("fixture.txt")).unwrap(),
             b"modification"

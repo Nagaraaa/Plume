@@ -506,6 +506,53 @@ pub fn wait_removed(a: &App) -> Res<bool> {
     presence::wait_removed(a)
 }
 
+pub fn registered(a: &App) -> Res<bool> {
+    presence::registered(a)
+}
+
+// A per-user MSI may be listed in the machine's 32-bit registry view.
+// Query on inventory refresh only. Keep the actual key for all operations.
+pub fn label_msi_scopes(apps: &mut [App]) {
+    use windows_sys::Win32::System::ApplicationInstallationAndServicing::{
+        MsiGetProductInfoW, INSTALLPROPERTY_ASSIGNMENTTYPE,
+    };
+    for app in apps.iter_mut().filter(|a| a.kind == "MSI") {
+        let Some((tag, code)) = app.id.split_once(':') else {
+            continue;
+        };
+        if !guid(code) {
+            continue;
+        }
+        let code: Vec<_> = code.encode_utf16().chain([0]).collect();
+        let mut buf = [0u16; 2];
+        let mut len = buf.len() as u32;
+        // The property is one digit plus a terminator. On success len excludes it.
+        let status = unsafe {
+            MsiGetProductInfoW(
+                code.as_ptr(),
+                INSTALLPROPERTY_ASSIGNMENTTYPE,
+                buf.as_mut_ptr(),
+                &mut len,
+            )
+        };
+        if status == 0 && len == 1 {
+            if let Some(label) = assignment_label(tag, buf[0]) {
+                app.scope = label.into();
+            }
+        }
+    }
+}
+
+fn assignment_label(tag: &str, digit: u16) -> Option<&'static str> {
+    match (tag, char::from_u32(u32::from(digit))?) {
+        ("HKLM32", '0') => Some("Session · 32 bits"),
+        ("HKLM32", '1') => Some("PC · 32 bits"),
+        ("HKCU" | "HKLM", '0') => Some("Session"),
+        ("HKCU" | "HKLM", '1') => Some("PC"),
+        _ => None,
+    }
+}
+
 fn guid(s: &str) -> bool {
     s.len() == 38
         && s.bytes().enumerate().all(|(i, c)| match i {
@@ -627,6 +674,18 @@ pub(crate) fn code_fixture() -> App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn msi_assignment_preserves_the_registry_view() {
+        assert_eq!(
+            assignment_label("HKLM32", '0' as u16),
+            Some("Session · 32 bits")
+        );
+        assert_eq!(assignment_label("HKLM32", '1' as u16), Some("PC · 32 bits"));
+        assert_eq!(assignment_label("HKLM", '0' as u16), Some("Session"));
+        assert_eq!(assignment_label("HKLM", '1' as u16), Some("PC"));
+        assert_eq!(assignment_label("HKLM", '2' as u16), None);
+        assert_eq!(assignment_label("Other", '1' as u16), None);
+    }
     #[test]
     fn abbreviated_names_account_for_all_words() {
         let identify = |name: &str, leaf: &str| {

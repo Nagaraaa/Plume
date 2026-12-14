@@ -160,12 +160,14 @@ pub fn browse(scope: &str) -> Res<Vec<Item>> {
     Ok(out)
 }
 
+fn same_location(existing: &str, candidate: &Path) -> bool {
+    existing
+        .trim_end_matches('\\')
+        .eq_ignore_ascii_case(candidate.to_string_lossy().trim_end_matches('\\'))
+}
+
 fn add(out: &mut Vec<Item>, p: PathBuf, category: &str, reason: &str, movable: bool) {
-    if out
-        .iter()
-        .any(|x| x.path.eq_ignore_ascii_case(&p.display().to_string()))
-        || !plain(&p)
-    {
+    if out.iter().any(|x| same_location(&x.path, &p)) || !plain(&p) {
         return;
     }
     if let Some(i) = inspect(p, category, reason, movable) {
@@ -193,6 +195,62 @@ fn similar(candidate: &str, name: &str) -> bool {
             .strip_prefix(&base)
             .is_some_and(|s| s.starts_with([' ', '-', '_', '.']) && s.len() < 64)
 }
+// Some installers publish "Product version 6.7.3" but install under
+// "Programs\Product 6". Never turn a prefix match into a move permission.
+fn versioned_folder(app: &crate::inventory::App, programs: &Path) -> Option<PathBuf> {
+    if app.kind != "EXE"
+        || !app.id.starts_with("HKCU:")
+        || app.protected
+        || app.missing
+        || !app.shared.is_empty()
+    {
+        return None;
+    }
+    let version = &app.version;
+    if !version.contains('.')
+        || !version
+            .split('.')
+            .all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return None;
+    }
+    let product = app.name.strip_suffix(&format!(" version {version}"))?;
+    if !cleanup::allowed_name(product) || product.chars().count() < 5 {
+        return None;
+    }
+    let expected = programs.join(format!("{} {}", product, version.split_once('.')?.0));
+    if !same_location(&app.location, &expected) {
+        return None;
+    }
+    let (binary, _) = app.plan().ok()?;
+    let uninstall = Path::new(&binary);
+    if !uninstall
+        .parent()?
+        .as_os_str()
+        .eq_ignore_ascii_case(expected.as_os_str())
+    {
+        return None;
+    }
+    if !uninstall.extension()?.eq_ignore_ascii_case("exe") {
+        return None;
+    }
+    let stem = uninstall.file_stem()?.to_str()?.to_ascii_lowercase();
+    let number = stem.strip_prefix("unins")?;
+    (number.len() == 3 && number.bytes().all(|b| b.is_ascii_digit())).then_some(expected)
+}
+pub fn local_uninstaller_present(app: &crate::inventory::App) -> bool {
+    let dir = Path::new(&app.location);
+    app.kind == "EXE"
+        && app.id.starts_with("HKCU:")
+        && is_program_folder(dir)
+        && app.plan().is_ok_and(|(path, _)| {
+            let exe = Path::new(&path);
+            exe.parent()
+                .is_some_and(|p| same_location(&app.location, p))
+                && plain(exe)
+                && exe.is_file()
+        })
+}
 pub fn extend(out: &mut Vec<Item>, a: &crate::inventory::App, mode: &str) {
     let name = a.name.trim();
     if !cleanup::allowed_name(name) {
@@ -201,7 +259,9 @@ pub fn extend(out: &mut Vec<Item>, a: &crate::inventory::App, mode: &str) {
     let local = envpath("LOCALAPPDATA");
     let roaming = envpath("APPDATA");
     let programs = local.join("Programs");
-    let p = programs.join(name);
+    let p = versioned_folder(a, &programs)
+        .filter(|_| local_uninstaller_present(a))
+        .unwrap_or_else(|| programs.join(name));
     if p.is_dir() && is_program_folder(&p) {
         let eligible = mode == "force"
             && !a.protected
@@ -209,11 +269,9 @@ pub fn extend(out: &mut Vec<Item>, a: &crate::inventory::App, mode: &str) {
             && (a.location.is_empty()
                 || Path::new(&a.location.to_lowercase())
                     == Path::new(&p.to_string_lossy().to_lowercase()));
-        if let Some(it) = out
-            .iter_mut()
-            .find(|it| it.path.eq_ignore_ascii_case(&p.display().to_string()))
-        {
-            if !it.partial && eligible {
+        if let Some(it) = out.iter_mut().find(|it| same_location(&it.path, &p)) {
+            if !it.partial && eligible && it.category == "Installation" {
+                it.path = p.display().to_string();
                 it.movable = true;
                 it.category = "Programme local".into();
                 it.note = "Retrait manuel · ne lance pas l’assistant de l’éditeur".into();
@@ -375,6 +433,23 @@ pub fn recheck(
         .map(|row| (*row).clone())
         .collect();
     let fresh = current.iter().find(|app| app.id == source.id);
+    if files
+        .iter()
+        .any(|it| it.category == "Programme local" && !it.name.eq_ignore_ascii_case(&source.name))
+    {
+        let expected = fresh.and_then(|app| {
+            versioned_folder(app, &envpath("LOCALAPPDATA").join("Programs"))
+                .filter(|_| local_uninstaller_present(app))
+        });
+        if files.iter().any(|it| {
+            it.category == "Programme local"
+                && !expected
+                    .as_ref()
+                    .is_some_and(|p| same_location(&it.path, p))
+        }) {
+            return Err("Le programme a changé. Relancez l’analyse.".into());
+        }
+    }
     protect_registration(&mut files, source, fresh);
     let others = current
         .iter()
@@ -413,6 +488,54 @@ pub fn protect_shared(items: &mut [Item], other: &[&crate::inventory::App]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn major_version_folder_needs_three_agreeing_fields() {
+        let programs = envpath("LOCALAPPDATA").join("Programs");
+        let location = programs.join("Example Studio 6");
+        let app = crate::inventory::App {
+            id: "HKCU:Demo".into(),
+            name: "Example Studio version 6.7.3".into(),
+            kind: "EXE".into(),
+            version: "6.7.3".into(),
+            location: format!("{}\\", location.display()),
+            uninstall: format!("\"{}\"", location.join("unins000.exe").display()),
+            ..Default::default()
+        };
+        assert_eq!(versioned_folder(&app, &programs), Some(location.clone()));
+        assert!(same_location(&app.location, &location));
+        for invalid in [
+            crate::inventory::App {
+                version: "6.7.4".into(),
+                ..app.clone()
+            },
+            crate::inventory::App {
+                location: format!("{} Beta", location.display()),
+                ..app.clone()
+            },
+            crate::inventory::App {
+                uninstall: app.uninstall.replace("unins000", "launcher"),
+                ..app.clone()
+            },
+            crate::inventory::App {
+                uninstall: app.uninstall.replace("Studio 6", "Studio 7"),
+                ..app.clone()
+            },
+            crate::inventory::App {
+                shared: "Other".into(),
+                ..app.clone()
+            },
+            crate::inventory::App {
+                protected: true,
+                ..app.clone()
+            },
+            crate::inventory::App {
+                id: "HKLM:Demo".into(),
+                ..app.clone()
+            },
+        ] {
+            assert!(versioned_folder(&invalid, &programs).is_none());
+        }
+    }
     #[test]
     fn new_registration_during_confirmation_blocks_moving_shared_files() {
         use crate::inventory::App;

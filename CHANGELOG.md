@@ -1,5 +1,12 @@
 # Historique
 
+## 0.5.1 · 14 décembre 2026
+
+- Une réinstallation invalide l’ancienne analyse. Plume revérifie le programme après confirmation et retire les résultats périmés en cas d’échec.
+- La restauration vérifie le contenu et la destination. Elle conserve les éléments incomplets en quarantaine et retire la fiche d’origine après un retour réussi.
+- Le retrait manuel reconnaît les dossiers portant le numéro de version principale quand le nom, la version, le chemin et le désinstalleur concordent. Un chemin avec ou sans barre finale ne compte plus deux fois.
+- L’analyse laisse un court délai aux désinstalleurs locaux qui terminent en arrière-plan. Pour les MSI, Plume interroge Windows Installer pour distinguer une installation par compte d’une installation pour tout le PC.
+
 ## 0.5.0 · 14 décembre 2026
 
 - La loupe permet de chercher par nom, éditeur, version, emplacement, site ou commentaire. Un filtre distinct isole les désinstalleurs manquants, les logiciels protégés, les logiciels désinstallables et les installations partagées.
