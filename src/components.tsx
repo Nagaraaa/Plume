@@ -40,7 +40,13 @@ export function Btn({
     </button>
   )
 }
-export function Empty({ icon: I = PackageOpen, children }: { icon?: LucideIcon; children: ReactNode }) {
+export function Empty({
+  icon: I = PackageOpen,
+  children,
+}: {
+  icon?: LucideIcon
+  children: ReactNode
+}) {
   return (
     <div className="empty">
       <I />
@@ -48,7 +54,15 @@ export function Empty({ icon: I = PackageOpen, children }: { icon?: LucideIcon; 
     </div>
   )
 }
-export function CheckBox({ checked, set, label }: { checked: boolean; set: () => void; label: string }) {
+export function CheckBox({
+  checked,
+  set,
+  label,
+}: {
+  checked: boolean
+  set: () => void
+  label: string
+}) {
   return (
     <button
       type="button"
@@ -65,9 +79,25 @@ export function CheckBox({ checked, set, label }: { checked: boolean; set: () =>
     </button>
   )
 }
-export function Switch({ enabled, set, label }: { enabled: boolean; set: () => void; label: string }) {
+export function Switch({
+  enabled,
+  set,
+  label,
+  description,
+}: {
+  enabled: boolean
+  set: () => void
+  label: string
+  description?: string
+}) {
   return (
-    <button role="switch" aria-label={label} aria-checked={enabled} onClick={set}>
+    <button
+      role="switch"
+      aria-label={label}
+      aria-description={description}
+      aria-checked={enabled}
+      onClick={set}
+    >
       <span />
     </button>
   )
@@ -100,7 +130,12 @@ export function Detail({
       <div title={value}>
         {value || "—"}
         {value && copy && (
-          <Btn title={"Copier · " + label} icon={Copy} style="flat tiny" action={() => copy(value)} />
+          <Btn
+            title={"Copier · " + label}
+            icon={Copy}
+            style="flat tiny"
+            action={() => copy(value)}
+          />
         )}
       </div>
     </div>

@@ -33,6 +33,16 @@ export type Finding = {
   note: string
   date: string
 }
+// Preserve the full note in exports, tooltips and search results.
+export function findingCaption(f: Pick<Finding, "category" | "note" | "partial">) {
+  let text = f.note.replace(/(?: · )?lecture seule$/i, "").trim()
+  if (f.category === "Programme local" && text.startsWith("Retrait manuel ·"))
+    text = "Programme local"
+  if (f.category === "Cache web") text = text.replace(/ · fermez le navigateur$/i, "")
+  if (f.category.startsWith("Récents ")) text = ""
+  return [text, f.partial ? "Analyse partielle" : ""].filter(Boolean).join(" · ")
+}
+
 export type Launch = {
   id: string
   name: string
@@ -90,7 +100,13 @@ export const labels: Record<Column, string> = {
   when: "Installation",
   bytes: "Taille",
 }
-export function refine(items: AppInfo[], term: string, group: number, sort: Column, reverse: boolean) {
+export function refine(
+  items: AppInfo[],
+  term: string,
+  group: number,
+  sort: Column,
+  reverse: boolean,
+) {
   const words = normalize(term).trim().split(/\s+/)
   return items
     .filter((a) => group === 0 || (group === 2) === (a.kind === "Store"))
@@ -161,7 +177,9 @@ export function preferenceData(raw: string | null): Prefs {
         keys.map((k) => [k, k === "name" || p.columns?.[k] !== false]),
       ) as Record<Column, boolean>,
       ignored: Array.isArray(p.ignored)
-        ? p.ignored.filter((s: unknown) => typeof s === "string").map((s: string) => s.toLowerCase())
+        ? p.ignored
+            .filter((s: unknown) => typeof s === "string")
+            .map((s: string) => s.toLowerCase())
         : [],
     }
   } catch {

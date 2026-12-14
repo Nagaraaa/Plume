@@ -198,7 +198,10 @@ async fn uninstall(id: String) -> Res<Value> {
         return Err("L’application a changé. Actualisez la liste.".into());
     }
     let (exe, args) = fresh.plan()?;
-    let question=format!("Désinstaller « {} » ?\n\n{} {}\n\nLe programme et certaines de ses données peuvent être supprimés. La quarantaine de Plume ne couvre pas cette opération.",fresh.name,exe,args);
+    let question = format!(
+        "Désinstaller « {} » ?\n\n{} {}\n\nPlume ne pourra pas restaurer les données supprimées par le désinstalleur.",
+        fresh.name, exe, args
+    );
     if !actions::confirm("Plume · Désinstallation", &question) {
         return Err("Désinstallation annulée.".into());
     }
@@ -375,6 +378,52 @@ async fn backup_key(id: String) -> Res<String> {
 async fn vault() -> Res<Vec<Item>> {
     cleanup::saved()
 }
+fn quarantine_notice(chosen: &[&Item], restore: bool, bin: bool) -> String {
+    if bin {
+        return "Plume ne pourra plus restaurer ces éléments. Annulez si Windows propose une suppression définitive.".into();
+    }
+    let has = |category: &str| chosen.iter().any(|i| i.category == category);
+    if restore {
+        if chosen
+            .iter()
+            .any(|i| i.category == "Programme local" && i.digest.is_empty())
+        {
+            return "Ancienne quarantaine sans empreinte SHA-256. Seules la taille et les métadonnées sont vérifiables. Restaurer quand même ?".into();
+        }
+        return "Restaurer à l’emplacement d’origine ?".into();
+    }
+    if has("Cache web") {
+        return "Fermez les navigateurs concernés. Les caches resteront sur le disque.".into();
+    }
+    if has("Récents Windows") || has("Récents Office") {
+        return "Seuls les raccourcis seront déplacés. Vos documents resteront en place.".into();
+    }
+    let mut notes = Vec::new();
+    if has("Programme local") {
+        notes.push("Vérifiez les chemins. Les programmes déplacés ne pourront plus démarrer.");
+    }
+    if chosen
+        .iter()
+        .any(|i| i.category == "Registre" && registry::orphan_leaf(&i.path).is_some())
+    {
+        notes.push("Les entrées orphelines seront masquées.");
+    }
+    if chosen
+        .iter()
+        .any(|i| i.category == "Registre" && registry::orphan_leaf(&i.path).is_none())
+    {
+        notes.push("Les clés sélectionnées seront renommées.");
+    }
+    if has("Dossier") {
+        notes
+            .push("Fermez les applications concernées. Leurs réglages peuvent être réinitialisés.");
+    }
+    if chosen.iter().any(|i| i.category != "Registre") {
+        notes.push("La quarantaine ne libère pas d’espace.");
+    }
+    notes.join(" ")
+}
+
 #[tauri::command]
 async fn change_files(ids: Vec<String>, restore: bool, recycle: Option<bool>) -> Res<Value> {
     let _guard = operation()?;
@@ -406,28 +455,10 @@ async fn change_files(ids: Vec<String>, restore: bool, recycle: Option<bool>) ->
         .map(|x| x.path.as_str())
         .collect::<Vec<_>>()
         .join("\n");
-    if bin
-        && pool
-            .iter()
-            .any(|x| ids.contains(&x.id) && x.category == "Registre")
-    {
+    if bin && any_keys {
         return Err("Les clés peuvent uniquement être restaurées.".into());
     }
-    let detail = if bin {
-        "Envoyer la sélection à la Corbeille ? La restauration dans Plume ne sera plus possible. Si Windows annonce une suppression définitive, annulez pour conserver ces données."
-    } else if any_keys && !restore {
-        "Les clés admissibles seront renommées. Les entrées sans désinstalleur seront masquées. Les fichiers cochés seront déplacés, ce qui peut réinitialiser des réglages. Fermez les applications concernées."
-    } else if restore
-        && chosen
-            .iter()
-            .any(|i| i.category == "Programme local" && i.digest.is_empty())
-    {
-        "Ancienne quarantaine sans empreinte SHA-256. Seules la taille et les métadonnées du programme peuvent être vérifiées. Restaurer à l’emplacement d’origine ?"
-    } else if restore {
-        "Les éléments reprendront leur emplacement d’origine."
-    } else {
-        "Fermez les applications concernées. Déplacer leurs données peut réinitialiser leurs réglages. L’espace reste occupé."
-    };
+    let detail = quarantine_notice(&chosen, restore, bin);
     let msg = format!(
         "{detail}\n\n{desc}{}",
         if chosen.len() > 6 {
@@ -614,6 +645,25 @@ fn main() {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn quarantine_warnings_match_the_selection() {
+        use super::{cleanup, quarantine_notice};
+        let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let mut item = cleanup::inspect(fixture, "Programme local", "", true).unwrap();
+        assert!(quarantine_notice(&[&item], false, false).contains("démarrer"));
+        assert!(quarantine_notice(&[&item], true, false).contains("SHA-256"));
+        assert!(quarantine_notice(&[&item], true, true).contains("définitive"));
+        item.category = "Récents Office".into();
+        let recent = quarantine_notice(&[&item], false, false);
+        assert!(recent.contains("raccourcis") && !recent.contains("réglages"));
+        item.category = "Registre".into();
+        item.path = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Example".into();
+        let orphan = quarantine_notice(&[&item], false, false);
+        assert!(orphan.contains("masquées") && !orphan.contains("renommées"));
+        item.path = r"HKCU\Software\Example".into();
+        let key = quarantine_notice(&[&item], false, false);
+        assert!(key.contains("renommées") && !key.contains("masquées"));
+    }
     #[test]
     #[ignore = "Reads installed apps, startup items and temporary files on a live Windows profile"]
     fn live_readonly() {

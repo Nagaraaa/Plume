@@ -28,7 +28,28 @@ it("préserve les données sources et les valeurs manquantes", () => {
   expect(formatSize(1024)).toBe("1 Ko")
 })
 
-import { allowedRows, preferenceData, Finding } from "./model"
+import { allowedRows, preferenceData, Finding, findingCaption } from "./model"
+it("allège les lignes protégées sans perdre le motif ni modifier les rapports", () => {
+  const row = { category: "Registre", note: "2 valeurs · lecture seule", partial: false }
+  expect(findingCaption(row)).toBe("2 valeurs")
+  expect(findingCaption({ ...row, partial: true })).toBe("2 valeurs · Analyse partielle")
+  expect(findingCaption({ ...row, note: "Lecture seule" })).toBe("")
+  expect(row.note).toBe("2 valeurs · lecture seule")
+})
+it("garde les avertissements utiles et évite de répéter le mode manuel", () => {
+  const row = {
+    category: "Programme local",
+    note: "Retrait manuel · programme de la session",
+    partial: false,
+  }
+  expect(findingCaption(row)).toBe("Programme local")
+  expect(findingCaption({ ...row, note: "Application protégée · lecture seule" })).toBe(
+    "Application protégée",
+  )
+  expect(
+    findingCaption({ ...row, note: "Nom exact · peut contenir des données personnelles" }),
+  ).toContain("données personnelles")
+})
 it("les exclusions ignorent la casse et les clés protégées ne sont pas cochables", () => {
   const rows = [
     { path: "C:\\Example", movable: true },
@@ -39,7 +60,9 @@ it("les exclusions ignorent la casse et les clés protégées ne sont pas cochab
   expect(allowedRows(rows, ["c:\\example"], true)).toEqual(rows)
 })
 it("conserve les choix de la première version", () => {
-  const p = preferenceData(JSON.stringify({ theme: "light", dense: true, columns: { when: false } }))
+  const p = preferenceData(
+    JSON.stringify({ theme: "light", dense: true, columns: { when: false } }),
+  )
   expect(p).toMatchObject({
     theme: "light",
     dense: true,
@@ -57,7 +80,10 @@ it("ne persiste jamais le retrait manuel comme mode par défaut", () => {
   expect(preferenceData("invalid").layout).toBe("list")
 })
 it("tri numérique de dix mille lignes", () => {
-  const source = Array.from({ length: 10000 }, (_, i) => ({ ...apps[0], name: "Outil " + (10000 - i) }))
+  const source = Array.from({ length: 10000 }, (_, i) => ({
+    ...apps[0],
+    name: "Outil " + (10000 - i),
+  }))
   expect(refine(source, "outil alpha", 0, "name", false)[9].name).toBe("Outil 10")
 })
 

@@ -213,12 +213,13 @@ fs.mkdirSync(out, { recursive: true })
             return [
               {
                 ...hits[0],
+                category: "Programme local",
                 name: "Boreal Notes",
                 path: "C:\\Profil\\AppData\\Local\\Programs\\Boreal Notes",
                 movable: opt.mode === "force",
                 note:
                   opt.mode === "force"
-                    ? "Programme de la session"
+                    ? "Retrait manuel · programme de la session"
                     : "Programme local · lecture seule",
               },
               {
@@ -324,11 +325,17 @@ fs.mkdirSync(out, { recursive: true })
     await check()
     await btn("Mesurer").click()
     await p.getByText("52 Mo", { exact: true }).waitFor()
+    await btn("Réparer").waitFor()
+    assert.equal(await btn("Réparer").getAttribute("title"), "Réparer avec Windows Installer")
     await snap("detail")
     await btn("Désinstaller").click()
     await p.waitForTimeout(200)
-    await audit("confirmation")
-    await p.getByRole("checkbox", { name: "Créer un point de restauration" }).click()
+    const restorePoint = p.getByRole("checkbox", { name: "Créer un point de restauration" })
+    await restorePoint.waitFor()
+    await p.getByText(/hors quarantaine/).waitFor()
+    await snap("confirmation")
+    await p.locator("label.pointRow").click()
+    assert(await restorePoint.isChecked())
     await btn("Continuer").click()
     await p.getByText("Aucune désinstallation lancée.").waitFor()
     assert.equal(await p.evaluate(() => window.calls.some((x) => x.cmd === "uninstall")), false)
@@ -359,6 +366,15 @@ fs.mkdirSync(out, { recursive: true })
     await p.getByText("Quarantaine vide").waitFor()
     await btn("Nettoyage").click()
     await btn("Retour").click()
+    assert.equal(
+      await btn("Documents récents Office").getAttribute("title"),
+      "Raccourcis locaux uniquement",
+    )
+    assert.equal(
+      await btn("Documents récents Windows").getAttribute("title"),
+      "Raccourcis uniquement",
+    )
+    assert.equal(await p.locator("button.cleanLine small").count(), 0)
     await snap("nettoyage")
     await btn("Types de fichiers").click()
     await p.getByRole("checkbox", { name: ".bak" }).uncheck()
@@ -409,9 +425,10 @@ fs.mkdirSync(out, { recursive: true })
     assert.equal(await btn("Effacer la cible").count(), 0)
     await p.getByLabel("Nom de l’application").fill("StudioPlume")
     await p.getByLabel("Mode de recherche").selectOption("force")
+    assert.equal(await p.getByText("Aucun désinstalleur ne sera lancé.").count(), 0)
     await btn("Rechercher").click()
-    await p.locator(".warningLine").waitFor()
     const sharedValues = p.locator(".results details")
+    await sharedValues.waitFor()
     assert.equal(await sharedValues.locator("summary").count(), 1)
     assert.equal(await sharedValues.evaluate((el) => el.open), false)
     await btn("Registre").click()
@@ -514,6 +531,15 @@ fs.mkdirSync(out, { recursive: true })
       await audit(n)
       await check()
     }
+    await p.getByRole("switch", { name: "Analyse automatique après désinstallation" }).waitFor()
+    assert.equal(await p.getByText("Windows x64 · MIT").count(), 0)
+    await snap("reglages")
+    await btn("À propos").click()
+    await p.getByRole("dialog", { name: "À propos" }).waitFor()
+    await p.getByText("Windows x64 · MIT").waitFor()
+    await snap("a-propos")
+    await p.keyboard.press("Escape")
+    await p.getByRole("dialog").waitFor({ state: "hidden" })
     await btn("Gérer").click()
     await p
       .getByLabel("Chemin à exclure")
@@ -549,12 +575,14 @@ fs.mkdirSync(out, { recursive: true })
     assert.equal(await mode.inputValue(), "standard")
     await check()
     await mode.selectOption("deep")
-    await p.getByText("Programme local · lecture seule").waitFor()
+    await p.getByText("Programme local", { exact: true }).waitFor()
     await check()
     assert.equal(await p.getByRole("checkbox").count(), 0)
     await mode.selectOption("force")
-    await p.locator(".warningLine").waitFor()
-    await p.getByText("Association partagée · lecture seule", { exact: true }).waitFor()
+    await p.getByText("Association partagée", { exact: true }).waitFor()
+    assert(!/lecture seule/i.test(await p.locator(".results").innerText()))
+    assert.equal(await p.getByRole("img", { name: "Lecture seule" }).count(), 2)
+    assert.equal(await p.locator(".warningLine").count(), 0)
     await p.getByRole("checkbox").last().click()
     assert(await btn("Mettre en quarantaine").isEnabled())
     await p.keyboard.press("F5")

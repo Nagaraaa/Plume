@@ -1,5 +1,10 @@
 # Historique
 
+## 0.4.1 · 14 décembre 2026
+
+- Les libellés sont plus courts. Le bouclier indique les éléments en lecture seule. La version et la licence se trouvent dans **Réglages** → **À propos**.
+- La confirmation de mise en quarantaine précise les conséquences pour les éléments cochés.
+
 ## 0.4.0 · 14 décembre 2026
 
 - Dans **Nettoyage**, une sélection par dossier ou par EXE conserve le chemin choisi pour les réanalyses. Le filtre **Déplaçables** masque les références en lecture seule.

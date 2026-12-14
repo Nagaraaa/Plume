@@ -132,7 +132,7 @@ pub fn exchange(it: &Item, restore: bool) -> Res<()> {
 
 const ENTRY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\";
 const OWNER: &str = "PlumeQuarantine";
-fn orphan_leaf(path: &str) -> Option<&str> {
+pub(crate) fn orphan_leaf(path: &str) -> Option<&str> {
     path.strip_prefix(ENTRY).filter(|key| {
         !key.contains(['\\', '/', '\0']) && !key.trim().is_empty() && *key != ".." && *key != "."
     })

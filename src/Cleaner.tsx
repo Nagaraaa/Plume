@@ -126,12 +126,11 @@ export function Cleaner({
             {picked.path}
           </small>
         )}
-        {mode === "force" && !picked && <small>Aucun désinstalleur ne sera lancé.</small>}
       </div>
       <div className="sweep">
         <div className="row cleanLine">
           <Timer />
-          <div className="flex">
+          <div className="flex" title="Les fichiers consultés depuis moins de 24 h sont exclus.">
             <b>Fichiers temporaires</b>
             {types.length !== extensions.length && (
               <small>
@@ -143,6 +142,7 @@ export function Cleaner({
             className="btn square"
             title="Types de fichiers"
             aria-label="Types de fichiers"
+            aria-description="Les fichiers consultés depuis moins de 24 h sont exclus."
             aria-expanded={editTypes}
             onClick={() => showTypes(!editTypes)}
           >
@@ -180,31 +180,33 @@ export function Cleaner({
                 </label>
               ))}
             </div>
-            <small>Les fichiers consultés depuis moins de 24 h sont exclus.</small>
           </div>
         )}
-        <button onClick={() => scan("browsers", "standard")} className="cleanLine">
+        <button
+          onClick={() => scan("browsers", "standard")}
+          className="cleanLine"
+          title="Chrome, Edge, Firefox, Brave, Opera, Opera GX, Vivaldi et Chromium"
+        >
           <Globe />
-          <div className="flex">
-            <b>Caches des navigateurs</b>
-            <small>Chrome, Edge, Firefox, Brave, Opera, Vivaldi et Chromium</small>
-          </div>
+          <b className="flex">Caches des navigateurs</b>
           <ChevronRight />
         </button>
-        <button onClick={() => scan("recent", "standard")} className="cleanLine">
+        <button
+          onClick={() => scan("recent", "standard")}
+          className="cleanLine"
+          title="Raccourcis uniquement"
+        >
           <Files />
-          <div className="flex">
-            <b>Documents récents Windows</b>
-            <small>Raccourcis uniquement</small>
-          </div>
+          <b className="flex">Documents récents Windows</b>
           <ChevronRight />
         </button>
-        <button onClick={() => scan("office", "standard")} className="cleanLine">
+        <button
+          onClick={() => scan("office", "standard")}
+          className="cleanLine"
+          title="Raccourcis locaux uniquement"
+        >
           <FileStack />
-          <div className="flex">
-            <b>Documents récents Office</b>
-            <small>Raccourcis locaux uniquement</small>
-          </div>
+          <b className="flex">Documents récents Office</b>
           <ChevronRight />
         </button>
       </div>

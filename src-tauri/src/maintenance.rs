@@ -5,7 +5,9 @@ use std::path::Path;
 #[tauri::command]
 pub async fn checkpoint() -> Res<()> {
     let _guard = operation()?;
-    if !actions::confirm("Créer un point de restauration ?", "Windows demandera une autorisation administrateur. La protection du système doit être active. Un point récent peut empêcher la création."){return Err("Création annulée.".into())}
+    if !actions::confirm("Créer un point de restauration ?", "Windows demandera une autorisation administrateur. La protection du système doit être active.") {
+        return Err("Création annulée.".into());
+    }
     native::checkpoint()?;
     log("Windows", "Point de restauration vérifié");
     Ok(())

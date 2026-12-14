@@ -624,7 +624,6 @@ function App() {
   const available = shown.filter((a) => !a.protected)
   const chosen = available.filter((a) => batch.includes(a.id))
   const chooseAll = available.length > 0 && chosen.length === available.length
-  const totals = catalog.reduce((m, a) => m + Number(a.kind === "Store"), 0)
   const pageTitle = currentScan?.title ?? nav[page][0]
   return (
     <div
@@ -1005,7 +1004,10 @@ function App() {
                                     {a.publisher &&
                                     a.publisher.toLowerCase() !== a.name.toLowerCase()
                                       ? a.publisher
-                                      : a.version || a.kind}
+                                      : a.version ||
+                                        (pref.layout === "grid" && (!a.bytes || a.kind === "Store")
+                                          ? ""
+                                          : a.kind)}
                                   </small>
                                 )}
                               </div>
@@ -1050,18 +1052,9 @@ function App() {
                       />
                     </>
                   ) : (
-                    <>
-                      <span>
-                        {shown.length} application{shown.length === 1 ? "" : "s"}
-                      </span>
-                      <i />
-                      {!term && !match && !problemOnly && group === 0 && !storeError && (
-                        <span>
-                          {catalog.length - totals} classiques <em>·</em>{" "}
-                          {storeLoading ? "…" : totals} Microsoft Store
-                        </span>
-                      )}
-                    </>
+                    <span>
+                      {shown.length} application{shown.length === 1 ? "" : "s"}
+                    </span>
                   )}
                 </div>
               </div>
@@ -1104,9 +1097,11 @@ function App() {
                       </small>
                     </div>
                     <span className="muted">{a.scope}</span>
-                    <span className="note">
-                      {a.parked ? "Suspendu" : a.blocked ? "Désactivé dans Windows" : "Inscrit"}
-                    </span>
+                    {(a.parked || a.blocked) && (
+                      <span className="note">
+                        {a.parked ? "Suspendu" : "Désactivé dans Windows"}
+                      </span>
+                    )}
                     {a.writable ? (
                       <Switch
                         label={"Démarrage de " + a.name}
@@ -1175,7 +1170,6 @@ function App() {
             copy={copy}
             change={change}
             notify={notify}
-            force={currentScan?.mode === "force"}
           />
         )}
         {page === 4 && (
@@ -1224,6 +1218,7 @@ function App() {
                 {(["auto", "light", "dark"] as const).map((theme, i) => (
                   <button
                     key={theme}
+                    aria-pressed={pref.theme === theme}
                     className={pref.theme === theme ? "on" : ""}
                     onClick={() => settings({ theme })}
                   >
@@ -1242,10 +1237,10 @@ function App() {
               />
             </div>
             <div className="item">
-              <b>Créer un point de restauration avant chaque lot</b>
+              <b>Point de restauration avant chaque lot</b>
               <i />
               <Switch
-                label="Point de restauration par défaut"
+                label="Point de restauration avant chaque lot"
                 enabled={pref.checkpoint}
                 set={() => settings({ checkpoint: !pref.checkpoint })}
               />
@@ -1257,6 +1252,7 @@ function App() {
                 {(["standard", "deep"] as const).map((m) => (
                   <button
                     key={m}
+                    aria-pressed={pref.mode === m}
                     className={pref.mode === m ? "on" : ""}
                     onClick={() => settings({ mode: m })}
                   >
@@ -1265,22 +1261,21 @@ function App() {
                 ))}
               </div>
             </div>
-            <div className="item">
-              <b>Rechercher les résidus après une désinstallation individuelle</b>
+            <div
+              className="item"
+              title="Recherche les résidus après le retrait d’une seule application."
+            >
+              <b>Analyse automatique après désinstallation</b>
               <i />
               <Switch
-                label="Analyse automatique"
+                label="Analyse automatique après désinstallation"
+                description="Pour une seule application à la fois."
                 enabled={pref.after}
                 set={() => settings({ after: !pref.after })}
               />
             </div>
             <div className="item">
-              <div>
-                <b>Exclusions</b>
-                <small>
-                  {pref.ignored.length} chemin{pref.ignored.length > 1 ? "s" : ""}
-                </small>
-              </div>
+              <b>Exclusions{pref.ignored.length > 0 && ` (${pref.ignored.length})`}</b>
               <i />
               <Btn label="Gérer" action={() => show("exclusions")} />
             </div>
@@ -1289,12 +1284,12 @@ function App() {
               <i />
               <Btn icon={FolderOpen} label="Ouvrir le dossier" action={() => tool("data")} />
             </div>
-            <div className="item info">
-              <img src={mark} width="25" alt="" />
-              Plume <span>0.4.0</span>
+            <button type="button" className="item info" onClick={() => show("about")}>
+              <img src={mark} width="21" alt="" />
+              À propos
               <i />
-              Windows x64 · MIT
-            </div>
+              <ChevronRight />
+            </button>
           </div>
         )}
       </main>
@@ -1348,6 +1343,17 @@ function App() {
           )}
         </div>
       )}
+      {modal === "about" && (
+        <Dialog title="À propos" close={() => show("")}>
+          <div className="row aboutPlume">
+            <img src={mark} width="44" alt="" />
+            <div>
+              <b>Plume 0.4.1</b>
+              <small>Windows x64 · MIT</small>
+            </div>
+          </div>
+        </Dialog>
+      )}
       {modal === "uninstall" && (
         <Dialog
           title={
@@ -1371,19 +1377,17 @@ function App() {
             ))}
           </div>
           <p>
-            Chaque désinstallation demande confirmation. Les données supprimées par le désinstalleur
-            ne passent pas par la quarantaine.
+            {queue.length > 1 && "Confirmez chaque désinstallation séparément. "}
+            Le désinstalleur peut effacer des données hors quarantaine.
           </p>
-          <div className="row pointRow">
+          <label className="row pointRow">
             <CheckBox
               checked={withPoint}
               set={() => setPoint(!withPoint)}
               label="Créer un point de restauration"
             />
-            <button onClick={() => setPoint(!withPoint)}>
-              Créer un point de restauration avant de continuer
-            </button>
-          </div>
+            Créer un point de restauration
+          </label>
           <button className="link" onClick={() => tool("restore")}>
             <ShieldCheck />
             Protection du système

@@ -16,13 +16,36 @@ import {
   Search,
   Globe,
   FileSymlink,
-  TriangleAlert,
 } from "lucide-react"
 import { Btn, Empty, CheckBox, SearchBox, toggle } from "./components"
-import { Finding, formatSize, normalize, allowedRows, overlapsExclusion } from "./model"
+import {
+  Finding,
+  formatSize,
+  normalize,
+  allowedRows,
+  overlapsExclusion,
+  findingCaption,
+} from "./model"
 
 const isSharedValue = (f: Finding) => f.category === "Valeur de registre"
 const isRegistry = (f: Finding) => f.category === "Registre" || isSharedValue(f)
+
+function ReadOnly({ note }: { note: string }) {
+  const title = /lecture seule/i.test(note)
+    ? note
+    : ["Lecture seule", note].filter(Boolean).join(" · ")
+  return (
+    <span
+      className="lock"
+      role="img"
+      aria-label="Lecture seule"
+      aria-description={note.replace(/(?: · )?lecture seule$/i, "").trim() || undefined}
+      title={title}
+    >
+      <ShieldCheck aria-hidden="true" />
+    </span>
+  )
+}
 
 type Props = {
   saved: boolean
@@ -36,7 +59,6 @@ type Props = {
   notify: (s: string) => void
   exportMenu: (ids: string[]) => ReactNode
   manage: () => void
-  force: boolean
 }
 export function Findings({
   saved,
@@ -48,7 +70,6 @@ export function Findings({
   copy,
   change,
   notify,
-  force,
   exportMenu,
   manage,
 }: Props) {
@@ -89,13 +110,13 @@ export function Findings({
   const hasKeys = items.some(isRegistry)
   const associations = shared.map((f) => (
     <div key={f.id} className="item file" style={{ minHeight: 44, paddingBlock: 5 }}>
-      <span className="lock" title="Lecture seule">
-        <ShieldCheck />
-      </span>
+      <ReadOnly note={f.note} />
       <Database />
       <div className="flex" title={f.path}>
         <b className="ellipsis">{f.path}</b>
-        {shared.length <= 6 && <small className="ellipsis">{f.note || "Lecture seule"}</small>}
+        {shared.length <= 6 && findingCaption(f) && (
+          <small className="ellipsis">{findingCaption(f)}</small>
+        )}
       </div>
       <Btn title="Copier le chemin" icon={Copy} style="flat" action={() => copy(f.path)} />
     </div>
@@ -161,12 +182,6 @@ export function Findings({
         )}
         {exportMenu(visible.map((f) => f.id))}
       </div>
-      {force && !saved && eligible.length > 0 && (
-        <div className="warningLine">
-          <TriangleAlert />
-          Vérifiez les chemins avant de déplacer les fichiers.
-        </div>
-      )}
       <div className="results">
         <div className="summary row">
           {eligible.length > 0 && (
@@ -207,6 +222,7 @@ export function Findings({
             const off = !saved && overlapsExclusion(f.path, ignored),
               reg = f.category === "Registre"
             const can = saved || (f.movable && !off)
+            const caption = saved ? f.date + " · " + f.path : off ? "Exclu" : findingCaption(f)
             const Icon = reg
               ? Database
               : f.category === "Cache web"
@@ -228,20 +244,16 @@ export function Findings({
                     set={() => mark(toggle(marks, f.id))}
                   />
                 ) : (
-                  <span className="lock" title="Lecture seule">
-                    <ShieldCheck />
-                  </span>
+                  <ReadOnly note={off ? "Exclu" : f.note} />
                 )}
                 <Icon />
-                <div className="flex" title={f.path}>
+                <div className="flex" title={!caption && f.note ? f.path + "\n" + f.note : f.path}>
                   <b className="ellipsis">{saved ? f.name : f.path}</b>
-                  <small className="ellipsis">
-                    {saved
-                      ? f.date + " · " + f.path
-                      : off
-                        ? "Exclu"
-                        : f.note + (f.partial ? " · analyse partielle" : "")}
-                  </small>
+                  {caption && (
+                    <small className="ellipsis" title={f.note || undefined}>
+                      {caption}
+                    </small>
+                  )}
                 </div>
                 {!reg && (
                   <span className="muted">
@@ -285,7 +297,7 @@ export function Findings({
           {shared.length > 6 ? (
             <details open={only === "reg" || !!term || !entries.length}>
               <summary style={{ paddingInline: 17 }}>
-                Références du registre ({shared.length}) · lecture seule
+                Références du registre ({shared.length})
               </summary>
               {associations}
             </details>

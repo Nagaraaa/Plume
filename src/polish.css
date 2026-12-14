@@ -416,8 +416,7 @@ select:focus-visible {
 .toolSearch:hover {
   background: var(--hover);
 }
-.caution,
-.warningLine {
+.caution {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -425,18 +424,36 @@ select:focus-visible {
   font-size: 12px;
   padding-bottom: 12px;
 }
-.warningLine {
-  margin: 0 var(--gutter);
+.settings button.info {
+  width: 100%;
+  color: var(--text);
+  text-align: left;
+}
+.settings button.info:hover {
+  background: var(--hover);
+}
+dialog:has(.aboutPlume) {
+  width: 336px;
+}
+.aboutPlume {
+  gap: 16px;
+  padding: 22px 0 6px;
+}
+.aboutPlume b {
+  font-size: 18px;
+}
+.aboutPlume small {
+  display: block;
+  margin-top: 5px;
+  color: var(--secondary);
 }
 .pointRow {
   margin-top: 14px;
   margin-bottom: 12px;
   gap: 10px;
-}
-.pointRow button:not(.check) {
+  width: fit-content;
+  cursor: pointer;
   font-size: 13px;
-  text-align: left;
-  white-space: normal;
 }
 /* Alternative gallery */
 .mosaic .grid.head {
@@ -577,7 +594,7 @@ select:focus-visible {
 .cleanLine {
   display: flex;
   align-items: center;
-  min-height: 79px;
+  min-height: 62px;
   gap: 15px;
   padding: 14px 12px;
   border-bottom: 1px solid var(--rule);
@@ -753,7 +770,7 @@ select:focus-visible {
 }
 @media (max-height: 680px) {
   .cleanLine {
-    min-height: 67px;
+    min-height: 54px;
     padding: 10px 9px;
   }
   .inspector .idblock {

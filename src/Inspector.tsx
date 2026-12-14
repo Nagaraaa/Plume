@@ -84,8 +84,13 @@ export function Inspector({
           {metric ? (
             <div>{metric}</div>
           ) : a.location ? (
-            <button className="link" disabled={!!running} onClick={() => perform("inspect_install")}>
-              {running === "inspect_install" ? <LoaderCircle className="spin" /> : <HardDrive />}Mesurer
+            <button
+              className="link"
+              disabled={!!running}
+              onClick={() => perform("inspect_install")}
+            >
+              {running === "inspect_install" ? <LoaderCircle className="spin" /> : <HardDrive />}
+              Mesurer
             </button>
           ) : (
             "—"
@@ -124,16 +129,25 @@ export function Inspector({
         />
         {a.uninstall && <Detail label="Commande déclarée" value={a.uninstall} copy={copy} />}
         {a.key && (
-          <button className="link" disabled={!!running} onClick={() => perform("export_application")}>
+          <button
+            className="link"
+            disabled={!!running}
+            onClick={() => perform("export_application")}
+          >
             <Download />
             Exporter la clé .reg
           </button>
         )}
       </details>
       {a.repairable && (
-        <button className="minorAction" disabled={!!running} onClick={() => perform("repair")}>
+        <button
+          className="minorAction"
+          title="Réparer avec Windows Installer"
+          disabled={!!running}
+          onClick={() => perform("repair")}
+        >
           <Wrench />
-          {running === "repair" ? "Réparation…" : "Réparer avec Windows Installer"}
+          {running === "repair" ? "Réparation…" : "Réparer"}
         </button>
       )}
       <div className="bottom">
@@ -178,12 +192,22 @@ export function Inspector({
         </div>
         {a.protected ? (
           manualReview(a) ? (
-            <Btn label="Examiner l’entrée orpheline" icon={Wrench} action={() => analyze("force")} />
+            <Btn
+              label="Examiner l’entrée orpheline"
+              icon={Wrench}
+              action={() => analyze("force")}
+            />
           ) : (
             <Btn label="Gérer dans Windows" icon={ArrowUpRight} action={openSettings} />
           )
         ) : (
-          <Btn disabled={!!running} label="Désinstaller" icon={Trash2} style="primary" action={remove} />
+          <Btn
+            disabled={!!running}
+            label="Désinstaller"
+            icon={Trash2}
+            style="primary"
+            action={remove}
+          />
         )}
       </div>
     </div>
