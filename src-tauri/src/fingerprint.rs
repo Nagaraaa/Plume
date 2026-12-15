@@ -27,6 +27,32 @@ const FORBIDDEN: u32 = FILE_ATTRIBUTE_REPARSE_POINT
     | FILE_ATTRIBUTE_RECALL_ON_OPEN
     | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
 
+/// Reject alternate data streams and filesystems that cannot enumerate them.
+pub(crate) fn unnamed_only(path: &Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{GetLastError, ERROR_HANDLE_EOF, INVALID_HANDLE_VALUE};
+    let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut info = WIN32_FIND_STREAM_DATA::default();
+    let data: Vec<_> = "::$DATA".encode_utf16().chain([0]).collect();
+    // SAFETY: both synchronous calls receive the same live result buffer.
+    unsafe {
+        let handle = FindFirstStreamW(
+            wide.as_ptr(),
+            FindStreamInfoStandard,
+            std::ptr::from_mut(&mut info).cast(),
+            0,
+        );
+        if handle == INVALID_HANDLE_VALUE {
+            return false;
+        }
+        let ok = info.cStreamName.starts_with(&data)
+            && FindNextStreamW(handle, std::ptr::from_mut(&mut info).cast()) == 0
+            && GetLastError() == ERROR_HANDLE_EOF;
+        FindClose(handle);
+        ok
+    }
+}
+
 fn component(name: &str) -> bool {
     let stem = name
         .split('.')
@@ -193,10 +219,20 @@ pub(crate) fn with_pinned_file<T>(path: &Path, use_file: impl FnOnce(&File) -> R
 /// Bound the number of open handles as well as the bytes read. An incomplete
 /// traversal never returns a digest. The filesystem is not locked after return.
 pub fn program(root: &Path) -> Res<String> {
+    checked_tree(root, MAX_BYTES, |_, _| Some(true))
+}
+
+/// Check each entry while pinned. Only the pre-uninstall comparison may omit
+/// a declared executable. Unknown entries must fail the entire comparison.
+pub(crate) fn checked_tree(
+    root: &Path,
+    budget: u64,
+    mut include: impl FnMut(&Path, bool) -> Option<bool>,
+) -> Res<String> {
     let (_ancestors, base) = pin_path(root, true)?;
     let volume = base.before.volume;
     let mut entries = vec![(String::new(), base)];
-    let mut remaining = MAX_BYTES;
+    let mut remaining = budget.min(MAX_BYTES);
     let mut next = 0;
     while next < entries.len() {
         let (relative, guard) = &entries[next];
@@ -229,6 +265,12 @@ pub fn program(root: &Path) -> Res<String> {
             let pin = Guard::open(&path)?;
             if pin.before.volume != volume {
                 return Err(UNSAFE.into());
+            }
+            if !include(rel, pin.before.directory()).ok_or(UNSAFE)? {
+                if pin.before.directory() {
+                    return Err(UNSAFE.into());
+                }
+                continue;
             }
             if !pin.before.directory() {
                 remaining = remaining

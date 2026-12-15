@@ -75,7 +75,7 @@ pub(crate) fn program_files(x86: bool) -> Option<PathBuf> {
         .then(|| PathBuf::from(shell))
 }
 
-fn distinctive(name: &str, publisher: &str) -> bool {
+pub(crate) fn distinctive(name: &str, publisher: &str) -> bool {
     if !scope::profile_product(name) || name.contains("  ") {
         return false;
     }
@@ -195,7 +195,7 @@ fn pin(path: &Path, ancestor: bool) -> Option<(File, u64)> {
 
 // Directory streams are not listed by read_dir. Refuse even a zero-length stream
 // or an unsupported query, and never read stream contents.
-fn no_streams(path: &Path) -> bool {
+pub(crate) fn no_streams(path: &Path) -> bool {
     let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
     let mut entry = WIN32_FIND_STREAM_DATA::default();
     // SAFETY: the terminated name and output buffer live through the call.

@@ -609,6 +609,9 @@ fn permitted_origin(it: &Item, content: &Path) -> bool {
     if meta.file_attributes() & 0x400 != 0 || !(meta.is_dir() || meta.is_file()) {
         return false;
     }
+    if crate::residue::verified(it) {
+        return crate::residue::validate(it, content);
+    }
     match it.category.as_str() {
         "Dossier" => meta.is_dir() && valid_folder(path),
         "Temporaire" => {
@@ -642,7 +645,8 @@ pub fn hold(it: &Item) -> crate::ChangeResult {
     if let Some(reason) = crate::scope::retained_folder(Path::new(&it.path)) {
         return Err(reason.into());
     }
-    if it.category != "Registre" {
+    let machine_folder = crate::machine_key::data::matches(it);
+    if it.category != "Registre" && !machine_folder {
         check_source(it)?;
     }
     let mut saved = it.clone();
@@ -652,7 +656,46 @@ pub fn hold(it: &Item) -> crate::ChangeResult {
     }
     saved.id = stamp();
     saved.date = chrono::Local::now().format("%d/%m/%Y %H:%M").to_string();
-    let json = serde_json::to_vec_pretty(&saved).map_err(|e| e.to_string())?;
+    let original = if machine_folder {
+        Some(
+            crate::machine_key::data::Origin::open(&saved)
+                .ok_or("Dossier modifié ou indisponible.")?,
+        )
+    } else {
+        None
+    };
+    let dir = write_manifest(&saved).map_err(|error| {
+        if crate::registry::tree::is_tree(&saved) || crate::registry::alias::is_alias(&saved) {
+            "Sauvegarde impossible. La clé reste en place.".to_owned()
+        } else {
+            error
+        }
+    })?;
+    if it.category == "Registre" || machine_folder {
+        // A failed exchange may still need its recovery record.
+        let result = pinned_exchange(&dir, &saved, false);
+        if result.is_err()
+            && (crate::machine_key::unchanged(&saved)
+                || original
+                    .as_ref()
+                    .is_some_and(|source| source.still_at_source(&saved)))
+        {
+            retire_manifest(&dir, &saved);
+        }
+        return result;
+    }
+    // The destination is new. Reject cross-drive moves even for individual files.
+    let src = Path::new(&it.path);
+    let result = move_content(it, src, &dir.join("contenu"));
+    if result.is_err() && permitted_origin(&saved, src) && verify_saved_content(&saved, src).is_ok()
+    {
+        retire_manifest(&dir, &saved);
+    }
+    result.map_err(Into::into)
+}
+
+fn write_manifest(saved: &Item) -> Res<PathBuf> {
+    let json = serde_json::to_vec_pretty(saved).map_err(|e| e.to_string())?;
     // Never move content if the vault reader would ignore its manifest.
     if json.len() > MAX_MANIFEST {
         return Err("Fiche de quarantaine trop volumineuse.".into());
@@ -671,32 +714,21 @@ pub fn hold(it: &Item) -> crate::ChangeResult {
         .and_then(|_| manifest.sync_all())
         .map_err(|e| e.to_string())?;
     drop(manifest);
-    if it.category == "Registre" {
-        // A failed registry exchange may still need its recovery record.
-        let result = registry_exchange(&dir, &saved, false);
-        if result.is_err() && crate::machine_key::unchanged(&saved) {
-            retire_manifest(&dir, &saved);
-        }
-        return result;
-    }
-    // The destination is new. Reject cross-drive moves even for individual files.
-    let src = Path::new(&it.path);
-    let result = move_content(it, src, &dir.join("contenu"));
-    if result.is_err() && permitted_origin(&saved, src) && verify_saved_content(&saved, src).is_ok()
-    {
-        retire_manifest(&dir, &saved);
-    }
-    result.map_err(Into::into)
+    Ok(dir)
 }
 
-// A Windows prompt can stay open indefinitely. Keep the exact, synced
-// receipt and its directory pinned for the whole machine-key operation.
-fn registry_exchange(dir: &Path, item: &Item, restore: bool) -> crate::ChangeResult {
+// Pin the synced receipt across the rename, including any Windows prompt.
+fn pinned_exchange(dir: &Path, item: &Item, restore: bool) -> crate::ChangeResult {
     use std::io::Read;
     use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::Storage::FileSystem::*;
 
-    if !crate::machine_key::is_machine(item) {
+    let machine_folder = crate::machine_key::data::matches(item);
+    if !machine_folder
+        && !crate::machine_key::is_machine(item)
+        && !crate::registry::tree::is_tree(item)
+        && !crate::registry::alias::is_alias(item)
+    {
         return crate::registry::exchange(item, restore);
     }
     const ERROR: &str = "Élément de quarantaine absent ou modifié.";
@@ -729,7 +761,11 @@ fn registry_exchange(dir: &Path, item: &Item, restore: bool) -> crate::ChangeRes
     if expected.len() > MAX_MANIFEST || actual != expected {
         return Err(ERROR.into());
     }
-    crate::registry::exchange(item, restore)?;
+    if machine_folder {
+        crate::machine_key::data::exchange(item, restore)?;
+    } else {
+        crate::registry::exchange(item, restore)?;
+    }
     if !restore && get_saved(dir).as_ref() != Some(item) {
         return Err(ERROR.into());
     }
@@ -818,6 +854,10 @@ fn retire_manifest(dir: &Path, it: &Item) {
     }
 }
 fn move_content(item: &Item, src: &Path, dest: &Path) -> Res<()> {
+    // Recheck after the manifest has been flushed, including on restoration.
+    if crate::residue::verified(item) && !crate::residue::validate(item, src) {
+        return Err("Le contenu a changé. Relancez l’analyse.".into());
+    }
     if item.category == crate::shortcuts::CATEGORY {
         crate::shortcuts::move_verified(item, src, dest)
     } else {
@@ -867,6 +907,10 @@ fn get_saved(dir: &Path) -> Option<Item> {
         if !crate::registry::retained(&item) {
             return None;
         }
+    } else if crate::machine_key::data::matches(&item) {
+        if !crate::machine_key::data::retained(&item) {
+            return None;
+        }
     } else if !plain(&dir.join("contenu")) {
         return None;
     }
@@ -886,8 +930,8 @@ pub fn restore(it: &Item) -> crate::ChangeResult {
     if get_saved(&dir).as_ref() != Some(it) {
         return Err("Élément de quarantaine absent ou modifié.".into());
     }
-    if it.category == "Registre" {
-        registry_exchange(&dir, it, true)?;
+    if it.category == "Registre" || crate::machine_key::data::matches(it) {
+        pinned_exchange(&dir, it, true)?;
         retire_manifest(&dir, it);
         return Ok(());
     }
@@ -910,6 +954,9 @@ fn prepare_recycle(it: &Item) -> Res<PathBuf> {
     // Older versions could quarantine such folders. Leave restoration available.
     if crate::scope::retained_folder(Path::new(&it.path)).is_some() {
         return Err("Dossier protégé. Seule la restauration est disponible.".into());
+    }
+    if crate::residue::verified(it) || crate::machine_key::data::matches(it) {
+        return Err("Ce dossier peut uniquement être restauré.".into());
     }
     if it.category == "Programme local" && it.digest.is_empty() {
         return Err(

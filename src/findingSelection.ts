@@ -6,12 +6,115 @@ export const isReference = (f: Finding) => isSystem(f) || isSharedValue(f)
 export const needsReview = (f: Finding) => !!(f.reviewed || f.systemBin)
 export const isMachineKey = (f: Finding) =>
   f.category === "Registre" && f.path.startsWith("HKLM\\")
+const machineDataPrefix = "machine-data-v1:"
+const machineDataNote = "Dossier de l’application · autorisation Windows"
+const machineData = (f: Finding) => !!f.digest?.startsWith(machineDataPrefix)
+export const isMachineItem = (f: Finding) => isMachineKey(f) || machineData(f)
 const sha256 = /^[a-f0-9]{64}$/i
+const userTreePrefix = "hkcu-tree-v1:"
+const isUserTree = (f: Finding) =>
+  f.category === "Registre" &&
+  f.path.startsWith("HKCU\\Software\\") &&
+  !!f.digest?.startsWith(userTreePrefix)
+
+const profilePrefix = "profile-v1:"
+const profileItem = (f: Finding) => !!f.digest?.startsWith(profilePrefix)
+const cacheNote = "Cache de miniatures"
+const appCache = "Cache de l’application"
+const lowCache = "Cache local vérifié"
+const copy = "Copie des préférences"
+const temporary = "Cache temporaire vérifié"
+const installReference = "Ancien chemin d’installation"
+const aliasPrefix = "hkcu-alias-v1:"
+const cacheKey = "Réglages du cache"
+export const individualItem = (f: Finding) =>
+  isMachineItem(f) || isUserTree(f) || f.note === cacheKey || f.note === installReference ||
+  (profileItem(f) && f.note !== cacheNote && f.note !== appCache)
+
+// The native receipt is decisive. Stop offering an unchecked folder once
+// another removal has taken away the evidence needed to verify it.
+export function afterRemoval(rows: Finding[], completed: Set<string>) {
+  const removed = rows.filter((f) => completed.has(f.id))
+  return rows.filter((f) => !completed.has(f.id)).map((f) => {
+    if (!f.movable) return f
+    const same = removed.filter((item) => item.name === f.name)
+    if (same.some((key) => (machineData(f) && isMachineKey(key)) ||
+        (f.note === lowCache && key.note === cacheKey)))
+      return { ...f, movable: false, note: "Réglage retiré" }
+    if ((f.note === copy || f.note === temporary) && same.some((item) =>
+        item.note === appCache || (f.note === copy &&
+          (item.note === "Préférences de l’application" ||
+           (item.category === "Registre" && item.path.startsWith("HKCU\\"))))))
+      return { ...f, movable: false, note: "Référence retirée" }
+    return f
+  })
+}
+
+const plainName = (name: string) =>
+  name.length >= 3 && name.trim() === name && !name.endsWith(".") && !/[\\/:*?"<>|\0]/.test(name)
+
+function supportedMachineData(f: Finding) {
+  if (!machineData(f)) return f.note !== machineDataNote
+  const [hash, key, vendor, extra] = f.digest!.slice(machineDataPrefix.length).split(":")
+  return (
+    f.category === "Dossier" && f.note === machineDataNote && !needsReview(f) &&
+    f.modified > 0 && plainName(f.name) && /^[a-z]:$/i.test(f.path.slice(0, 2)) &&
+    f.path.slice(2) === "\\ProgramData\\" + f.name &&
+    /^[a-f0-9]{64}$/.test(hash) && /^[a-f0-9]{64}$/.test(key) &&
+    !!vendor && plainName(vendor) && extra === undefined
+  )
+}
+
+function supportedProfile(f: Finding) {
+  if (!profileItem(f)) return f.category !== "Réglages" && ![lowCache,copy,temporary].includes(f.note)
+  if (needsReview(f) || !sha256.test(f.digest!.slice(profilePrefix.length))) return false
+  if (f.path.split("\\").at(-1) !== f.name) return false
+  if ([lowCache,copy,temporary].includes(f.note) || /\\AppData\\(?:LocalLow|Local\\Temp)\\/i.test(f.path))
+    return f.category === "Dossier" && [lowCache,copy,temporary].includes(f.note) && plainName(f.name) &&
+      /^[a-z]:\\/i.test(f.path) &&
+      f.path.endsWith((f.note === temporary ? "\\AppData\\Local\\Temp\\" : "\\AppData\\LocalLow\\") + f.name) &&
+      f.path.split("\\").slice(1).every((part) => part.trim() && part !== "." && part !== "..")
+  if (f.category === "Réglages")
+    return f.note === "Préférences de l’application" &&
+      f.path.endsWith("\\SumatraPDF\\SumatraPDF-settings.txt")
+  return (
+    f.category === "Dossier" &&
+    ((f.note === "Dossier d’installation vérifié" && f.path.endsWith("\\Programs\\" + f.name)) ||
+      f.note === appCache || f.note === "Préférences de l’application" ||
+      (f.note === cacheNote && f.path.endsWith("\\SumatraPDF\\sumatrapdfcache")))
+  )
+}
 
 // Ownership and the ability to back up the key are established by the native scan.
 // The machine-key backup and restore workflow only supports the native 64-bit view.
 function supportedRegistryPath(item: Finding) {
+  if (item.note === installReference || item.digest?.startsWith(aliasPrefix)) {
+    const parts = item.path.split("\\")
+    return item.category === "Registre" && item.note === installReference && !needsReview(item) &&
+      parts.length === 4 && parts[0] === "HKCU" && parts[1] === "Software" &&
+      parts[2].toLowerCase() !== "7-zip" && plainName(parts[2]) && plainName(parts[3]) &&
+      parts[3] === item.name && /^hkcu-alias-v1:[a-f0-9]{64}:[a-f0-9]{64}$/.test(item.digest || "")
+  }
   if (item.category !== "Registre") return !/^HKLM\\/i.test(item.path)
+  if (/^HKCU\\Software\\7-Zip(?:\\|$)/i.test(item.path)) {
+    return (
+      item.path === "HKCU\\Software\\7-Zip" &&
+      item.name === "7-Zip" &&
+      !needsReview(item) &&
+      isUserTree(item) &&
+      sha256.test(item.digest!.slice(userTreePrefix.length))
+    )
+  }
+  if (isUserTree(item)) {
+    const parts = item.path.split("\\")
+    return (
+      !needsReview(item) &&
+      sha256.test(item.digest!.slice(userTreePrefix.length)) &&
+      parts.length === 4 &&
+      parts.at(-1) === item.name &&
+      parts.every((part) => part.trim() && part !== "." && part !== "..")
+    )
+  }
   if (item.path.startsWith("HKCU\\Software\\")) return true
   if (!isMachineKey(item) || needsReview(item) || !sha256.test(item.digest || "")) return false
   const [, root, ...parts] = item.path.split("\\")
@@ -51,6 +154,8 @@ export function availableItems(
           : !item.restoreOnly &&
             !item.partial &&
             (item.category !== "Raccourci" || verifiedShortcut(item)) &&
+            supportedMachineData(item) &&
+            supportedProfile(item) &&
             supportedRegistryPath(item) &&
             (!item.systemBin || (item.reviewed && item.category === "Dossier"))),
     ),
@@ -65,6 +170,8 @@ export function canRecycle(chosen: Finding[]) {
     chosen.every(
       (f) =>
         !f.restoreOnly &&
+        !profileItem(f) &&
+        !machineData(f) &&
         f.category !== "Registre" &&
         f.category !== "Raccourci" &&
         (f.category !== "Programme local" || !!f.digest),
@@ -89,7 +196,7 @@ export function findingSelection(
   const reviewed: Finding[] = []
   for (const f of available) {
     if (!inView.has(f.id)) continue
-    if (!saved && isMachineKey(f)) individual.push(f)
+    if (!saved && individualItem(f)) individual.push(f)
     else if (needsReview(f)) reviewed.push(f)
     else regular.push(f)
   }
@@ -157,8 +264,10 @@ export function directGroups(
       category === "Registre" && /^HKCU\\Software\\(?:[^\\]+\\)?[^\\]+$/i.test(path)
     if (!available.has(item)) {
       locked.push(item)
-    } else if (isMachineKey(item)) {
+    } else if (individualItem(item)) {
       individual.push(item)
+    } else if (profileItem(item) && item.note === cacheNote) {
+      regular.push(item)
     } else if (needsReview(item)) {
       if (reviewed && (systemBin ? category === "Dossier" : userKey)) individual.push(item)
       else locked.push(item)

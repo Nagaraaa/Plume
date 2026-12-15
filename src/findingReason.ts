@@ -22,6 +22,7 @@ const specificReasons = new Set([
   "Raccourci commun aux comptes Windows",
   "Désinstalleur encore présent",
   "Dossier McAfee à conserver",
+  "Données personnelles possibles",
   "Programme de plus de 512 Mio",
 ])
 
@@ -44,6 +45,12 @@ export function lockedReason(
       "Plume could not check this entire item.",
     )
   const caption = findingCaption(item)
+  if (caption === "Référence retirée")
+    return t("Plume n’a plus les éléments nécessaires pour vérifier ce cache.", "Plume no longer has the information needed to verify this cache.")
+  if (caption === "Réglage retiré")
+    return t("Le réglage qui identifiait ce dossier a été retiré.", "The setting that identified this folder was removed.")
+  if (caption === "Nom du produit" && item.category === "Emplacement")
+    return t("Plume ne peut pas confirmer que tout le dossier appartient à cette appli.", "Plume can’t confirm the whole folder belongs to this app.")
   if (caption === "Propriétaire de la clé non confirmé")
     return t(
       "Plume ne peut pas vérifier à quelle application appartient ce réglage.",

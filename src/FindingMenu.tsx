@@ -3,7 +3,7 @@ import { Archive, Copy, Ellipsis, LockKeyhole, RotateCcw, Shield } from "lucide-
 import { useI18n } from "./i18n"
 import type { Finding } from "./model"
 import { lockedReason } from "./findingReason"
-import { isMachineKey } from "./findingSelection"
+import { isMachineItem } from "./findingSelection"
 
 type Options = {
   visible: Finding[]
@@ -79,7 +79,7 @@ export function useFindingMenu({
     )
   }
   function action(item: Finding, style: "row" | "menu" | "individual" = "row") {
-    if (!actionable.has(item.id) || (!saved && isMachineKey(item))) return null
+    if (!actionable.has(item.id) || (!saved && isMachineItem(item))) return null
     const Icon = saved ? RotateCcw : item.systemBin ? Shield : Archive
     const label = saved
       ? t("Restaurer", "Restore")

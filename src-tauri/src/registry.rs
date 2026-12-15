@@ -7,8 +7,13 @@ use crate::{
 };
 use std::io::ErrorKind;
 use winreg::{enums::*, RegKey};
+#[path = "registry_alias.rs"]
+pub(crate) mod alias;
 #[path = "registry_options.rs"]
 mod options;
+pub(crate) use options::open as open_plain;
+#[path = "registry_tree.rs"]
+pub(crate) mod tree;
 
 /// Called only for a verified removal. Manual scans must leave this key read-only.
 pub(crate) fn enable_options_key(item: &mut Item) -> bool {
@@ -79,7 +84,7 @@ fn snapshot(base: &RegKey, name: &str) -> Option<u64> {
 }
 pub fn enable(items: &mut [Item], app: &App) {
     for it in items.iter_mut().filter(|i| i.category == "Registre") {
-        if options::reserved(it) {
+        if options::reserved(it) || tree::reserved(&it.path) {
             continue;
         }
         let Some((folder, name)) = relative(&it.path) else {
@@ -103,7 +108,10 @@ pub fn enable(items: &mut [Item], app: &App) {
 // Another edition can still use the same settings even if its installation
 // directory differs. Reduced names only veto a move, never authorize one.
 fn shared_key(item: &Item, current: &[App]) -> bool {
-    if item.category != "Registre" || options::reserved(item) || orphan_leaf(&item.path).is_some() {
+    if item.category != "Registre"
+        || (options::reserved(item) && !tree::is_tree(item) && !alias::is_alias(item))
+        || orphan_leaf(&item.path).is_some()
+    {
         return false;
     }
     let Some((folder, name)) = relative(&item.path) else {
@@ -144,6 +152,12 @@ pub fn retained(it: &Item) -> bool {
     if crate::machine_key::is_machine(it) {
         return crate::machine_key::retained(it);
     }
+    if alias::is_alias(it) {
+        return alias::retained(it);
+    }
+    if tree::is_tree(it) {
+        return tree::retained(it);
+    }
     if options::reserved(it) {
         return options::retained(&RegKey::predef(HKEY_CURRENT_USER), it);
     }
@@ -163,6 +177,18 @@ pub fn exchange(it: &Item, restore: bool) -> crate::ChangeResult {
 }
 
 fn user_exchange(it: &Item, restore: bool) -> Res<()> {
+    if alias::is_alias(it) {
+        return alias::exchange(it, restore);
+    }
+    if tree::is_tree(it) {
+        if !restore {
+            recheck_shared(&[it], &crate::inventory::desktop())?;
+        }
+        return tree::exchange(it, restore);
+    }
+    if !restore && tree::reserved(&it.path) {
+        return Err("Clé non prise en charge.".into());
+    }
     if options::reserved(it) {
         if !restore && crate::inventory::desktop().iter().any(options::registered) {
             return Err("Windows répertorie à nouveau cette application.".into());

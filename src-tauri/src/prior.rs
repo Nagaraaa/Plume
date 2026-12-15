@@ -22,8 +22,13 @@ fn previous<'a>(report: &'a Report, key: &str) -> Option<&'a HashSet<String>> {
 fn known(paths: &HashSet<String>, item: &Item) -> bool {
     matches!(
         item.category.as_str(),
-        "Dossier" | "Programme local" | "Registre" | "Raccourci"
-    ) && paths.contains(&item.path.trim_end_matches('\\').to_lowercase())
+        "Dossier" | "Programme local" | "Registre" | "Raccourci" | "Réglages"
+    ) && (paths.contains(&item.path.trim_end_matches('\\').to_lowercase())
+        || (crate::residue::verified(item)
+            && std::path::Path::new(&item.path)
+                .parent()
+                .and_then(|p| p.to_str())
+                .is_some_and(|p| paths.contains(&p.to_lowercase()))))
 }
 
 pub fn protect(items: &mut [Item], app: &App) {
@@ -98,6 +103,13 @@ mod tests {
         };
         let paths = previous(&report, &key.to_lowercase()).unwrap();
         assert!(known(paths, &item));
+        let mut child = item.clone();
+        child.category = "Réglages".into();
+        child.digest = format!("profile-v1:{}", "a".repeat(64));
+        child.path.push_str("prefs.txt");
+        assert!(known(paths, &child));
+        child.path = r"C:\Data\Example Beta\prefs.txt".into();
+        assert!(!known(paths, &child));
         item.path = r"C:\Data\Example 2".into();
         assert!(!known(paths, &item));
         assert!(previous(&report, &format!("{key}2")).is_none());

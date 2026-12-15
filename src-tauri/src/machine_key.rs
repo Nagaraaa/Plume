@@ -1,5 +1,6 @@
 //! Machine-wide application settings. A receipt proves ownership; a name
 //! match, a path from the UI or administrator rights alone never do.
+pub(crate) mod data;
 mod permission;
 mod snapshot;
 #[cfg(test)]
@@ -38,9 +39,16 @@ const PREFIX: &str = r"HKLM\Software\";
 const CATALOG: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
 
 pub(crate) struct Proof {
+    app_id: String,
     path: String,
     digest: String,
     modified: u64,
+}
+
+// Shared, read-only snapshot for an already opened ordinary registry leaf.
+pub(crate) fn leaf_fingerprint(key: &RegKey) -> Option<(u64, String)> {
+    let state = read(key)?;
+    Some((state.modified, state.digest))
 }
 
 pub(crate) fn is_machine(item: &Item) -> bool {
@@ -88,6 +96,12 @@ struct Leaf<'a> {
     product: &'a str,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Layout {
+    Vendor,
+    Direct,
+}
+
 impl<'a> Leaf<'a> {
     fn new(vendor: &'a str, product: &'a str) -> Option<Self> {
         (label(vendor) && label(product) && !same(vendor, product))
@@ -122,7 +136,16 @@ impl<'a> Leaf<'a> {
             if writable { KEY_CREATE_SUB_KEY } else { 0 },
         )
     }
-    fn fields(&self, snapshot: &Snapshot) -> Option<PathBuf> {
+    fn layout(&self, root: &Path, dir: &Path) -> Option<Layout> {
+        let product = self.product.to_lowercase();
+        if dir == root.join(self.vendor.to_lowercase()).join(&product) {
+            return Some(Layout::Vendor);
+        }
+        (dir == root.join(product) && crate::empty_install::distinctive(self.product, self.vendor))
+            .then_some(Layout::Direct)
+    }
+
+    fn fields(&self, snapshot: &Snapshot) -> Option<(PathBuf, Layout)> {
         if snapshot.publisher != self.vendor
             || snapshot.product != self.product
             || snapshot.version.is_empty()
@@ -136,21 +159,37 @@ impl<'a> Leaf<'a> {
         }
         let raw = snapshot.install_dir.trim_end_matches('\\');
         let dir = inventory::reference_path(raw)?;
-        let base = program_files()?;
+        let base = program_files(false)?;
         let root = inventory::reference_path(base.to_str()?)?;
-        let root = root.join(self.vendor.to_lowercase());
-        (dir == root.join(self.product.to_lowercase())
-            && crate::scope::retained_folder(&dir).is_none())
-        .then_some(dir)
+        let layout = self.layout(&root, &dir)?;
+        if crate::scope::retained_folder(&dir).is_some() {
+            return None;
+        }
+        if layout == Layout::Direct {
+            // A direct install must not be a second copy, even when the
+            // alternate installation has lost its catalogue entry.
+            let x86 = inventory::reference_path(program_files(true)?.to_str()?)?;
+            let product = self.product.to_lowercase();
+            let nested = PathBuf::from(self.vendor.to_lowercase()).join(&product);
+            if !gone(&root.join(&nested)) || !gone(&x86.join(&nested)) || !gone(&x86.join(product))
+            {
+                return None;
+            }
+        }
+        Some((dir, layout))
     }
 }
 
-fn program_files() -> Option<PathBuf> {
+fn program_files(x86: bool) -> Option<PathBuf> {
     #[cfg(test)]
     if std::env::var_os("PLUME_HIVE_CASE").is_some() {
-        return Some(crate::cleanup::envpath("ProgramFiles"));
+        return Some(crate::cleanup::envpath(if x86 {
+            "ProgramFiles(x86)"
+        } else {
+            "ProgramFiles"
+        }));
     }
-    crate::empty_install::program_files(false)
+    crate::empty_install::program_files(x86)
 }
 
 fn same(a: &str, b: &str) -> bool {
@@ -193,18 +232,20 @@ fn text(key: &RegKey, name: &str) -> Option<String> {
     }
 }
 
+fn other_software() -> &'static str {
+    // The two views alias each other in the isolated app hive.
+    #[cfg(test)]
+    if std::env::var_os("PLUME_HIVE_CASE").is_some() {
+        return "Fixture32";
+    }
+    "Software"
+}
+
 // An existing counterpart makes the product ambiguous, even if its 32-bit
 // registration has disappeared. Never open a registry link along the way.
 fn other_view_absent(leaf: &Leaf) -> bool {
     let mut key = RegKey::predef(HKEY_LOCAL_MACHINE);
-    for segment in ["Software", leaf.vendor, leaf.product] {
-        // The two views alias each other in the isolated app hive.
-        #[cfg(test)]
-        let segment = if segment == "Software" && std::env::var_os("PLUME_HIVE_CASE").is_some() {
-            "Fixture32"
-        } else {
-            segment
-        };
+    for segment in [other_software(), leaf.vendor, leaf.product] {
         match open_in(&key, segment, KEY_WOW64_32KEY) {
             Ok(next) => key = next,
             Err(e) => return e.kind() == ErrorKind::NotFound,
@@ -280,7 +321,7 @@ fn exclusive(leaf: &Leaf, dir: &Path, before: Option<&App>) -> Option<()> {
     (matched == before.is_some()).then_some(())
 }
 
-pub(crate) fn capture(app: &App) -> Option<Proof> {
+fn registered_leaf(app: &App) -> Option<Leaf<'_>> {
     let reg_id = app.id.strip_prefix("HKLM:")?;
     if reg_id.is_empty()
         || reg_id.contains(['\\', '/', '\0'])
@@ -295,28 +336,162 @@ pub(crate) fn capture(app: &App) -> Option<Proof> {
     {
         return None;
     }
-    let leaf = Leaf::new(&app.publisher, &app.name)?;
+    Leaf::new(&app.publisher, &app.name)
+}
+
+fn inspect(app: &App, before: bool) -> Option<(Leaf<'_>, Snapshot)> {
+    let leaf = registered_leaf(app)?;
     let parent = leaf.parent(false).ok()?;
     let key = open(&parent, leaf.product, 0).ok()?;
     let state = read(&key)?;
-    let dir = leaf.fields(&state)?;
+    let (dir, layout) = leaf.fields(&state)?;
     let icon = inventory::ReferenceTarget::icon_executable(&app.icon)?;
     let uninstaller = inventory::reference_path(&app.plan().ok()?.0)?;
     if state.version != app.version
         || inventory::reference_path(app.location.trim_end_matches('\\'))? != dir
         || icon == uninstaller
+        || (layout == Layout::Direct
+            && icon.file_stem()?.to_str()? != inventory::compact(leaf.product))
         || [icon, uninstaller].iter().any(|exe| {
-            exe.parent() != Some(dir.as_path()) || !crate::cleanup::plain(exe) || !exe.is_file()
+            exe.parent() != Some(dir.as_path())
+                || (before && (!crate::cleanup::plain(exe) || !exe.is_file()))
         })
+        || (!before && !gone(&dir))
     {
         return None;
     }
-    exclusive(&leaf, &dir, Some(app))?;
+    exclusive(&leaf, &dir, before.then_some(app))?;
+    Some((leaf, state))
+}
+
+pub(crate) fn capture(app: &App) -> Option<Proof> {
+    let (leaf, state) = inspect(app, true)?;
     Some(Proof {
+        app_id: app.id.clone(),
         path: leaf.path(),
         digest: state.digest,
         modified: state.modified,
     })
+}
+
+fn separate_claim(dir: &Path, claim: &str) -> Option<()> {
+    if claim.contains('~') {
+        return None; // A possible DOS short path cannot establish disjointness.
+    }
+    let other = inventory::reference_path(claim.trim_end_matches('\\'))?;
+    for (a, b) in dir.iter().zip(other.iter()) {
+        if !crate::cleanup::same_windows_name(a.to_str()?, b.to_str()?)? {
+            return Some(());
+        }
+    }
+    None // Same directory or one contains the other.
+}
+
+// Include the publisher itself, siblings (even unregistered) and their
+// descendants. Visit at most 64 keys across both views, at most four levels
+// below the publisher. Failure to establish exclusivity leaves the data alone.
+fn check_claims(
+    key: &RegKey,
+    view: u32,
+    dir: &Path,
+    skip: Option<&str>,
+    depth: usize,
+    remaining: &mut usize,
+) -> Option<()> {
+    *remaining = remaining.checked_sub(1)?;
+    let start = key.query_info().ok()?;
+    if (depth == 4 && start.sub_keys != 0)
+        || start.sub_keys as usize > *remaining + usize::from(skip.is_some())
+    {
+        return None;
+    }
+    if let Some(claim) = snapshot::data_claim(key)? {
+        separate_claim(dir, &claim)?;
+    }
+    let mut found = false;
+    let mut names = key.enum_keys();
+    for _ in 0..start.sub_keys {
+        let name = names.next()?.ok()?;
+        if name.is_empty() || name.contains(['\\', '/', '\0']) {
+            return None;
+        }
+        if skip == Some(&name) {
+            found = true;
+            continue;
+        }
+        let child = open_in(key, &name, view).ok()?;
+        check_claims(&child, view, dir, None, depth + 1, remaining)?;
+    }
+    let end = key.query_info().ok()?;
+    (found == skip.is_some()
+        && names.next().is_none()
+        && start.sub_keys == end.sub_keys
+        && start.last_write_time.dwHighDateTime == end.last_write_time.dwHighDateTime
+        && start.last_write_time.dwLowDateTime == end.last_write_time.dwLowDateTime)
+        .then_some(())
+}
+
+fn exclusive_data(leaf: &Leaf, parent: &RegKey, dir: &Path) -> Option<()> {
+    let mut remaining = 64;
+    check_claims(
+        parent,
+        KEY_WOW64_64KEY,
+        dir,
+        Some(leaf.product),
+        0,
+        &mut remaining,
+    )?;
+    let mut other = RegKey::predef(HKEY_LOCAL_MACHINE);
+    for segment in [other_software(), leaf.vendor] {
+        match open_in(&other, segment, KEY_WOW64_32KEY) {
+            Ok(next) => other = next,
+            Err(e) => return (e.kind() == ErrorKind::NotFound).then_some(()),
+        }
+    }
+    check_claims(&other, KEY_WOW64_32KEY, dir, None, 0, &mut remaining)
+}
+
+// This only attests the declared path. The file policy must still validate the
+// canonical ProgramData root, dedicated directory and exact contents.
+fn declared_data(leaf: &Leaf, state: &Snapshot, before: Option<&App>) -> Option<PathBuf> {
+    let raw = state.data_dir.as_deref()?;
+    let dir = inventory::reference_path(raw)?;
+    if !crate::fingerprint::valid_path(&dir) {
+        return None;
+    }
+    exclusive(leaf, &dir, before)?;
+    // Enumerating catalogues can take time. Reopen the original name, never
+    // infer a data directory from a key already renamed into recovery.
+    let parent = leaf.parent(false).ok()?;
+    exclusive_data(leaf, &parent, &dir)?;
+    let current = read(&open(&parent, leaf.product, 0).ok()?)?;
+    if current.modified != state.modified || current.digest != state.digest {
+        return None;
+    }
+    Some(PathBuf::from(raw))
+}
+
+pub(crate) fn data_dir(proof: &Proof, app: &App, before: bool) -> Option<PathBuf> {
+    if proof.app_id != app.id {
+        return None;
+    }
+    let (leaf, state) = inspect(app, before)?;
+    if leaf.path() != proof.path || state.digest != proof.digest || state.modified != proof.modified
+    {
+        return None;
+    }
+    declared_data(&leaf, &state, before.then_some(app))
+}
+
+// Use the original machine leaf, never the saved copy or a path from the UI.
+pub(crate) fn checked_data(item: &Item) -> Option<PathBuf> {
+    let leaf = Leaf::from_item(item)?;
+    let (_parent, key) = checked(item, false, false).ok()?;
+    let state = read(&key)?;
+    if state.digest != item.digest || state.modified != item.modified {
+        return None;
+    }
+    declared_data(&leaf, &state, None)
 }
 
 fn prove(item: &Item, app: &App, proof: &Proof) -> Option<()> {
@@ -444,8 +619,10 @@ fn checked(item: &Item, restore: bool, write: bool) -> Res<(RegKey, RegKey)> {
     if item.digest != state.digest || (!restore && item.modified != state.modified) {
         return Err(CHANGED.into());
     }
-    let dir = leaf.fields(&state).ok_or(CHANGED)?;
-    if (!restore && !gone(&dir)) || exclusive(&leaf, &dir, None).is_none() {
+    let (dir, layout) = leaf.fields(&state).ok_or(CHANGED)?;
+    if ((!restore || layout == Layout::Direct) && !gone(&dir))
+        || exclusive(&leaf, &dir, None).is_none()
+    {
         return Err(CHANGED.into());
     }
     if restore && !missing(&base, &item.name) {
@@ -504,4 +681,91 @@ pub(crate) fn exchange(item: &Item, restore: bool) -> crate::ChangeResult {
         return permission::request(item, restore);
     }
     rename(item, restore).map_err(Into::into)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app() -> App {
+        App {
+            id: "HKLM:ExampleAtlas".into(),
+            key: format!(r"HKLM\{CATALOG}\ExampleAtlas"),
+            scope: "PC".into(),
+            kind: "EXE".into(),
+            publisher: "Iris Soft".into(),
+            name: "Cobalt Atlas".into(),
+            ..App::default()
+        }
+    }
+
+    #[test]
+    fn a_matching_user_registration_is_never_machine_evidence() {
+        assert!(registered_leaf(&app()).is_some());
+        for (root, scope) in [
+            ("HKCU", "Session"),
+            ("HKLM32", "PC · 32 bits"),
+            ("HKCU", "PC"),
+        ] {
+            let mut candidate = app();
+            candidate.id = format!("{root}:ExampleAtlas");
+            candidate.key = format!(r"{root}\{CATALOG}\ExampleAtlas");
+            candidate.scope = scope.into();
+            assert!(registered_leaf(&candidate).is_none());
+        }
+        let mut candidate = app();
+        candidate.shared = "Cobalt Atlas Beta".into();
+        assert!(registered_leaf(&candidate).is_none());
+        candidate.shared.clear();
+        candidate.inferred_metadata = true;
+        assert!(registered_leaf(&candidate).is_none());
+    }
+
+    #[test]
+    fn only_a_distinct_product_at_exactly_one_of_two_layouts() {
+        let app = app();
+        let leaf = registered_leaf(&app).unwrap();
+        let base = Path::new(r"c:\program files");
+        let classify = |relative: &str| leaf.layout(base, &base.join(relative));
+        assert_eq!(classify("cobalt atlas"), Some(Layout::Direct));
+        assert_eq!(classify(r"iris soft\cobalt atlas"), Some(Layout::Vendor));
+        for bad in [
+            "cobalt atlas beta",
+            "iris soft",
+            r"shared\cobalt atlas",
+            r"cobalt atlas\bin",
+            r"c:\program files (x86)\cobalt atlas",
+            r"c:\users\test\appdata\local\programs\cobalt atlas",
+        ] {
+            assert_eq!(classify(bad), None, "{bad}");
+        }
+        for generic in [
+            "Shared Files",
+            "Windows Tools",
+            "Common Components",
+            "Support",
+        ] {
+            assert!(Leaf::new("Iris Soft", generic)
+                .and_then(|leaf| leaf.layout(base, &base.join(generic.to_lowercase())))
+                .is_none());
+        }
+    }
+
+    #[test]
+    fn shared_data_veto_is_bidirectional_and_component_aware() {
+        let dir = Path::new(r"c:\programdata\cobalt atlas");
+        for claim in [
+            r"C:\PROGRAMDATA\Cobalt Atlas",
+            r"C:\ProgramData\Cobalt Atlas\",
+            r"C:\ProgramData\Cobalt Atlas\Profiles",
+            r"C:\ProgramData",
+            r"%PROGRAMDATA%\Cobalt Atlas",
+            r"C:\PROGRA~3\COBALT~1",
+            r"C:\ProgramData\Shared\..\Cobalt Atlas",
+        ] {
+            assert!(separate_claim(dir, claim).is_none(), "{claim}");
+        }
+        assert!(separate_claim(dir, r"C:\ProgramData\Cobalt Atlas Beta").is_some());
+        assert!(separate_claim(dir, r"C:\ProgramData\Iris Soft\Shared").is_some());
+    }
 }

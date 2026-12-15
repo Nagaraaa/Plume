@@ -13,7 +13,7 @@ use std::{
 };
 use windows::{
     core::HSTRING,
-    Win32::UI::Shell::{ILCreateFromPathW, ILFree, ILGetSize},
+    Win32::UI::Shell::{ILCreateFromPathW, ILFree, ILGetSize, SHGetPathFromIDListW},
 };
 
 const VERIFIED: &str = "Raccourci vérifié";
@@ -65,8 +65,15 @@ fn digest(path: &Path, bytes: &[u8]) -> String {
 
 // Build a reference ID list from the declared, present local program. Never
 // pass untrusted shell-link bytes to Windows, expand variables or call Resolve.
-fn canonical_id_list(exe: &Path, stored: &[u8]) -> bool {
-    let path = HSTRING::from(exe.as_os_str());
+fn canonical_id_list(exe: &Path, stored: &[u8], profile: bool) -> bool {
+    let path = if profile {
+        let Some(alias) = profile_alias(exe, &envpath("LOCALAPPDATA")) else {
+            return false;
+        };
+        HSTRING::from(alias)
+    } else {
+        HSTRING::from(exe.as_os_str())
+    };
     // SAFETY: the string outlives the call. ILGetSize measures the buffer
     // allocated by the Shell, which we release once after comparing it.
     unsafe {
@@ -75,8 +82,23 @@ fn canonical_id_list(exe: &Path, stored: &[u8]) -> bool {
             return false;
         }
         let length = ILGetSize(Some(id)) as usize;
-        let equal = length == stored.len()
-            && same_id_list(std::slice::from_raw_parts(id.cast::<u8>(), length), stored);
+        let expected = std::slice::from_raw_parts(id.cast::<u8>(), length);
+        let equal = if profile {
+            // Only the newly generated ID list is passed to the Shell. Verify
+            // that its physical location is the exact declared executable.
+            let mut buffer = [0; 260];
+            SHGetPathFromIDListW(id, &mut buffer).as_bool()
+                && buffer
+                    .iter()
+                    .position(|&n| n == 0)
+                    .and_then(|n| String::from_utf16(&buffer[..n]).ok())
+                    .and_then(|s| absolute(&s))
+                    .as_deref()
+                    == Some(exe)
+                && same_profile_list(expected, stored)
+        } else {
+            same_id_list(expected, stored)
+        };
         ILFree(Some(id));
         equal
     }
@@ -118,6 +140,60 @@ fn same_id_list(mut expected: &[u8], mut stored: &[u8]) -> bool {
     expected == [0, 0] && stored == expected
 }
 
+// MS-SHLLINK §2.5.9 and §2.5.6. Windows can serialize the user's files
+// namespace using a pair of blocks. Accept only the observed CSIDL sentinel
+// and FOLDERID_UsersFiles. Both must identify the first child of the same
+// 58-byte Shell item. A different offset could change the destination.
+const USER_FILES_BLOCKS: [u8; 44] = [
+    16, 0, 0, 0, 5, 0, 0, 0xa0, 0xff, 0xff, 0xff, 0xff, 58, 0, 0, 0, 28, 0, 0, 0, 11, 0, 0, 0xa0,
+    0x7c, 0x0f, 0xce, 0xf3, 0x01, 0x49, 0xcc, 0x4a, 0x86, 0x48, 0xd5, 0xd4, 0x4b, 0x04, 0xef, 0x8f,
+    58, 0, 0, 0,
+];
+
+fn extra_blocks(bytes: &[u8], mut cursor: usize) -> Option<bool> {
+    let profile = bytes.get(cursor..)?.starts_with(&USER_FILES_BLOCKS);
+    if profile {
+        cursor += USER_FILES_BLOCKS.len();
+    }
+    loop {
+        let size = number(bytes, cursor)?;
+        if size == 0 {
+            return (cursor + 4 == bytes.len()).then_some(profile);
+        }
+        if size < 8 || !matches!(number(bytes, cursor + 4)?, 0xa0000003 | 0xa0000009) {
+            return None;
+        }
+        cursor += size;
+    }
+}
+
+// Recreate the UsersFiles namespace path from the registered program,
+// never from a path, an ID or a GUID supplied by the shortcut.
+fn profile_alias(exe: &Path, local: &Path) -> Option<String> {
+    let dir = exe.parent()?;
+    let programs = absolute(local.to_str()?)?.join("programs");
+    let product = dir.file_name()?.to_str()?;
+    let file = exe.file_name()?.to_str()?;
+    (dir.parent()? == programs && cleanup::allowed_name(product)).then(|| {
+        format!(
+            r"::{{59031A47-3F72-44A7-89C5-5595FE6B30EE}}\AppData\Local\Programs\{product}\{file}"
+        )
+    })
+}
+
+fn same_profile_list(expected: &[u8], stored: &[u8]) -> bool {
+    // The UsersFiles root (BEEF0026, v1) includes volatile access and
+    // modification times. Preserve its identity, creation time and layout.
+    expected.len() == stored.len()
+        && expected.len() > 60
+        && expected.starts_with(&[58, 0, 0x1f, 0x44])
+        && expected[20..32] == [38, 0, 1, 0, 0x26, 0, 0xef, 0xbe, 16, 0, 0, 0]
+        && expected[56..58] == [20, 0]
+        && expected[..40] == stored[..40]
+        && expected[56..58] == stored[56..58]
+        && same_id_list(&expected[58..], &stored[58..])
+}
+
 // Strict subset of simple Unicode links. Check the ID list, local LinkInfo
 // and any relative path independently. Never accept arguments or a fallback
 // executable, including Darwin, environment and alternate ID-list blocks.
@@ -128,9 +204,7 @@ fn simple(bytes: &[u8], path: &Path, exe: &Path) -> Option<()> {
     }
     let word = |at| Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?) as usize);
     let at = 78 + word(76)?;
-    if !canonical_id_list(exe, bytes.get(78..at)?) {
-        return None;
-    }
+    let stored = bytes.get(78..at)?;
     // Require one unambiguous ANSI path. The more permissive display parser
     // can still report paths with two different encodings as non-actionable.
     if number(bytes, at + 4)? != 28 {
@@ -174,22 +248,16 @@ fn simple(bytes: &[u8], path: &Path, exe: &Path) -> Option<()> {
             return None;
         }
     }
-    loop {
-        let size = number(bytes, cursor)?;
-        if size == 0 {
-            return (cursor + 4 == bytes.len()).then_some(());
-        }
-        if size < 8 || !matches!(number(bytes, cursor + 4)?, 0xa0000003 | 0xa0000009) {
-            return None;
-        }
-        cursor += size;
-    }
+    let profile = extra_blocks(bytes, cursor)?;
+    ((!profile || flags == 0x9b) && canonical_id_list(exe, stored, profile)).then_some(())
 }
 
-fn exclusive(app: &App, exe: &Path, apps: &[App]) -> bool {
-    let Some(dir) = exe.parent() else {
-        return false;
-    };
+pub(crate) fn exclusive(app: &App, exe: &Path, apps: &[App]) -> bool {
+    exe.parent()
+        .is_some_and(|dir| exclusive_directory(app, dir, apps))
+}
+
+pub(crate) fn exclusive_directory(app: &App, dir: &Path, apps: &[App]) -> bool {
     !apps.iter().filter(|other| other.id != app.id).any(|other| {
         scope::edition_conflict(&other.name, |name| {
             cleanup::same_windows_name(name, &app.name) != Some(false)
@@ -259,7 +327,7 @@ pub(crate) fn capture(app: &App) -> Vec<Proof> {
     links
 }
 
-fn absent(exe: &Path) -> bool {
+pub(crate) fn absent(exe: &Path) -> bool {
     for parent in exe.ancestors().collect::<Vec<_>>().into_iter().rev() {
         match fs::symlink_metadata(parent) {
             Ok(meta) if safe(&meta) && meta.is_dir() => (),
@@ -340,10 +408,7 @@ fn verified_bytes(item: &Item, bytes: &[u8]) -> bool {
 // source against writes and replacements, then rename that very same handle.
 // No overwrite, copy/delete fallback, or change of volume in either direction.
 pub(crate) fn move_verified(item: &Item, src: &Path, dest: &Path) -> Res<()> {
-    use std::{
-        mem::offset_of,
-        os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle},
-    };
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
     use windows_sys::Win32::Storage::FileSystem::*;
 
     if src.components().next() != dest.components().next()
@@ -372,6 +437,15 @@ pub(crate) fn move_verified(item: &Item, src: &Path, dest: &Path) -> Res<()> {
     {
         return Err("Le contenu a changé. Relancez l’analyse.".into());
     }
+    rename_handle(&file, dest)
+}
+
+pub(crate) fn rename_handle(file: &fs::File, dest: &Path) -> Res<()> {
+    use std::{
+        mem::offset_of,
+        os::windows::{ffi::OsStrExt, io::AsRawHandle},
+    };
+    use windows_sys::Win32::Storage::FileSystem::*;
     let name: Vec<u16> = dest.as_os_str().encode_wide().collect();
     if name.is_empty() || name.len() > 32767 {
         return Err(CHANGED.into());
@@ -402,4 +476,90 @@ pub(crate) fn move_verified(item: &Item, src: &Path, dest: &Path) -> Res<()> {
         return Err(std::io::Error::last_os_error().to_string());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alias_uses_only_the_registered_program_below_local_programs() {
+        let local = Path::new(r"C:\Users\Tester\AppData\Local");
+        let alias = |path: &str| profile_alias(&absolute(path).unwrap(), local);
+        assert_eq!(
+            alias(r"C:\Users\Tester\AppData\Local\Programs\Sample Test\Demo.exe").as_deref(),
+            Some(
+                r"::{59031A47-3F72-44A7-89C5-5595FE6B30EE}\AppData\Local\Programs\sample test\demo.exe"
+            )
+        );
+        for path in [
+            r"C:\Users\Other\AppData\Local\Programs\Sample Test\Demo.exe",
+            r"C:\Users\Tester\AppData\Local\Programs\Demo.exe",
+            r"C:\Users\Tester\AppData\Local\Programs\Sample Test\Child\Demo.exe",
+            r"C:\Users\Tester\AppData\Local\Programs\Common\Demo.exe",
+            r"C:\Users\Tester\AppData\Roaming\Programs\Sample Test\Demo.exe",
+        ] {
+            assert!(alias(path).is_none());
+        }
+    }
+
+    #[test]
+    fn profile_link_rejects_another_namespace_or_target() {
+        let mut reference = vec![0; 58];
+        reference[..4].copy_from_slice(&[58, 0, 0x1f, 0x44]);
+        reference[20..32].copy_from_slice(&[38, 0, 1, 0, 0x26, 0, 0xef, 0xbe, 16, 0, 0, 0]);
+        reference[56] = 20;
+        reference.extend([7, 0, 0x32, b'D', b'e', b'm', b'o', 0, 0]);
+        let mut other = reference.clone();
+        other[40..56].fill(42);
+        assert!(same_profile_list(&reference, &other));
+        for i in 0..reference.len() {
+            assert!(!same_profile_list(&reference, &other[..i]));
+            if !(40..56).contains(&i) {
+                let mut changed = other.clone();
+                changed[i] ^= 1;
+                assert!(!same_profile_list(&reference, &changed));
+            }
+        }
+    }
+
+    #[test]
+    fn profile_link_requires_both_exact_blocks_and_a_terminal() {
+        let mut blocks = USER_FILES_BLOCKS.to_vec();
+        blocks.extend([0; 4]);
+        assert_eq!(extra_blocks(&blocks, 0), Some(true));
+        assert_eq!(extra_blocks(&blocks, 44), Some(false));
+        for i in 0..blocks.len() {
+            assert_eq!(extra_blocks(&blocks[..i], 0), None);
+            let mut changed = blocks.clone();
+            changed[i] ^= 1;
+            assert_ne!(extra_blocks(&changed, 0), Some(true));
+        }
+        assert_eq!(extra_blocks(&blocks, 16), None);
+        let mut twice = USER_FILES_BLOCKS.to_vec();
+        twice.extend(blocks);
+        assert_eq!(extra_blocks(&twice, 0), None);
+    }
+
+    #[test]
+    fn file_item_cannot_change_identity_type_or_either_name() {
+        let mut item = [0u8; 82];
+        item[0] = 80;
+        item[2] = 0x32;
+        item[14..19].copy_from_slice(b"A.exe");
+        let ext = 20;
+        item[78] = ext as u8;
+        item[ext + 2..ext + 8].copy_from_slice(&[9, 0, 4, 0, 0xef, 0xbe]);
+        item[ext + 16] = 46;
+        item[ext + 20] = 1;
+        item[ext + 46] = b'A';
+        let mut other = item;
+        other[8] = 1; // different timestamp
+        assert!(same_id_list(&item, &other));
+        for i in [0, 2, 14, ext + 20, ext + 46, 78, 80] {
+            let mut changed = other;
+            changed[i] ^= 1;
+            assert!(!same_id_list(&item, &changed));
+        }
+    }
 }

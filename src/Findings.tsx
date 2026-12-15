@@ -22,12 +22,13 @@ import {
 } from "lucide-react"
 import { Btn, Empty, CheckBox, SearchBox, toggle } from "./components"
 import { useI18n } from "./i18n"
+import { scanWarning } from "./scanWarning"
 import { Finding, normalize, overlapsExclusion, findingCaption } from "./model"
 import {
   availableItems,
   canRecycle,
   findingSelection,
-  isMachineKey,
+  individualItem,
   isSharedValue,
   isSystem,
   isReference,
@@ -161,7 +162,7 @@ export function Findings({
     setOnly("all")
   }
   function explicit(item: Finding) {
-    return needsReview(item) || (!saved && isMachineKey(item))
+    return needsReview(item) || (!saved && individualItem(item))
   }
   function select(item: Finding, range: boolean) {
     if (range && explicit(item)) return
@@ -224,7 +225,7 @@ export function Findings({
         ? Database
         : f.category === "Cache web"
           ? Globe
-          : f.category === "Temporaire" || f.category === "Copie du désinstalleur"
+          : ["Temporaire", "Copie du désinstalleur", "Réglages"].includes(f.category)
             ? FileText
             : f.category.startsWith("Récents") || f.category === "Raccourci"
               ? FileSymlink
@@ -329,18 +330,15 @@ export function Findings({
       </div>
     )
   }
-  const warning = incomplete.length
-    ? [t("Vérification partielle", "Partial check"), ...incomplete.map(term)].join(" · ")
-    : ""
+  const warning = saved ? "" : scanWarning(incomplete, items, locale)
   if (!items.length)
     return (
       <Empty icon={warning ? TriangleAlert : saved ? Archive : Check}>
         {saved
           ? t("Aucun élément à restaurer", "Nothing to restore")
-          : appScan
+          : warning || (appScan
             ? t("Aucun résidu trouvé", "No leftovers found")
-            : t("Aucune correspondance", "No matches")}
-        {warning && <small>{warning}</small>}
+            : t("Aucune correspondance", "No matches"))}
         {!saved && deepScan && (
           <Btn
             icon={Search}

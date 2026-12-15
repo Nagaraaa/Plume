@@ -18,7 +18,10 @@ const HEADER: &[u8] = &[
     76, 0, 0, 0, 1, 0x14, 2, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46,
 ];
 mod verified;
-pub(crate) use verified::{capture, move_verified, offer, recheck, validate, Proof};
+pub(crate) use verified::{
+    absent as executable_absent, exclusive as exclusive_install, exclusive_directory,
+};
+pub(crate) use verified::{capture, move_verified, offer, recheck, rename_handle, validate, Proof};
 
 const MAX_LINK: u64 = 65536;
 pub(crate) const CATEGORY: &str = "Raccourci";

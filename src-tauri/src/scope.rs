@@ -386,6 +386,40 @@ fn peer_hint(path: &Path, local: &Path, target: &App, current: &[App]) -> bool {
     })
 }
 
+// An edition can leave its own settings after disappearing from the app
+// catalogue. Suppress only prefix guesses, never an exact or declared path.
+// The two product keys are negative evidence, not a permission to move data.
+fn other_edition(path: &Path, target: &App, has_pair: impl FnOnce(&str, &str) -> bool) -> bool {
+    let Some(leaf) = path.file_name().and_then(|part| part.to_str()) else {
+        return false;
+    };
+    !target.id.is_empty()
+        && !target.inferred_metadata
+        && crate::registry::allowed_part(&target.publisher)
+        && profile_product(leaf)
+        && similar(leaf, basic_name(&target.name))
+        && cleanup::same_windows_name(leaf, target.name.trim()) == Some(false)
+        && cleanup::same_windows_name(leaf, basic_name(&target.name)) == Some(false)
+        && !same_location(&target.location, path)
+        && has_pair(&target.publisher, leaf)
+}
+
+fn product_pair(publisher: &str, leaf: &str) -> bool {
+    use crate::registry::open_plain;
+    use winreg::{
+        enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE},
+        RegKey,
+    };
+    [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
+        .into_iter()
+        .all(|root| {
+            open_plain(&RegKey::predef(root), "Software", 0)
+                .and_then(|base| open_plain(&base, publisher, 0))
+                .and_then(|vendor| open_plain(&vendor, leaf, 0))
+                .is_some()
+        })
+}
+
 pub fn extend(out: &mut Vec<Item>, a: &App, mode: &str, current: &[App]) {
     let name = a.name.trim();
     if !cleanup::allowed_name(name) {
@@ -482,11 +516,14 @@ pub fn extend(out: &mut Vec<Item>, a: &App, mode: &str, current: &[App]) {
     if !cleanup::allowed_name(name) {
         return;
     }
+    let low = envpath("USERPROFILE").join(r"AppData\LocalLow");
+    let common = envpath("PROGRAMDATA");
+    let mut lookups = 0;
     for base in [
         roaming,
         local.clone(),
-        envpath("USERPROFILE").join(r"AppData\LocalLow"),
-        envpath("PROGRAMDATA"),
+        low.clone(),
+        common.clone(),
         envpath("ProgramFiles"),
         envpath("ProgramFiles(x86)"),
         programs,
@@ -511,7 +548,7 @@ pub fn extend(out: &mut Vec<Item>, a: &App, mode: &str, current: &[App]) {
             if !plain(&parent) {
                 continue;
             }
-            let Ok(entries) = fs::read_dir(parent) else {
+            let Ok(entries) = fs::read_dir(&parent) else {
                 continue;
             };
             for d in entries.flatten().take(3000) {
@@ -528,6 +565,17 @@ pub fn extend(out: &mut Vec<Item>, a: &App, mode: &str, current: &[App]) {
                     continue;
                 }
                 if candidate.is_dir() {
+                    if !exact
+                        && parent == base
+                        && (base == low || base == common)
+                        && lookups < 64
+                        && other_edition(&candidate, a, |publisher, leaf| {
+                            lookups += 1;
+                            product_pair(publisher, leaf)
+                        })
+                    {
+                        continue;
+                    }
                     add(
                         out,
                         candidate,
@@ -630,7 +678,7 @@ pub fn protect_shared(items: &mut [Item], other: &[&crate::inventory::App]) {
         i.movable
             && matches!(
                 i.category.as_str(),
-                "Programme local" | "Dossier" | "Raccourci"
+                "Programme local" | "Dossier" | "Raccourci" | "Réglages"
             )
     }) {
         let folder = PathBuf::from(it.path.to_lowercase());
@@ -770,6 +818,50 @@ mod tests {
             assert!(versioned_folder(&invalid, &programs).is_none());
         }
     }
+    #[test]
+    fn sibling_product_keys_only_filter_uncertain_directory_hints() {
+        let target = App {
+            id: "HKLM:Example".into(),
+            name: "Aster Reader".into(),
+            publisher: "Pollen Labs".into(),
+            ..App::default()
+        };
+        let beta = Path::new(r"C:\ProgramData\Aster Reader Beta");
+        let pair =
+            |vendor: &str, leaf: &str| vendor == "Pollen Labs" && leaf == "Aster Reader Beta";
+        assert!(other_edition(beta, &target, pair));
+        assert!(!other_edition(beta, &target, |_, _| false));
+        assert!(!other_edition(
+            Path::new(r"C:\ProgramData\Aster Reader"),
+            &target,
+            |_, _| true
+        ));
+        assert!(!other_edition(
+            beta,
+            &App {
+                location: beta.to_string_lossy().into(),
+                ..target.clone()
+            },
+            pair
+        ));
+        assert!(!other_edition(
+            beta,
+            &App {
+                name: "Aster Reader Beta (64-bit)".into(),
+                ..target.clone()
+            },
+            pair
+        ));
+        assert!(!other_edition(
+            beta,
+            &App {
+                inferred_metadata: true,
+                ..target
+            },
+            pair
+        ));
+    }
+
     #[test]
     fn only_a_distinct_registered_peer_can_suppress_a_close_match() {
         let local = Path::new(r"C:\Local");

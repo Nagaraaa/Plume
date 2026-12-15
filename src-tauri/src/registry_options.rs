@@ -1,4 +1,4 @@
-//! One HKCU exception to the leaf-only registry policy. The vendor key and
+//! Product-specific HKCU policy for Options+. The vendor key and
 //! its other products are never enumerated, renamed or used as destinations.
 use super::{marker, App, Item, Res};
 use sha2::{Digest, Sha256};
@@ -13,7 +13,7 @@ use windows_sys::Win32::{
 };
 use winreg::{RegKey, RegKeyMetadata};
 
-const PATH: &str = r"HKCU\Software\Logitech\LogiOptionsPlus";
+pub(super) const PATH: &str = r"HKCU\Software\Logitech\LogiOptionsPlus";
 const NAME: &str = "LogiOptionsPlus";
 const INVALID: &str = "Clé modifiée ou indisponible.";
 const MAX_TREE_BYTES: usize = 2 * 1024 * 1024;
@@ -42,7 +42,7 @@ fn exact(it: &Item) -> bool {
 
 // Each segment is opened independently. A missing, unreadable or linked
 // segment cannot be treated as an ordinary registry key.
-fn open(base: &RegKey, name: &str, extra: u32) -> Option<RegKey> {
+pub(crate) fn open(base: &RegKey, name: &str, extra: u32) -> Option<RegKey> {
     let key = base
         .open_subkey_with_options_flags(
             name,
@@ -74,14 +74,14 @@ fn parent(root: &RegKey, write: bool) -> Option<RegKey> {
     )
 }
 
-fn modified(info: &RegKeyMetadata) -> u64 {
+pub(super) fn modified(info: &RegKeyMetadata) -> u64 {
     (u64::from(info.last_write_time.dwHighDateTime) << 32)
         | u64::from(info.last_write_time.dwLowDateTime)
 }
 
 // Bound allocations even if the key changes during enumeration. Never log or
 // serialize the underlying value names or data, including the default value.
-fn values(
+pub(super) fn values(
     key: &RegKey,
     info: &RegKeyMetadata,
     budget: &mut usize,
@@ -249,6 +249,10 @@ pub(super) fn exchange(root: &RegKey, it: &Item, restore: bool) -> Res<()> {
     if digest != it.digest || (!restore && stamp != it.modified) {
         return Err(INVALID.into());
     }
+    rename(&key, to)
+}
+
+pub(super) fn rename(key: &RegKey, to: &str) -> Res<()> {
     let name: Vec<_> = to.encode_utf16().chain([0]).collect();
     // SAFETY: NULL selects the exact handle that was inspected above. Windows
     // renames that key in place, without merging or replacing a destination.

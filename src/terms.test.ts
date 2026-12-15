@@ -10,6 +10,36 @@ import {
 } from "./model"
 import { translateTerm as en } from "./terms"
 
+it("distinguishes the reader's settings from its cache in both result views", () => {
+  for (const [label, expected] of [
+    ["Cache de miniatures", "Thumbnail cache"],
+    ["Cache de l’application", "App cache"],
+    ["Cache local vérifié", "Verified local cache"],
+    ["Dossier de l’application · autorisation Windows", "App folder · Windows permission required"],
+    ["Préférences de l’application", "App preferences"],
+    ["Données personnelles possibles", "May contain personal data"],
+    ["Dossier d’installation vérifié", "Verified installation folder"],
+  ]) {
+    expect(en(label)).toBe(expected)
+    expect(en(findingCaption({ category: "Dossier", note: label, partial: false }))).toBe(expected)
+  }
+})
+
+it("translates machine data retention and recovery without suggesting manual removal", () => {
+  expect(en("Dossier modifié ou indisponible.")).toBe("The folder changed or is unavailable.")
+  expect(en("Windows a refusé la modification. Le dossier reste en place.")).toBe(
+    "Windows denied the change. The folder is unchanged.",
+  )
+  expect(en("Restaurez d’abord la clé de l’application.")).toBe("Restore the app key first.")
+  expect(en("Propriétaire de la clé non confirmé")).toBe("Unconfirmed key owner")
+})
+
+it("keeps the name on a user registry backup failure", () => {
+  expect(en("Opale Atlas · Sauvegarde impossible. La clé reste en place.")).toBe(
+    "Opale Atlas · Backup failed. The key is unchanged.",
+  )
+})
+
 it("translates completed scan logs without changing app names", () => {
   expect(en("Analyse ciblée · 0 résultat")).toBe("Targeted scan · 0 results")
   expect(en("Analyse approfondie · 1 résultat")).toBe("Deep scan · 1 result")

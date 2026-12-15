@@ -19,6 +19,7 @@ mod prior;
 mod references;
 mod registry;
 mod reports;
+mod residue;
 mod reviewed;
 mod scope;
 mod shared;
@@ -308,6 +309,8 @@ fn run_uninstaller(fresh: App) -> Res<Value> {
         trace::Snapshot::capture(Path::new(&exe)).map(|mut snapshot| {
             snapshot.capture_shortcuts(&fresh);
             snapshot.capture_machine(&fresh);
+            snapshot.user_tree = registry::tree::capture(&fresh);
+            snapshot.residues = residue::capture(&fresh);
             if native::logi::product(&fresh) {
                 snapshot.capture_options(Path::new(&exe));
             }
@@ -609,6 +612,7 @@ async fn scan(
                 }
             }
         }
+        residue::restrict(&mut out);
         if removed && !a.protected && a.shared.is_empty() && reviewed::unique(&a, &current) {
             if level == "deep" {
                 cleanup::temp_product_hint(&mut out, &a, &current);
@@ -618,8 +622,23 @@ async fn scan(
             reviewed::extend(&mut out, &a, proof, level != "standard");
             machine_key::offer(&mut out, &a, proof.and_then(|s| s.machine.as_ref()));
             if let Some(snapshot) = proof {
+                machine_key::data::offer(&mut out, &a, snapshot);
+                if level == "deep" {
+                    if let Some(alias) = &snapshot.user_alias {
+                        alias.offer(&mut out, &a, &current);
+                    }
+                }
+                if let Some(tree) = &snapshot.user_tree {
+                    tree.offer(&mut out, &a, &current);
+                }
                 shortcuts::offer(&mut out, &snapshot.shortcuts, &a, &current);
             }
+            residue::offer(
+                &mut out,
+                &a,
+                &current,
+                proof.and_then(|s| s.residues.as_ref()),
+            );
         }
         if removed {
             registry::protect_shared(&mut out, &current);
@@ -751,6 +770,8 @@ async fn vault() -> Res<Vec<VaultRow>> {
         .into_iter()
         .map(|item| VaultRow {
             restore_only: machine_key::is_machine(&item)
+                || machine_key::data::matches(&item)
+                || residue::verified(&item)
                 || item.category == shortcuts::CATEGORY
                 || scope::retained_folder(Path::new(&item.path)).is_some(),
             item,
@@ -835,7 +856,14 @@ fn held_notice(lang: Lang, chosen: &[&Item], selection: bool) -> String {
             "The selected registry keys will be renamed.",
         ));
     }
-    if has("Dossier") {
+    if has("Réglages")
+        || chosen
+            .iter()
+            .any(|it| it.note == "Préférences de l’application")
+        || chosen
+            .iter()
+            .any(|it| it.category == "Dossier" && !residue::verified(it))
+    {
         notes.push(lang.text(
             "Fermez les applications concernées. Leurs réglages peuvent être réinitialisés.",
             "Close the affected applications. Their settings may be reset.",
@@ -911,8 +939,14 @@ fn file_dialog(
         lang.text("éléments", "items")
     };
     let title = format!("Plume · {action} · {count} {unit}");
-    if chosen.iter().any(|i| machine_key::is_machine(i)) {
-        let detail = if restore {
+    let machine_data = chosen.iter().any(|i| machine_key::data::matches(i));
+    if machine_data || chosen.iter().any(|i| machine_key::is_machine(i)) {
+        let detail = if machine_data {
+            lang.text(
+                "Cette action concerne tous les comptes Windows.",
+                "This affects all Windows accounts.",
+            )
+        } else if restore {
             lang.text(
                 "Les réglages HKLM seront restaurés pour tous les comptes Windows.",
                 "HKLM settings will be restored for all Windows accounts.",
@@ -959,7 +993,13 @@ fn validate_selection(chosen: &[&Item]) -> Res<()> {
     let origin = SCAN_APP.lock().unwrap();
     let has_links = chosen.iter().any(|it| it.category == shortcuts::CATEGORY);
     let has_machine = chosen.iter().any(|it| machine_key::is_machine(it));
-    if (has_links || has_machine) && origin.as_ref().and_then(|s| s.receipt.as_ref()).is_none() {
+    let has_tree = chosen.iter().any(|it| registry::tree::is_tree(it));
+    let has_residues = chosen.iter().any(|it| residue::verified(it));
+    let has_data = chosen.iter().any(|it| machine_key::data::matches(it));
+    let has_alias = chosen.iter().any(|it| registry::alias::is_alias(it));
+    let requires_receipt =
+        has_links || has_machine || has_tree || has_residues || has_data || has_alias;
+    if requires_receipt && origin.as_ref().and_then(|s| s.receipt.as_ref()).is_none() {
         return Err("Analyse expirée. Actualisez les applications.".into());
     }
     if let Some(source) = origin.as_ref() {
@@ -974,7 +1014,7 @@ fn validate_selection(chosen: &[&Item]) -> Res<()> {
         registry::recheck_shared(chosen, &current)?;
         scope::recheck(chosen, &source.app, &current)?;
         prior::recheck(chosen, &source.app)?;
-        if has_links || has_machine {
+        if requires_receipt {
             let removed = REMOVED.lock().unwrap();
             let proof = removed
                 .get(&source.app.id)
@@ -986,6 +1026,18 @@ fn validate_selection(chosen: &[&Item]) -> Res<()> {
             }
             if has_machine {
                 machine_key::recheck(chosen, &source.app, proof.machine.as_ref())?;
+            }
+            for item in chosen.iter().filter(|it| machine_key::data::matches(it)) {
+                machine_key::data::recheck(item, &source.app, proof)?;
+            }
+            if has_tree {
+                registry::tree::recheck(chosen, &source.app, &current, proof.user_tree.as_ref())?;
+            }
+            if has_alias {
+                registry::alias::recheck(chosen, &source.app, &current, proof.user_alias.as_ref())?;
+            }
+            if has_residues {
+                residue::recheck(chosen, &source.app, &current, proof.residues.as_ref())?;
             }
         }
         if chosen.iter().any(|i| i.reviewed || i.system_bin) {
@@ -1102,7 +1154,13 @@ async fn change_files(
         return Err("Sélection périmée. Relancez la recherche.".into());
     }
     let any_keys = chosen.iter().any(|it| it.category == "Registre");
-    if bin && chosen.iter().any(|it| it.category == shortcuts::CATEGORY) {
+    if bin
+        && chosen.iter().any(|it| {
+            it.category == shortcuts::CATEGORY
+                || residue::verified(it)
+                || machine_key::data::matches(it)
+        })
+    {
         return Err("Élément non admissible ou modifié.".into());
     }
     if bin && any_keys {
@@ -1117,7 +1175,32 @@ async fn change_files(
     }
     let lang = Lang::current();
     // The UI can request different wording, never a different destination.
-    let (title, msg) = file_dialog(lang, &chosen, restore, bin, selection.unwrap_or(false));
+    let (title, mut msg) = file_dialog(lang, &chosen, restore, bin, selection.unwrap_or(false));
+    if !restore
+        && pool.iter().any(|folder| {
+            folder.movable
+                && !ids.contains(&folder.id)
+                && chosen.iter().any(|key| {
+                    key.name == folder.name
+                        && ((machine_key::data::matches(folder) && machine_key::is_machine(key))
+                            || (matches!(
+                                folder.note.as_str(),
+                                "Copie des préférences" | "Cache temporaire vérifié"
+                            ) && key.note == "Cache de l’application")
+                            || (folder.note == "Copie des préférences"
+                                && (key.note == "Préférences de l’application"
+                                    || (key.category == "Registre"
+                                        && key.path.starts_with("HKCU\\"))))
+                            || (folder.note == "Cache local vérifié"
+                                && key.note == "Réglages du cache"))
+                })
+        })
+    {
+        msg.push_str(lang.text(
+            "\n\nAprès ce retrait, Plume ne pourra plus vérifier certains dossiers non cochés.",
+            "\n\nAfter removal, Plume will no longer be able to verify some unchecked folders.",
+        ));
+    }
     #[cfg(test)]
     let confirmed = {
         assert!(std::env::var_os("PLUME_HIVE_CASE").is_some() && !bin && !reviewed);
@@ -1137,7 +1220,23 @@ async fn change_files(
     }
     // Fail closed on a denied machine operation before starting the rest of the batch.
     let mut chosen = chosen;
-    while let Some(index) = chosen.iter().position(|it| machine_key::is_machine(it)) {
+    // Machine data relies on the live product key. Move the folder first,
+    // and restore the key first, regardless of UI order.
+    while let Some(index) = chosen
+        .iter()
+        .position(|it| {
+            if restore {
+                machine_key::is_machine(it)
+            } else {
+                machine_key::data::matches(it)
+            }
+        })
+        .or_else(|| {
+            chosen
+                .iter()
+                .position(|it| machine_key::is_machine(it) || machine_key::data::matches(it))
+        })
+    {
         let key = chosen.remove(index);
         let result = if restore {
             cleanup::restore(key)
@@ -1193,6 +1292,15 @@ async fn change_files(
         }
     }
     // A cancelled or partial shell operation stops the rest of the selection.
+    if !restore {
+        // Move the dependent items before their corroborating settings.
+        chosen.sort_by_key(|item| match item.note.as_str() {
+            "Cache temporaire vérifié" | "Copie des préférences" => 0,
+            _ if registry::alias::is_alias(item) => 1,
+            "Réglages du cache" => 3,
+            _ => 2,
+        });
+    }
     let proceed = !report.interrupted();
     for it in chosen.into_iter().filter(|it| proceed && !it.system_bin) {
         match if bin {

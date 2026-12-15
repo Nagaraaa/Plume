@@ -32,6 +32,7 @@ fn outcome(status: Res<u32>) -> ChangeResult {
 }
 
 struct Request {
+    folder_hash: Option<String>,
     owner: u32,
     handle: usize,
     id: String,
@@ -46,6 +47,7 @@ impl Request {
         saved_name(&it.id).ok_or(CHANGED)?;
         Leaf::from_item(it).ok_or(CHANGED)?;
         Ok(Self {
+            folder_hash: None,
             owner: std::process::id(),
             handle: key.raw_handle() as usize,
             id: it.id.clone(),
@@ -58,14 +60,18 @@ impl Request {
 
     fn encode(&self) -> String {
         format!(
-            "{} {} {} {} {} {} {}",
+            "{} {} {} {} {} {} {}{}",
             self.owner,
             self.handle,
             self.id,
             self.modified,
             self.digest,
             if self.restore { "undo" } else { "hold" },
-            self.lang.text("fr", "en")
+            self.lang.text("fr", "en"),
+            self.folder_hash
+                .as_ref()
+                .map(|h| format!(" data {h}"))
+                .unwrap_or_default()
         )
     }
 
@@ -86,10 +92,19 @@ impl Request {
     }
 
     fn parse(args: &[String]) -> Option<Self> {
-        let [pid, handle, id, time, digest, mode, language] = args else {
+        let (fields, folder_hash) = match args {
+            [fields @ .., tag, hash]
+                if fields.len() == 7 && tag == "data" && super::data::valid_hash(hash) =>
+            {
+                (fields, Some(hash.clone()))
+            }
+            _ => (args, None),
+        };
+        let [pid, handle, id, time, digest, mode, language] = fields else {
             return None;
         };
         let req = Self {
+            folder_hash,
             owner: pid.parse().ok()?,
             handle: handle.parse().ok()?,
             id: id.clone(),
@@ -261,7 +276,8 @@ fn worker(req: Request, confirm: impl FnOnce(Lang, &str, bool) -> Option<bool>) 
         date: String::new(),
     };
     let verify = || -> Res<()> {
-        let (_, live) = checked(&item, req.restore, true)?;
+        let is_key = req.folder_hash.is_none();
+        let (_, live) = checked(&item, req.restore && is_key, is_key)?;
         if !alive(&owner)
             || name(live.raw_handle()).as_ref() != Some(&expected)
             || name(source.raw_handle()).as_ref() != Some(&expected)
@@ -271,12 +287,19 @@ fn worker(req: Request, confirm: impl FnOnce(Lang, &str, bool) -> Option<bool>) 
         Ok(())
     };
     verify()?;
-    // The operator must explicitly approve the actual machine key in this
+    // The operator must explicitly approve the actual machine resource in this
     // process too. The request itself cannot authorize a privileged rename.
-    if !confirm(req.lang, &item.path, req.restore).ok_or(DENIED)? {
+    let path = match &req.folder_hash {
+        Some(hash) => super::data::prompt_path(&item, hash, req.restore)?,
+        None => item.path.clone(),
+    };
+    if !confirm(req.lang, &path, req.restore).ok_or(DENIED)? {
         return Err(ChangeError::Cancelled);
     }
     verify()?;
+    if let Some(hash) = &req.folder_hash {
+        return super::data::rename(&item, hash, req.restore).map_err(Into::into);
+    }
     rename(&item, req.restore).map_err(Into::into)
 }
 
@@ -308,11 +331,30 @@ pub(crate) fn dispatch() {
     let code = match run() {
         Some(Ok(())) => 0,
         Some(Err(ChangeError::Cancelled)) => CANCELLED as i32,
-        Some(Err(ChangeError::Failed(e))) if e == CHANGED => 2,
+        Some(Err(ChangeError::Failed(e))) if e == CHANGED || e == super::data::CHANGED => 2,
         Some(Err(ChangeError::Failed(e))) if e == super::OCCUPIED => 3,
         _ => 1,
     };
     std::process::exit(code)
+}
+
+pub(super) fn folder(key: &Item, restore: bool, hash: &str) -> ChangeResult {
+    let (_, source) = checked(key, false, false)?;
+    let mut req = Request::for_key(key, &source, restore)?;
+    req.folder_hash = Some(hash.to_owned());
+    #[cfg(test)]
+    {
+        let _ = req.encode();
+        Err(super::data::DENIED.into())
+    }
+    #[cfg(not(test))]
+    match crate::native::machine_permission(&req.encode()) {
+        Ok(0) => Ok(()),
+        Ok(CANCELLED) => Err(ChangeError::Cancelled),
+        Ok(2) => Err(super::data::CHANGED.into()),
+        Ok(3) => Err(super::OCCUPIED.into()),
+        _ => Err(super::data::DENIED.into()),
+    }
 }
 
 pub(super) fn request(item: &Item, restore: bool) -> ChangeResult {
@@ -405,6 +447,7 @@ mod tests {
     #[test]
     fn permission_accepts_only_canonical_requests() {
         let req = Request {
+            folder_hash: None,
             owner: 123,
             handle: 128,
             id: "123456789012345-123".into(),
@@ -454,6 +497,16 @@ mod tests {
             let mut bad = args.clone();
             bad[index] = replacement.into();
             assert!(Request::parse(&bad).is_none());
+        }
+        let mut data = args.clone();
+        data.extend(["data".into(), "ab".repeat(32)]);
+        assert_eq!(
+            Request::parse(&data).unwrap().folder_hash,
+            Some("ab".repeat(32))
+        );
+        for bad in ["..", r"C:\ProgramData\Fake", "abcd", &"FF".repeat(32)] {
+            *data.last_mut().unwrap() = bad.into();
+            assert!(Request::parse(&data).is_none());
         }
         let mut extra = args;
         extra.push("extra".into());

@@ -18,6 +18,10 @@ pub struct Snapshot {
     existing: HashSet<String>,
     pub(crate) shortcuts: Vec<crate::shortcuts::Proof>,
     pub(crate) machine: Option<crate::machine_key::Proof>,
+    pub(crate) machine_data: Option<crate::machine_key::data::Proof>,
+    pub(crate) user_tree: Option<crate::registry::tree::Proof>,
+    pub(crate) user_alias: Option<crate::registry::alias::Proof>,
+    pub(crate) residues: Option<crate::residue::Proof>,
     pub(crate) companions: Option<[String; 3]>,
 }
 fn candidate(root: &Path, path: &Path) -> Option<String> {
@@ -100,13 +104,22 @@ impl Snapshot {
             companions: None,
             shortcuts: vec![],
             machine: None,
+            machine_data: None,
+            user_tree: None,
+            user_alias: None,
+            residues: None,
         })
     }
     pub(crate) fn capture_machine(&mut self, app: &crate::inventory::App) {
         self.machine = crate::machine_key::capture(app);
+        self.machine_data = self
+            .machine
+            .as_ref()
+            .and_then(|p| crate::machine_key::data::capture(p, app));
     }
     pub(crate) fn capture_shortcuts(&mut self, app: &crate::inventory::App) {
         self.shortcuts = crate::shortcuts::capture(app);
+        self.user_alias = crate::registry::alias::capture(app);
     }
     pub(crate) fn capture_options(&mut self, exe: &Path) {
         if let Some(dir) = exe.parent() {

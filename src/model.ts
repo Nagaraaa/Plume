@@ -367,9 +367,10 @@ export function exclusionPath(raw: string) {
   return value
 }
 export function overlapsExclusion(path: string, ignored: string[]) {
-  const key = path.toLowerCase()
+  const normalize = (value: string) => value.replaceAll("/", "\\").replace(/\\+$/, "").toLowerCase()
+  const key = normalize(path)
   return ignored.some((x) => {
-    const other = x.toLowerCase()
+    const other = normalize(x)
     return key === other || key.startsWith(other + "\\") || other.startsWith(key + "\\")
   })
 }

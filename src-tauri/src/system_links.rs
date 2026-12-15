@@ -419,7 +419,10 @@ fn tasks(root: &Path, target: &ReferenceTarget, counts: &mut Counts) {
 // its own apartment. COM objects and paths stay there, only counters cross back.
 const MAX_FOLDERS: usize = 384;
 const MAX_ACTIONS: usize = 4096;
-const RPC_BUDGET: Duration = Duration::from_millis(1500);
+// A busy scheduler can take more than one RPC timeout to enumerate the
+// entire machine. Bound both a stalled call and the total time spent here.
+const RPC_IDLE: Duration = Duration::from_millis(1500);
+const RPC_MAX: Duration = Duration::from_secs(4);
 static SCHEDULER_BUSY: AtomicBool = AtomicBool::new(false);
 
 #[derive(Default, Debug, Clone, Copy)]
@@ -583,20 +586,47 @@ impl Probe {
     }
 }
 
+struct RpcBudget {
+    until: Instant,
+    hard_limit: Instant,
+    progress: usize,
+}
+
+impl RpcBudget {
+    fn new(start: Instant) -> Self {
+        Self {
+            until: start + RPC_IDLE,
+            hard_limit: start + RPC_MAX,
+            progress: 0,
+        }
+    }
+
+    fn observe(&mut self, update: &Coverage, now: Instant) {
+        let progress = update.folders + update.seen;
+        if progress > self.progress && now < self.until {
+            self.progress = progress;
+            self.until = (now + RPC_IDLE).min(self.hard_limit);
+        }
+    }
+}
+
 fn collect_updates(
     rx: mpsc::Receiver<Coverage>,
-    deadline: Instant,
+    mut budget: RpcBudget,
     stop: &AtomicBool,
 ) -> Option<Coverage> {
     let mut last = None;
     loop {
-        let remaining = deadline.saturating_duration_since(Instant::now());
+        let remaining = budget.until.saturating_duration_since(Instant::now());
         if remaining.is_zero() || crate::cancelled() {
             stop.store(true, Ordering::Release);
             return rx.try_iter().last().or(last);
         }
         match rx.recv_timeout(remaining.min(Duration::from_millis(15))) {
-            Ok(update) => last = Some(update),
+            Ok(update) => {
+                budget.observe(&update, Instant::now());
+                last = Some(update);
+            }
             Err(mpsc::RecvTimeoutError::Disconnected) => return last,
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
@@ -608,7 +638,7 @@ fn scheduler(target: &ReferenceTarget) -> Option<Coverage> {
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
         .ok()?;
     let slot = Slot;
-    let deadline = Instant::now() + RPC_BUDGET;
+    let budget = RpcBudget::new(Instant::now());
     let stop = Arc::new(AtomicBool::new(false));
     let (updates, rx) = mpsc::channel();
     let mut probe = Probe {
@@ -616,7 +646,7 @@ fn scheduler(target: &ReferenceTarget) -> Option<Coverage> {
             ReferenceTarget::Directory(dir) => ReferenceTarget::Directory(dir.clone()),
             ReferenceTarget::Exact(exe) => ReferenceTarget::Exact(exe.clone()),
         },
-        deadline,
+        deadline: budget.hard_limit,
         stop: Arc::clone(&stop),
         updates,
         counts: Coverage::default(),
@@ -631,7 +661,7 @@ fn scheduler(target: &ReferenceTarget) -> Option<Coverage> {
             }
         })
         .ok()?;
-    collect_updates(rx, deadline, &stop)
+    collect_updates(rx, budget, &stop)
 }
 
 fn scheduled_tasks(target: &ReferenceTarget, counts: &mut Counts) -> Option<Coverage> {
@@ -821,7 +851,9 @@ mod tests {
             ..Coverage::default()
         })
         .unwrap();
-        let stats = collect_updates(rx, Instant::now(), &stop).unwrap();
+        let mut budget = RpcBudget::new(Instant::now());
+        budget.until = Instant::now();
+        let stats = collect_updates(rx, budget, &stop).unwrap();
         assert!(stop.load(Ordering::Acquire) && stats.partial);
         assert_eq!((stats.seen, stats.hits), (12, 2));
         assert!(tx.send(Coverage::default()).is_err());
@@ -843,9 +875,63 @@ mod tests {
         })
         .unwrap();
         drop(tx);
-        let stats = collect_updates(rx, Instant::now() + RPC_BUDGET, &stop).unwrap();
+        let stats = collect_updates(rx, RpcBudget::new(Instant::now()), &stop).unwrap();
         assert!(!stats.partial);
         assert_eq!(stats.hits, 2);
+    }
+
+    #[test]
+    fn slow_task_enumeration_renews_only_while_progressing_and_never_past_the_cap() {
+        let start = Instant::now();
+        let mut budget = RpcBudget::new(start);
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut report = Coverage {
+            seen: 102,
+            partial: true,
+            ..Coverage::default()
+        };
+        assert_eq!(budget.until, at(1500));
+        budget.observe(&report, at(1400));
+        assert!(budget.until > at(1501));
+        budget.observe(&report, at(2200));
+        assert_eq!(budget.until, at(2900));
+        report.seen += 1;
+        budget.observe(&report, at(2800));
+        assert_eq!(budget.until, at(4000));
+        report.folders += 1;
+        budget.observe(&report, at(3900));
+        assert_eq!(budget.until, at(4000));
+    }
+
+    #[test]
+    fn a_stalled_scheduler_cannot_reopen_an_expired_scan() {
+        let start = Instant::now();
+        let mut budget = RpcBudget::new(start);
+        let expired = budget.until;
+        budget.observe(
+            &Coverage {
+                folders: 1,
+                ..Coverage::default()
+            },
+            expired,
+        );
+        assert_eq!(budget.until, expired);
+    }
+
+    #[test]
+    fn an_unreadable_task_still_produces_a_partial_result() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(Coverage {
+            seen: 119,
+            partial: true,
+            ..Coverage::default()
+        })
+        .unwrap();
+        drop(tx);
+        let stats =
+            collect_updates(rx, RpcBudget::new(Instant::now()), &AtomicBool::new(false)).unwrap();
+        assert!(stats.partial);
+        assert_eq!(stats.seen, 119);
     }
 
     #[test]

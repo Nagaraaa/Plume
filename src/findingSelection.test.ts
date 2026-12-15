@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { availableItems, canRecycle, directGroups, findingSelection } from "./findingSelection"
+import { afterRemoval, availableItems, canRecycle, directGroups, findingSelection } from "./findingSelection"
 import type { Finding } from "./model"
 import { keptLabel, lockedReason } from "./findingReason"
 import { locales } from "./i18n"
@@ -28,6 +28,198 @@ const machine = row("machine", { reviewed: true, systemBin: true })
 const mixedScan = [files[0], profile, files[1], machine, files[2]]
 
 describe("scan result selection", () => {
+  const product = "Cobalt Atlas"
+  const hash = "b".repeat(64)
+  const low = row("low", {
+    name: product,
+    path: "C:\\Users\\LabUser\\AppData\\LocalLow\\" + product,
+    note: "Cache local vérifié",
+    digest: "profile-v1:" + hash,
+  })
+  const data = row("data", {
+    name: product,
+    path: "C:\\ProgramData\\" + product,
+    note: "Dossier de l’application · autorisation Windows",
+    digest: "machine-data-v1:" + hash + ":" + "c".repeat(64) + ":Iris Soft",
+    modified: 123,
+  })
+
+  it("requires individual selection for verified LocalLow and machine data, never recycling", () => {
+    const folders = [low, data]
+    const rows = [files[0], ...folders, files[1]]
+    const eligible = availableItems(rows, [], false)
+    const selection = findingSelection(eligible, rows, [])
+    expect(directGroups(folders, [], product, folders.map((f) => f.id))).toEqual({
+      regular: [], individual: folders, locked: [],
+    })
+    expect(selection.individual).toEqual(folders)
+    expect(selection.toggleVisible()).toEqual(["A", "B"])
+    expect(findingSelection(eligible, rows, ["A"]).toggleRow("B", "A")).toEqual(["A", "B"])
+    for (const f of folders) {
+      expect(selection.toggleRow(f.id, "A")).toEqual([])
+      expect(selection.toggleRow(f.id)).toEqual([f.id])
+      expect(canRecycle([files[0], f])).toBe(false)
+      expect(availableItems([f], [f.path], false)).toEqual([])
+      expect(availableItems([f], [], false, true)).toEqual([])
+      const saved = { ...f, movable: false, restoreOnly: true }
+      expect(availableItems([saved], [], true)).toEqual([saved])
+    }
+  })
+
+  it("only locks the folder whose settings were actually removed", () => {
+    const user = row("user", { category: "Registre", path: "HKCU\\Software\\Iris Soft\\" + product,
+      name: product, note: "Réglages du cache" })
+    const machine = row("pc", { category: "Registre", path: "HKLM\\Software\\Iris Soft\\" + product,
+      name: product, note: "Clé de l’application vérifiée", digest: hash })
+    const rows = [low, data, user, machine]
+    expect(directGroups(rows, [], product).individual).toEqual(rows)
+    expect(afterRemoval(rows, new Set())).toEqual(rows)
+    for (const [key, folder, other] of [[user, low, data], [machine, data, low]]) {
+      const left = afterRemoval(rows, new Set([key.id]))
+      const group = directGroups(left, [], product)
+      expect(group.locked.map((r) => r.id)).toEqual([folder.id])
+      expect(group.individual).toContain(other)
+      expect(lockedReason(group.locked[0], {ignored:[]}, locales.fr)).toContain("retiré")
+    }
+  })
+
+  it("keeps corroborated caches and an obsolete path out of bulk removal", () => {
+    const copy = { ...low, id:"copy", note:"Copie des préférences" }
+    const temp = { ...low, id:"temp", note:"Cache temporaire vérifié",
+      path: low.path.replace("\\LocalLow\\", "\\Local\\Temp\\") }
+    const ref = row("alias", {name: "Reference42", category: "Registre",
+      path:"HKCU\\Software\\Iris Soft\\Reference42", note:"Ancien chemin d’installation",
+      digest:"hkcu-alias-v1:" + hash + ":" + hash})
+    const extra = [copy,temp,ref]
+    for (const [note, locked] of [
+      ["Cache de l’application", ["copy", "temp"]],
+      ["Préférences de l’application", ["copy"]],
+    ] as const) {
+      const source = { ...low, id: "source", note }
+      const left = afterRemoval([...extra, source], new Set([source.id]))
+      const group = directGroups(left, [], product)
+      expect(group.locked.map((item) => item.id)).toEqual(locked)
+      expect(lockedReason(group.locked[0], {ignored:[]}, locales.fr)).toContain("vérifier")
+    }
+    const rows = [files[0],...extra,files[1]]
+    const available = availableItems(rows,[],false)
+    expect(directGroups(extra,[],product)).toEqual({regular:[],individual:extra,locked:[]})
+    expect(findingSelection(available,rows,[]).toggleVisible()).toEqual(["A","B"])
+    expect(findingSelection(available,rows,["A"]).toggleRow("B","A")).toEqual(["A","B"])
+    expect(availableItems(extra,[],false,true)).toEqual([])
+    expect(availableItems(extra.map(x=>({...x,restoreOnly:true})),[],true)).toHaveLength(3)
+    for (const f of extra) {
+      expect(canRecycle([f])).toBe(false)
+      expect(availableItems([{...f,digest:""}],[],false)).toEqual([])
+    }
+    for (const f of [{...copy,path:temp.path},{...temp,path:copy.path},
+      {...ref,digest:"hkcu-alias-v1:"+hash},{...ref,path:ref.path.replace("HKCU","HKLM")},
+      {...ref,path:ref.path+"\\Other"},{...ref,name:"Shared"}]) {
+      expect(availableItems([f],[],false)).toEqual([])
+    }
+  })
+
+  it("rejects mismatched or incomplete cache and machine folder proof", () => {
+    const denied = [
+      ...[low, data].flatMap((f) => [
+        { ...f, movable: false }, { ...f, restoreOnly: true }, { ...f, partial: true },
+        { ...f, reviewed: true }, { ...f, systemBin: true }, { ...f, digest: "" },
+        { ...f, note: "Cache de l’application" }, { ...f, name: "Beta" },
+        { ...f, category: "Emplacement" }, { ...f, path: f.path + "\\Beta" },
+      ]),
+      { ...low, path: low.path.replace("LocalLow", "Local") },
+      { ...low, path: low.path.replace("LabUser", "..") },
+      { ...low, digest: data.digest },
+      { ...data, digest: low.digest },
+      { ...data, modified: 0 },
+      { ...data, path: data.path.replace("ProgramData", "Program Files") },
+      { ...data, path: data.path.replace("ProgramData", "ProgramData\\Iris Soft") },
+      ...[hash, hash + ":bad:Iris Soft", hash + ":" + hash + ":", hash + ":" + hash + ":A:B",
+        hash + ":" + hash.toUpperCase() + ":Iris Soft", hash + ":" + hash + ":..\\Beta",
+      ].map((fields) => ({ ...data, digest: "machine-data-v1:" + fields })),
+    ]
+    expect(availableItems(denied, [], false)).toEqual([])
+    expect(directGroups(denied, [], product).locked).toEqual(denied)
+  })
+
+  it("only allows the verified 7-Zip root, individually, never its parent or its children", () => {
+    const root = row("zip", {
+      name: "7-Zip", category: "Registre", path: "HKCU\\Software\\7-Zip",
+      digest: "hkcu-tree-v1:" + "b".repeat(64), bytes: 0,
+    })
+    const denied = [
+      { ...root, name: "FM", path: root.path + "\\FM" },
+      { ...root, name: "Software", path: "HKCU\\Software" },
+      { ...root, path: "HKLM\\Software\\7-Zip" },
+      { ...root, name: "7-Zip Beta" },
+      { ...root, digest: "" },
+      { ...root, digest: "hkcu-tree-v1:invalid" },
+    ]
+    expect(directGroups([root, ...denied], [], "7-Zip 26.06 (x64)")).toEqual({
+      regular: [], individual: [root], locked: denied,
+    })
+    expect(findingSelection([root], [root], []).toggleVisible()).toEqual([])
+  })
+
+  it("keeps settings and verified installation folders out of select all and shift ranges", () => {
+    const digest = "profile-v1:" + "a".repeat(64)
+    const profile = "C:\\Local\\SumatraPDF\\"
+    const cache = row("cache", { name: "sumatrapdfcache", path: profile + "sumatrapdfcache",
+      note: "Cache de miniatures", digest })
+    const settings = row("prefs", { name: "SumatraPDF-settings.txt",
+      path: profile + "SumatraPDF-settings.txt", category: "Réglages",
+      note: "Préférences de l’application", digest })
+    const folder = row("SumatraPDF", { path: "C:\\Local\\Programs\\SumatraPDF", digest, note: "Dossier d’installation vérifié" })
+    const rows = [settings, cache, folder]
+    const selection = findingSelection(rows, rows, [])
+    expect(selection.toggleVisible()).toEqual([cache.id])
+    expect(selection.toggleRow(settings.id, cache.id)).toEqual([])
+    expect(selection.toggleRow(folder.id)).toEqual([folder.id])
+    expect(directGroups(rows, [], "SumatraPDF")).toEqual({
+      regular: [cache], individual: [settings, folder], locked: [],
+    })
+    for (const f of rows) {
+      expect(canRecycle([f])).toBe(false)
+      expect(availableItems([f], [], true)).toEqual([f])
+      expect(availableItems([f], [f.path], false)).toEqual([])
+      expect(availableItems([{ ...f, digest: "profile-v1:bad" }], [], false)).toEqual([])
+      expect(availableItems([{ ...f, partial: true }], [], false)).toEqual([])
+    }
+    expect(availableItems([{ ...settings, digest: "" }], [], false)).toEqual([])
+    expect(directGroups(rows, [profile], "SumatraPDF").regular).toEqual([])
+  })
+
+  it("only accepts explicit choices for verified user subtrees, in either results view", () => {
+    const tree = row("tree", {
+      name: "Opale Atlas",
+      path: "HKCU\\Software\\Opale Lab\\Opale Atlas",
+      category: "Registre",
+      digest: "hkcu-tree-v1:" + "a".repeat(64),
+      bytes: 0,
+    })
+    const rows = [files[0], tree]
+    const visible = availableItems(rows, [], false)
+    expect(directGroups([tree], [], tree.name).individual).toEqual([tree])
+    expect(directGroups([tree], [], tree.name).regular).toEqual([])
+    const selection = findingSelection(visible, visible, [])
+    expect(selection.toggleVisible()).toEqual(["A"])
+    expect(selection.toggleRow(tree.id, "A")).toEqual([])
+    expect(selection.toggleRow(tree.id)).toEqual([tree.id])
+    expect(canRecycle([tree])).toBe(false)
+    expect(availableItems([tree], [], true)).toEqual([tree])
+    expect(availableItems([tree], [], false, true)).toEqual([])
+    for (const change of [
+      { path: "HKCU\\Software\\Opale Lab" },
+      { path: tree.path + " Beta" },
+      { digest: "hkcu-tree-v1:invalid" },
+      { movable: false },
+      { reviewed: true },
+      { partial: true },
+    ]) {
+      expect(availableItems([{ ...tree, ...change }], [], false)).toEqual([])
+    }
+  })
+
   it("only selects actionable rows present in the current scan", () => {
     const rows = [
       ...items,
@@ -373,6 +565,18 @@ describe("read-only rows", () => {
 })
 
 describe("one confirmed uninstall", () => {
+  it("only groups the verified local cache and protects settings and personal data", () => {
+    const digest = "profile-v1:" + "f".repeat(64)
+    const cache = row("Aster Reader", { digest, note: "Cache de l’application" })
+    const prefs = { ...cache, id: "prefs", note: "Préférences de l’application" }
+    const mixed = { ...cache, id: "other", movable: false, note: "Données personnelles possibles" }
+    expect(directGroups([cache, prefs, mixed], [], "Aster Reader", [cache.id])).toEqual({
+      regular: [cache], individual: [prefs], locked: [mixed],
+    })
+    const available = availableItems([cache, prefs, mixed], [], false)
+    expect(findingSelection(available, available, []).toggleVisible()).toEqual([cache.id])
+  })
+
   const name = "Aster Reader"
   const local = row(name)
   const key = row("key", { category: "Registre", path: "HKCU\\Software\\Pollen Labs\\" + name })

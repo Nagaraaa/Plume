@@ -1,6 +1,7 @@
 // Offline replay of two scans and reversible batch operations from the Aster lab.
 // node qa/removal-flow.cjs before <journey.json> qa/output/kept-items/before
 // node qa/removal-flow.cjs after <journey.json> dist
+// Set PLUME_QA_COVERAGE=1 to include the incomplete-source scenarios.
 const assert = require("node:assert/strict")
 const fs = require("node:fs")
 const path = require("node:path")
@@ -18,10 +19,11 @@ const root = path.resolve(
   bundle || (before ? "qa/output/kept-items/before" : "dist"),
 )
 const compact = process.env.PLUME_QA_COMPACT === "1"
+const coverage = !before && process.env.PLUME_QA_COVERAGE === "1"
 const viewport = compact ? { width: 930, height: 620 } : { width: 1320, height: 910 }
 const out = path.join(
   __dirname,
-  "output/kept-items/flow",
+  coverage ? "output/coverage" : "output/kept-items/flow",
   side + (compact ? "-compact" : "-results"),
 )
 const sha = (data) => crypto.createHash("sha256").update(data).digest("hex")
@@ -138,6 +140,10 @@ function simulate({ fixture, windows, scenario, english, detailed, single }) {
           qa.scans.push(opt.mode)
           active = opt.mode === "deep" ? group : groupStandard
           const scan = structuredClone(active.scan)
+          if (scenario.includes("partial-")) {
+            scan.incomplete = ["Tâches planifiées"]
+            if (scenario.includes("nohits-")) scan.hits = []
+          }
           if (scenario === "empty") return { hits: [], localFolders: [], incomplete: [] }
           if (scenario === "denied") scan.hits.push(windows)
           // Keep the two genuine eligible hits. Limit only the read-only rows
@@ -433,9 +439,24 @@ async function replay(browser, scenario) {
       await page.waitForFunction((mode) => window.__qa.scans.includes(mode), mode)
       await shot("04-progress")
     }
-    await (detailed ? page.locator(".findingResults") : direct).waitFor()
+    const partial = scenario.includes("partial-")
+    const noHits = scenario.includes("nohits-")
+    await (detailed ? page.locator(noHits ? ".empty" : ".findingResults") : direct).waitFor()
     await page.locator(".overlay").waitFor({ state: "hidden" })
     assert.deepEqual((await verify()).scans, [mode])
+    if (partial) {
+      const notice = page.getByText(english ? /all scheduled tasks/ : /toutes les tâches planifiées/)
+      await notice.waitFor()
+      assert.equal(await notice.count(), 1)
+      assert.equal(await page.getByText(/Aucun résidu trouvé|No leftovers found/).count(), 0)
+      assert.equal(await page.getByText(/^(Analyse partielle|Partial scan)$/).count(), 0)
+      if (!detailed && !noHits) assert.deepEqual(await selected(), [false, false])
+      await shot("coverage")
+      await verify()
+      report.cases.push({ scenario, shots, steps, scans: [mode] })
+      console.log(scenario, "incomplete source visible")
+      return
+    }
     let label = "",
       headline = ""
     if (counts) {
@@ -598,6 +619,11 @@ async function replay(browser, scenario) {
       "en-detailed-" + name,
     ])
     if (!before) scenarios.push("empty", "denied", "cancel", "legacy")
+    if (coverage) {
+      for (const prefix of ["", "en-", "detailed-", "en-detailed-"]) {
+        scenarios.push(prefix + "partial-advanced", prefix + "partial-nohits-advanced")
+      }
+    }
     for (const scenario of scenarios) await replay(browser, scenario)
     fs.writeFileSync(path.join(out, "report.json"), JSON.stringify(report, null, 2) + "\n")
   } finally {

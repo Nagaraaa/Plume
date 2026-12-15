@@ -140,7 +140,22 @@ pub(crate) fn confirm_key(
     path: &str,
     restore: bool,
 ) -> Option<bool> {
-    let (title, warning, action) = key_prompt(lang, restore);
+    let (title, warning, action) = if path.starts_with(r"HKLM\") {
+        key_prompt(lang, restore)
+    } else if restore {
+        (
+            lang.text("Restaurer ce dossier ?", "Restore this folder?"),
+            lang.text(
+                "Ce dossier sera rétabli pour tous les comptes Windows.",
+                "This folder will be restored for all Windows accounts.",
+            ),
+            lang.text("Restaurer", "Restore"),
+        )
+    } else {
+        (lang.text("Retirer ce dossier ?", "Remove this folder?"),
+        lang.text("Ce dossier concerne tous les comptes Windows. Vous pourrez le restaurer dans Plume.", "This folder affects all Windows accounts. You can restore it in Plume."),
+        lang.text("Retirer", "Remove"))
+    };
     let colors = if high_contrast() {
         Palette::system()
     } else {

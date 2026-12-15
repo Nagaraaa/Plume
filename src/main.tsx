@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState, useMemo, ReactNode } from "react"
 import { createRoot } from "react-dom/client"
+import { afterRemoval } from "./findingSelection"
 import { I18n, locales, useI18n, type Translator } from "./i18n"
 import { invoke } from "@tauri-apps/api/core"
 import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window"
@@ -1105,7 +1106,7 @@ function Workspace({
         else
           setScan((old) => old && {
             ...old,
-            hits: old.hits.filter((x) => !result.done.includes(x.id)),
+            hits: afterRemoval(old.hits, completed),
             denied: [...new Set([...(old.denied || []), ...(result.denied || [])])].filter(
               (id) => !result.done.includes(id),
             ),

@@ -58,7 +58,7 @@ fn shadow(path: &Path, hashes: &[String; 3]) -> bool {
     }) && companion_hashes(path).as_ref() == Some(hashes)
 }
 
-fn known_folder(id: u32) -> Option<PathBuf> {
+pub(crate) fn known_folder(id: u32) -> Option<PathBuf> {
     use windows_sys::Win32::UI::Shell::{SHGetFolderPathW, SHGFP_TYPE_CURRENT};
     let mut buf = [0u16; 260];
     // SAFETY: this retrieves an existing local folder without CSIDL_FLAG_CREATE.

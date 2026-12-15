@@ -28,6 +28,7 @@ pub(super) struct Snapshot {
     pub(super) publisher: String,
     pub(super) product: String,
     pub(super) version: String,
+    pub(super) data_dir: Option<String>,
 }
 
 /// The caller must open each segment separately with REG_OPTION_OPEN_LINK.
@@ -98,19 +99,8 @@ fn modified(info: &RegKeyMetadata) -> u64 {
         | u64::from(info.last_write_time.dwLowDateTime)
 }
 
-fn identity(snapshot: &mut Snapshot, name: &[u16], kind: u32, bytes: &[u8]) -> Option<()> {
-    let name = String::from_utf16(name).ok()?;
-    if name.contains('\0') {
-        return None;
-    }
-    let (expected, field) = match name.to_ascii_lowercase().as_str() {
-        "installlocation" => ("InstallLocation", &mut snapshot.install_dir),
-        "publisher" => ("Publisher", &mut snapshot.publisher),
-        "productname" => ("ProductName", &mut snapshot.product),
-        "displayversion" => ("DisplayVersion", &mut snapshot.version),
-        _ => return Some(()),
-    };
-    if name != expected || kind != REG_SZ || bytes.len() > 65536 {
+fn exact_text(kind: u32, bytes: &[u8]) -> Option<String> {
+    if kind != REG_SZ || bytes.len() > 65536 {
         return None;
     }
     // No implicit expansion, trimming, lossy conversion, or embedded terminator.
@@ -120,7 +110,55 @@ fn identity(snapshot: &mut Snapshot, name: &[u16], kind: u32, bytes: &[u8]) -> O
         return None;
     }
     let wide: Vec<_> = units.iter().copied().map(u16::from_le_bytes).collect();
-    *field = String::from_utf16(&wide).ok()?;
+    String::from_utf16(&wide).ok()
+}
+
+// A sibling is only a veto. Read its one optional path, never its other data.
+// Oversized, inaccessible or non-literal declarations are ambiguous.
+pub(super) fn data_claim(key: &RegKey) -> Option<Option<String>> {
+    let mut buffer = [0u8; 4096];
+    let mut size = buffer.len() as u32;
+    let mut kind = 0;
+    // SAFETY: size describes the bounded writable buffer in bytes.
+    let status = unsafe {
+        RegQueryValueExW(
+            key.raw_handle(),
+            windows_sys::w!("DataDir"),
+            ptr::null(),
+            &mut kind,
+            buffer.as_mut_ptr(),
+            &mut size,
+        )
+    };
+    match status {
+        ERROR_FILE_NOT_FOUND => Some(None),
+        0 => Some(Some(exact_text(kind, buffer.get(..size as usize)?)?)),
+        _ => None,
+    }
+}
+
+fn identity(snapshot: &mut Snapshot, name: &[u16], kind: u32, bytes: &[u8]) -> Option<()> {
+    let name = String::from_utf16(name).ok()?;
+    if name.contains('\0') {
+        return None;
+    }
+    // Optional evidence only. A different type, spelling or truncated value
+    // cannot authorize a directory and does not change legacy key eligibility.
+    if name == "DataDir" {
+        snapshot.data_dir = exact_text(kind, bytes);
+        return Some(());
+    }
+    let (expected, field) = match name.to_ascii_lowercase().as_str() {
+        "installlocation" => ("InstallLocation", &mut snapshot.install_dir),
+        "publisher" => ("Publisher", &mut snapshot.publisher),
+        "productname" => ("ProductName", &mut snapshot.product),
+        "displayversion" => ("DisplayVersion", &mut snapshot.version),
+        _ => return Some(()),
+    };
+    if name != expected {
+        return None;
+    }
+    *field = exact_text(kind, bytes)?;
     Some(())
 }
 
@@ -230,4 +268,32 @@ pub(super) fn read(key: &RegKey) -> Option<Snapshot> {
         write!(&mut snapshot.digest, "{byte:02x}").ok()?;
     }
     Some(snapshot)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::System::Registry::REG_EXPAND_SZ;
+
+    #[test]
+    fn only_exact_terminated_data_dir_is_machine_evidence() {
+        fn utf16(text: &str) -> Vec<u8> {
+            text.encode_utf16().flat_map(u16::to_le_bytes).collect()
+        }
+        let path = r"C:\ProgramData\Cobalt Atlas";
+        let bytes = utf16(&format!("{path}\0"));
+        let parse = |name: &str, kind: u32, data: &[u8]| {
+            let mut state = Snapshot::default();
+            let name: Vec<_> = name.encode_utf16().collect();
+            identity(&mut state, &name, kind, data).unwrap();
+            state.data_dir
+        };
+        assert_eq!(parse("DataDir", REG_SZ, &bytes).as_deref(), Some(path));
+        assert!(parse("datadir", REG_SZ, &bytes).is_none());
+        assert!(parse("DataDir", REG_EXPAND_SZ, &bytes).is_none());
+        assert!(parse("DataDir", REG_SZ, &utf16(path)).is_none());
+        assert!(parse("DataDir", REG_SZ, &utf16("A\0B\0")).is_none());
+        assert!(parse("DataDir", REG_SZ, &[1, 0, 0]).is_none());
+        assert!(parse("DataDir", REG_SZ, &[0, 0xd8, 0, 0]).is_none());
+    }
 }

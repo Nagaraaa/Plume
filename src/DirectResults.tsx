@@ -11,8 +11,9 @@ import {
 import { Btn, Empty, toggle } from "./components"
 import { KeptSummary } from "./KeptSummary"
 import { lockedReason } from "./findingReason"
-import { directGroups, isMachineKey, isSharedValue } from "./findingSelection"
+import { directGroups, isMachineItem, isSharedValue } from "./findingSelection"
 import { useI18n } from "./i18n"
+import { scanWarning } from "./scanWarning"
 import type { Finding } from "./model"
 import "./directResults.css"
 
@@ -68,8 +69,7 @@ export function DirectResults({
     removed === 1
       ? t("1 élément supprimé", "1 item removed")
       : t(number(removed) + " éléments supprimés", number(removed) + " items removed")
-  const partial = incomplete.length > 0 || hits.some((item) => item.partial)
-  const warning = t("Analyse partielle", "Partial scan")
+  const warning = scanWarning(incomplete, hits, locale)
 
   // Select all affects only verified items. Preserve any choices made one by one.
   function toggleAll() {
@@ -90,7 +90,8 @@ export function DirectResults({
       ? lockedReason(item, { ignored }, locale)
       : kept
         ? t("Autorisation non accordée", "Permission not granted")
-        : isMachineKey(item)
+        : isMachineItem(item) || item.digest?.startsWith("profile-v1:") ||
+            item.digest?.startsWith("hkcu-alias-v1:") || item.note === "Réglages du cache"
           ? term(item.note)
           : item.systemBin
             ? t("Autorisation Windows possible", "Windows may ask for permission")
@@ -191,15 +192,11 @@ export function DirectResults({
             <Btn label={t("Réessayer", "Retry")} action={retry} />
           </Empty>
         ) : !hits.length ? (
-          <Empty icon={partial ? TriangleAlert : Check}>
+          <Empty icon={warning ? TriangleAlert : Check}>
             <span role="status">
-              {removed
-                ? moved
-                : partial
-                  ? warning
-                  : t("Aucun résidu trouvé", "No leftovers found")}
+              {removed ? moved : warning || t("Aucun résidu trouvé", "No leftovers found")}
             </span>
-            {removed > 0 && partial && <span>{warning}</span>}
+            {removed > 0 && warning && <span>{warning}</span>}
           </Empty>
         ) : (
           <>
@@ -209,8 +206,8 @@ export function DirectResults({
                 {moved}
               </div>
             )}
-            {partial && (
-              <div role="alert" className="row" title={incomplete.map(term).join(" · ")}>
+            {warning && (
+              <div role="alert" className="row">
                 <TriangleAlert />
                 {warning}
               </div>
