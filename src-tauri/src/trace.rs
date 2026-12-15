@@ -16,6 +16,9 @@ pub struct Snapshot {
     size: u64,
     hash: String,
     existing: HashSet<String>,
+    pub(crate) shortcuts: Vec<crate::shortcuts::Proof>,
+    pub(crate) machine: Option<crate::machine_key::Proof>,
+    pub(crate) companions: Option<[String; 3]>,
 }
 fn candidate(root: &Path, path: &Path) -> Option<String> {
     if path.parent() != Some(root) || !path.extension()?.eq_ignore_ascii_case("exe") {
@@ -41,7 +44,7 @@ fn baseline(
     }
     Some(existing)
 }
-fn hash_file(path: &Path, size: u64) -> Option<String> {
+pub(crate) fn hash_file(path: &Path, size: u64) -> Option<String> {
     if !(1..=MAX).contains(&size) || !cleanup::plain(path) {
         return None;
     }
@@ -94,8 +97,27 @@ impl Snapshot {
             size,
             hash,
             existing,
+            companions: None,
+            shortcuts: vec![],
+            machine: None,
         })
     }
+    pub(crate) fn capture_machine(&mut self, app: &crate::inventory::App) {
+        self.machine = crate::machine_key::capture(app);
+    }
+    pub(crate) fn capture_shortcuts(&mut self, app: &crate::inventory::App) {
+        self.shortcuts = crate::shortcuts::capture(app);
+    }
+    pub(crate) fn capture_options(&mut self, exe: &Path) {
+        if let Some(dir) = exe.parent() {
+            if let Some(hashes) = crate::reviewed::companion_hashes(dir) {
+                if hashes[0] == self.hash {
+                    self.companions = Some(hashes);
+                }
+            }
+        }
+    }
+
     pub fn extend(&self, out: &mut Vec<Item>) {
         if !cleanup::plain(&self.root) {
             return;

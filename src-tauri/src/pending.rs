@@ -10,7 +10,7 @@ use windows_sys::Win32::Security::Cryptography::{
     BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG,
 };
 
-const LIFETIME: Duration = Duration::from_secs(300);
+const LIFETIME: Duration = Duration::from_secs(30 * 60);
 const EXPIRED: &str = "Vérification expirée. Actualisez la liste des applications.";
 const CHANGED: &str = "L’application a changé. Actualisez la liste.";
 static PENDING: Mutex<Option<Attempt>> = Mutex::new(None);
@@ -204,7 +204,7 @@ mod tests {
         assert!(finish(&mut slot, id, "current", Ok(false), now)
             .unwrap()
             .is_none());
-        let later = now + Duration::from_secs(299);
+        let later = now + Duration::from_secs(1799);
         assert!(finish(&mut slot, id, "current", Ok(true), later)
             .unwrap()
             .is_some());
@@ -215,6 +215,7 @@ mod tests {
     #[test]
     fn mismatched_id_expiry_during_probe_and_probe_failure_never_confirm() {
         let now = Instant::now();
+        assert_eq!(LIFETIME, Duration::from_secs(1800));
         for (id, when, result) in [
             ("HKCU:other", now, Ok(true)),
             ("HKCU:fixture", now + LIFETIME, Ok(true)),
@@ -225,6 +226,23 @@ mod tests {
             assert!(finish(&mut slot, id, "current", result, when).is_err());
             assert!(slot.is_none());
         }
+    }
+
+    #[test]
+    fn empty_install_folder_metadata_does_not_override_verified_absence() {
+        let now = Instant::now();
+        let mut attempt = example(now);
+        attempt.app.location = r"C:\Program Files\Fixture Studio".into();
+        let id = attempt.app.id.clone();
+        let mut slot = Some(attempt);
+        assert!(slot.as_mut().unwrap().observe(false, &[]));
+        let after = now + Duration::from_secs(600);
+        // The probe checks only the registration. A leftover directory cannot
+        // attest to a live installation or extend the initial time limit.
+        assert!(finish(&mut slot, &id, "current", Ok(true), after)
+            .unwrap()
+            .is_some());
+        assert!(slot.is_none());
     }
 
     #[test]

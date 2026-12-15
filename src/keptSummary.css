@@ -1,0 +1,43 @@
+.keptItems > summary {
+  display: flex;
+  align-items: center;
+  list-style: none;
+  gap: 12px;
+  padding: 12px 8px;
+  line-height: 1.45;
+  font-size: 13px;
+  color: var(--secondary);
+}
+.keptItems > summary::-webkit-details-marker {
+  display: none;
+}
+.keptItems > summary svg {
+  flex: none;
+}
+.keptNotice {
+  display: grid;
+  gap: 2px;
+}
+.keptNotice b {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+.keptToggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  color: var(--focus);
+  white-space: nowrap;
+}
+.keptItems > summary:hover .keptToggle {
+  text-decoration: underline;
+}
+.keptItems:not([open]) .keptLess,
+.keptItems[open] .keptMore {
+  display: none;
+}
+.keptItems[open] .keptToggle svg {
+  transform: rotate(180deg);
+}

@@ -10,14 +10,13 @@ import {
   Files,
   Globe,
   Timer,
-  BrushCleaning,
-  FolderSearch,
   ChevronRight,
   FileStack,
 } from "lucide-react"
 import { Btn, toggle } from "./components"
 import { scanLabels, type AppInfo, type Log, type Source, type Mode } from "./model"
 import {
+  delayedTargets,
   recentTargets,
   unconfirmedTargets,
   type RecentTarget,
@@ -34,7 +33,7 @@ export function Cleaner({
   review,
   pending,
   files,
-  setFiles,
+  ready,
   notify,
   level,
 }: {
@@ -50,7 +49,7 @@ export function Cleaner({
   review: (target: SearchTarget) => void
   pending?: SearchTarget | null
   files: boolean
-  setFiles: (files: boolean) => void
+  ready: boolean
   notify: (s: string) => void
   level: Mode
 }) {
@@ -59,6 +58,7 @@ export function Cleaner({
   const [session, setSession] = useState<Removal[]>([])
   const [unavailable, setUnavailable] = useState(false)
   useEffect(() => {
+    if (files) return
     let active = true
     // Load independently: a missing history file cannot invalidate a live receipt.
     void Promise.allSettled([
@@ -73,12 +73,14 @@ export function Cleaner({
     return () => {
       active = false
     }
-  }, [])
+  }, [files])
   const unconfirmed = unconfirmedTargets(pending, history, catalog)
   const reviewing = new Set(unconfirmed.map((row) => row.name.trim().toLowerCase()))
   const recentApps = recentTargets(session, history, catalog).filter(
     (row) => !reviewing.has(row.name.trim().toLowerCase()),
   )
+  const delayed = ready ? delayedTargets(history, catalog, [...unconfirmed, ...recentApps]) : []
+  const hasSuggestions = recentApps.length + unconfirmed.length + delayed.length > 0
   const recent = t(
     "Les fichiers consultés depuis moins de 24 h sont exclus.",
     "Files accessed in the last 24 hours are excluded.",
@@ -90,6 +92,7 @@ export function Cleaner({
     [mode, setMode] = useState<Mode>(level)
   type Choice = { name: string; path: string; token: string }
   const [picked, setPicked] = useState<Choice | null>(null)
+  const scanMode = !picked && mode === "force" ? "deep" : mode
   async function choose(executable: boolean) {
     try {
       const item = await invoke<Choice | null>("pick_target", { executable })
@@ -114,7 +117,7 @@ export function Cleaner({
             onClick={() => review(item)}
             aria-description={
               item.preview
-                ? t("Aperçu en lecture seule", "Read-only preview")
+                ? t("Suppression bloquée", "Removal unavailable")
                 : t("Rechercher les résidus", "Scan for leftovers")
             }
           >
@@ -124,11 +127,7 @@ export function Cleaner({
             </b>
             <span className="recentDate">{when && date(when)}</span>
             <span className="recentAction">
-              {item.preview
-                ? t("Examiner", "Review")
-                : item.removal
-                  ? t("Analyser", "Scan")
-                  : t("Par nom", "By name")}
+              {item.preview ? t("Examiner", "Review") : t("Analyser", "Scan")}
             </span>
             <ChevronRight />
           </button>
@@ -138,28 +137,30 @@ export function Cleaner({
   }
   return (
     <div className="generic scroll cleanPage">
-      <div className="cleanTabs">
-        <button type="button" aria-pressed={!files} onClick={() => setFiles(false)}>
-          <FolderSearch />
-          {t("Résidus d’applications", "App leftovers")}
-        </button>
-        <button type="button" aria-pressed={files} onClick={() => setFiles(true)}>
-          <BrushCleaning />
-          {t("Fichiers et caches", "Files and caches")}
-        </button>
-      </div>
       {!files ? (
         <>
-          <div className="manual">
-            <div className="row">
-              <h3>{t("Recherche manuelle", "Manual search")}</h3>
-            </div>
+          {unavailable && (
+            <p role="status">
+              {t("Historique incomplet.", "Some recent uninstalls are unavailable.")}
+            </p>
+          )}
+          {removalSection(t("Désinstallations récentes", "Recent uninstalls"), recentApps)}
+          {removalSection(t("Retraits à vérifier", "Check removal"), [
+            ...unconfirmed,
+            ...delayed,
+          ])}
+          <details className="manual" open={!hasSuggestions}>
+            <summary>
+              {hasSuggestions
+                ? t("Rechercher une autre application", "Find another app")
+                : t("Rechercher par nom", "Search by name")}
+            </summary>
             <form
               className="row"
               onSubmit={(e) => {
                 e.preventDefault()
                 if (name.trim().length >= 3)
-                  scan("manual", mode, name.trim(), undefined, undefined, picked?.token)
+                  scan("manual", scanMode, name.trim(), undefined, undefined, picked?.token)
               }}
             >
               <div className="queryBox">
@@ -167,6 +168,7 @@ export function Cleaner({
                   placeholder={t("Nom de l’application", "App name")}
                   value={name}
                   onChange={(e) => {
+                    if (mode === "force") setMode("deep")
                     setName(e.target.value)
                     setPicked(null)
                   }}
@@ -178,6 +180,7 @@ export function Cleaner({
                     title={t("Effacer la cible", "Clear target")}
                     icon={X}
                     action={() => {
+                      if (mode === "force") setMode("deep")
                       setName("")
                       setPicked(null)
                     }}
@@ -199,12 +202,12 @@ export function Cleaner({
               </div>
               <select
                 aria-label={t("Mode de recherche", "Scan mode")}
-                value={mode}
+                value={scanMode}
                 onChange={(e) => setMode(e.target.value as Mode)}
               >
                 <option value="standard">{term("Ciblée")}</option>
                 <option value="deep">{term("Approfondie")}</option>
-                <option value="force">{term("Retrait manuel")}</option>
+                {picked && <option value="force">{term("Retrait manuel")}</option>}
               </select>
               <button className="btn primary" type="submit" disabled={name.trim().length < 3}>
                 {t("Rechercher", "Search")}
@@ -215,17 +218,7 @@ export function Cleaner({
                 {picked.path}
               </small>
             )}
-          </div>
-          {unavailable && (
-            <p role="status">
-              {t("Historique incomplet.", "Some recent uninstalls are unavailable.")}
-            </p>
-          )}
-          {removalSection(
-            t("Désinstallations non confirmées", "Unconfirmed uninstalls"),
-            unconfirmed,
-          )}
-          {removalSection(t("Désinstallations récentes", "Recent uninstalls"), recentApps)}
+          </details>
         </>
       ) : (
         <div className="sweep">

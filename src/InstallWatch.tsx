@@ -267,7 +267,7 @@ function Changes({
                   </div>
                   {item.kind === "file" && (
                     <span className="muted">
-                      {item.bytes ? size(item.bytes) : t("0 o", "0 B")}
+                      {item.bytes ? size(item.bytes) : t("0 octet", "0 B")}
                     </span>
                   )}
                   <span
@@ -304,6 +304,7 @@ function Changes({
           }
         >
           <Totals report={report} />
+          <small>{t("Attribution non vérifiée", "Ownership unverified")}</small>
         </span>
         <i />
         {report.items.some((row) => row.change === "added") && (

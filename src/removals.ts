@@ -110,3 +110,22 @@ export function recentTargets(session: Removal[], history: Log[], installed: App
   }
   return [...result.values()].slice(0, 20)
 }
+
+// A launcher may exit early and finish after Plume closes. Offer the recorded
+// name separately, never a receipt or a claim that the uninstall succeeded.
+export function delayedTargets(history: Log[], installed: AppInfo[], known: RecentTarget[]) {
+  const seen = new Set([...installed, ...known].map((a) => key(a.name)))
+  const result: RecentTarget[] = []
+  for (const entry of history) {
+    if (!entry || typeof entry.name !== "string" || typeof entry.action !== "string") continue
+    const name = entry.name.trim()
+    const id = key(name)
+    if (seen.has(id) || !isUninstallEvent(entry.action)) continue
+    seen.add(id)
+    if (entry.action !== stillPresent || typeof entry.date !== "string") continue
+    if (name.length >= 3 && name.length <= 150 && !/[\\/:\r\n]/.test(name))
+      result.push({ name, date: entry.date })
+    if (result.length === previewLimit) break
+  }
+  return result
+}

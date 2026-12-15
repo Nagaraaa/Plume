@@ -27,7 +27,7 @@ function Selection({ step }: { step: number }) {
     ? t("Désinstaller", "Uninstall")
     : restore
       ? t("Restaurer", "Restore")
-      : t("Mettre en quarantaine", "Move to quarantine")
+      : t("Supprimer la sélection", "Remove selected")
 
   return (
     <div className={restore ? "tourList tourRestore" : "tourList"}>
@@ -83,7 +83,7 @@ function Transfer() {
       </div>
       <div className="tourVault">
         <Archive />
-        {t("Quarantaine", "Quarantine")}
+        {t("Récupération", "Recovery")}
       </div>
     </div>
   )
@@ -105,22 +105,22 @@ export function Tutorial({ close }: { close: () => void }) {
     [
       t("Vérifier les résidus", "Review leftovers"),
       t(
-        "Après la désinstallation, choisissez une recherche ciblée ou approfondie.",
-        "After uninstalling, choose a targeted or deep scan.",
+        "Choisissez Normal ou Avancé, puis cliquez sur « Scanner ».",
+        "Choose Normal or Advanced, then click Scan.",
       ),
     ],
     [
-      t("Mettre en quarantaine", "Move to quarantine"),
+      t("Supprimer la sélection", "Remove selected"),
       t(
-        "Les fichiers restent sur le disque et peuvent être restaurés.",
-        "Files stay on disk so you can restore them later.",
+        "Cochez les éléments à supprimer, puis confirmez. Ils restent récupérables.",
+        "Select the items to remove, then confirm. They can be restored.",
       ),
     ],
     [
       t("Restaurer un fichier", "Restore a file"),
       t(
-        "Dans Quarantaine, cochez le fichier et choisissez « Restaurer ».",
-        "In Quarantine, select the file and choose Restore.",
+        "Dans Récupération, cochez le fichier et choisissez « Restaurer ».",
+        "In Recovery, select the file and choose Restore.",
       ),
     ],
   ]

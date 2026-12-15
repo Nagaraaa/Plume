@@ -1,5 +1,62 @@
 # Historique
 
+## 0.12.6 · 15 décembre 2026
+
+Première préversion publique depuis la 0.9.2. Elle regroupe les améliorations des versions intermédiaires ci-dessous.
+
+- Après la désinstallation, choisis **Normal** ou **Avancé**, lance le scan et sélectionne les fichiers, raccourcis et clés à retirer. **Voir pourquoi** explique quels éléments garder.
+- Après une autorisation Windows, la confirmation reste devant Plume et reprend son thème et sa langue. **Annuler**, **Échap** et la fermeture de la fenêtre conservent la sélection sans afficher d’erreur. Une restauration annulée conserve la sauvegarde.
+
+- Les deux modes proposent certaines clés HKLM vérifiées. Coche chaque clé séparément. La confirmation signale que tous les comptes Windows sont concernés.
+- Le retrait garde la clé sous un nom de sauvegarde. **Restaurer** lui rend son nom d’origine sans écraser un réglage existant. Les clés partagées ou sans preuve préalable restent protégées.
+
+## 0.12.5 · Version locale
+
+- Les raccourcis vérifiés du Bureau et du menu Démarrer du compte sont sélectionnables en mode Normal et Avancé. Le retrait demande confirmation. **Restaurer** remet le fichier à sa place sans écrasement.
+- Les raccourcis communs aux comptes Windows restent protégés. La liste explique pourquoi.
+
+## 0.12.4 · Version locale
+
+- Dans **Applications** et **Résidus**, le nombre d’éléments conservés et la consigne de ne pas les supprimer restent visibles. **Voir pourquoi** affiche le motif de chaque ligne.
+- Une autre édition encore installée peut bloquer le retrait d’une clé utilisateur ou d’un dossier, y compris après un changement de casse ou de version. Aucun nouveau type de suppression.
+
+## 0.12.3 · Version locale
+
+- Après une désinstallation, choisis **Normal** ou **Avancé**, puis **Scanner**. Le scan automatique est retiré, même sur les anciens profils.
+- Les dossiers et le registre sont regroupés sur une page. **Tout sélectionner** cible les éléments vérifiés. **Supprimer la sélection** demande confirmation. Le lien **Restaurer** ouvre **Récupération**.
+- **Éléments laissés en place** affiche les motifs de conservation. Les dossiers admissibles à la Corbeille proposent **Retirer avec Windows**.
+- Dans les résultats détaillés de **Résidus** et dans **Récupération**, les actions d’une ligne et de son menu ne concernent que cet élément.
+- Une recherche par nom seul reste en lecture seule. Un programme choisi ne rend plus déplaçables d’autres dossiers portant le même nom.
+
+## 0.12.2 · Version locale
+
+- Dans Temp, la recherche approfondie reconnaît les différences de casse des lettres accentuées et écarte les caches qui portent aussi le nom d’une autre application installée. Les noms sans accent restent distincts et les dossiers détectés restent en lecture seule.
+
+## 0.12.1 · Version locale
+
+- La recherche approfondie écarte les dossiers au nom proche attribués à une autre application installée.
+- Après un retrait confirmé, les dossiers Temp au nom exact du produit et de son dossier d’installation peuvent apparaître en lecture seule. Les droits de nettoyage restent inchangés.
+
+## 0.12.0 · Version locale
+
+- Après une désinstallation individuelle confirmée, la recherche ciblée s’ouvre directement dans **Applications**. **Recherche approfondie** et **Détails** restent facultatifs.
+- Une confirmation suffit pour mettre le groupe vérifié en quarantaine. On peut aussi cocher uniquement les éléments voulus. Les profils Roaming et les opérations Windows restent à part.
+- Après un refus Windows, Plume indique si le dossier est resté intact. La sélection des autres lignes est préservée. On peut terminer ou réessayer.
+
+## 0.11.0 · Version locale
+
+- Après un retrait confirmé, le groupe **À vérifier** permet de cocher des résidus protégés contrôlés par Plume. Les sélections globales les laissent de côté.
+- Les dossiers d’installation vides admissibles et les dossiers vérifiés de Logi Options+ vont à la Corbeille Windows.
+- Les réglages du registre d’Options+ peuvent être mis en quarantaine et restaurés. Les services, les pilotes et les emplacements partagés restent verrouillés.
+
+## 0.10.0 · Version locale
+
+- Une désinstallation simple ouvre directement la confirmation de Plume. Une fois le retrait confirmé, choisis une recherche ciblée ou approfondie, ou reporte le scan.
+- Plume suit les assistants lents pendant 30 minutes au maximum tant que la fenêtre de choix est ouverte. **Résidus** permet de reprendre une recherche depuis la liste des applications récentes.
+- Clique sur une ligne pour la cocher, utilise **Maj** pour sélectionner une plage ou **Tout sélectionner** pour les éléments disponibles. Une sélection masquée par un filtre doit être réaffichée avant toute action.
+- **Outils** regroupe le suivi d’installation, le démarrage et le nettoyage des fichiers et caches.
+- La commande reconnue de Logi Options+ demande les droits administrateur après vérification de la signature Logitech. Plume signale aussi les dossiers et la clé utilisateur propres à ce produit.
+
 ## 0.9.2 · 14 décembre 2026
 
 - Quand tu confirmes une désinstallation individuelle, choisis **Me demander**, **Recherche ciblée**, **Recherche approfondie** ou **Ne pas analyser**.

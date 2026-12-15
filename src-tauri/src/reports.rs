@@ -539,6 +539,8 @@ mod tests {
             movable: false,
             modified: 0,
             digest: String::new(),
+            reviewed: false,
+            system_bin: false,
             note: "2 références · lecture seule".into(),
             date: "14/12/2026 10:17".into(),
         };

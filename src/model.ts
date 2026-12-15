@@ -154,6 +154,8 @@ export function uninstallNotes(queue: UninstallTarget[], catalog: UninstallTarge
 }
 
 export type Finding = {
+  reviewed?: boolean
+  systemBin?: boolean
   restoreOnly?: boolean
   digest?: string
   id: string
@@ -197,7 +199,6 @@ export type Prefs = {
   layout: "grid" | "list"
   mode: Mode
   checkpoint: boolean
-  after: "ask" | "auto"
   columns: Record<Column, boolean>
   ignored: string[]
 }
@@ -209,7 +210,6 @@ export const defaults: Prefs = {
   layout: "list",
   mode: "standard",
   checkpoint: false,
-  after: "ask",
   columns: { name: true, publisher: true, version: true, when: true, bytes: true },
   ignored: [],
 }
@@ -232,7 +232,7 @@ export function formatSize(bytes: number, language: Language = "fr") {
       maximumFractionDigits: i >= 2 ? 1 : 0,
     }) +
     " " +
-    (language === "fr" ? ["o", "Ko", "Mo", "Go", "To"] : ["B", "KB", "MB", "GB", "TB"])[i]
+    (language === "fr" ? [bytes === 1 ? "octet" : "octets", "Ko", "Mo", "Go", "To"] : ["B", "KB", "MB", "GB", "TB"])[i]
   )
 }
 export function displayDate(value: string, language: Language = "fr") {
@@ -387,8 +387,6 @@ export function preferenceData(raw: string | null, locale = "fr"): Prefs {
       checkUpdates: p.checkUpdates === true,
       theme: p.theme === "light" || p.theme === "auto" ? p.theme : "dark",
       dense: p.dense === true,
-      // Earlier releases saved true on every new profile without an explicit choice.
-      after: p.after === "auto" ? "auto" : "ask",
       layout: p.layout === "grid" ? "grid" : "list",
       checkpoint: p.checkpoint === true,
       mode: p.mode === "deep" ? "deep" : "standard",

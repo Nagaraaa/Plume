@@ -1,4 +1,4 @@
-import { useState, useMemo, type ReactNode } from "react"
+import { useState, useMemo, useRef, type ReactNode } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import {
   Archive,
@@ -6,7 +6,8 @@ import {
   Check,
   Undo2,
   ShieldCheck,
-  Copy,
+  Minus,
+  X,
   FileText,
   Download,
   FolderOpen,
@@ -21,16 +22,27 @@ import {
 } from "lucide-react"
 import { Btn, Empty, CheckBox, SearchBox, toggle } from "./components"
 import { useI18n } from "./i18n"
-import { Finding, normalize, allowedRows, overlapsExclusion, findingCaption } from "./model"
+import { Finding, normalize, overlapsExclusion, findingCaption } from "./model"
+import {
+  availableItems,
+  canRecycle,
+  findingSelection,
+  isMachineKey,
+  isSharedValue,
+  isSystem,
+  isReference,
+  needsReview,
+} from "./findingSelection"
+import { KeptSummary } from "./KeptSummary"
+import { useFindingMenu } from "./FindingMenu"
+import "./findings.css"
 
-const isSharedValue = (f: Finding) => f.category === "Valeur de registre"
-const isSystem = (f: Finding) => f.category === "Référence système"
-const isReference = (f: Finding) => isSystem(f) || isSharedValue(f)
 const isRegistry = (f: Finding) => f.category === "Registre" || isSharedValue(f)
+const bytes = (arr: Finding[]) => arr.reduce((v, f) => v + f.bytes, 0)
 
 function ReadOnly({ note }: { note: string }) {
   const { t, term } = useI18n()
-  const label = t("Lecture seule", "Read-only")
+  const label = t("Conservé", "Kept")
   const title = /lecture seule/i.test(note)
     ? term(note)
     : [label, term(note)].filter(Boolean).join(" · ")
@@ -50,6 +62,8 @@ function ReadOnly({ note }: { note: string }) {
 type Props = {
   appScan: boolean
   preview?: boolean
+  nameOnly?: boolean
+  denied?: string[]
   deepScan?: () => void
   incomplete?: string[]
   saved: boolean
@@ -67,6 +81,8 @@ type Props = {
 export function Findings({
   appScan,
   preview,
+  nameOnly,
+  denied = [],
   deepScan,
   incomplete = [],
   saved,
@@ -81,25 +97,25 @@ export function Findings({
   exportMenu,
   manage,
 }: Props) {
-  const { t, term, size, date, number } = useI18n()
+  const locale = useI18n()
+  const { t, term, size, date, number } = locale
   const [query, search] = useState(""),
     [only, setOnly] = useState("all")
-  const actionable = useMemo(
-    () =>
-      new Set(
-        allowedRows(
-          items.filter((f) => !isReference(f)),
-          ignored,
-          saved,
-        ).map((f) => f.id),
-      ),
-    [items, ignored, saved],
+  const anchor = useRef<string | undefined>(undefined)
+  const available = useMemo(
+    () => availableItems(items, ignored, saved, preview || nameOnly),
+    [items, ignored, saved, preview, nameOnly],
   )
+  const actionable = useMemo(() => new Set(available.map((f) => f.id)), [available])
   const hasMix = !saved && actionable.size > 0 && actionable.size < items.length
   const filter = only === "available" && !hasMix ? "all" : only
-  const visible = useMemo(() => {
-    const needle = normalize(query)
-    return items.filter((f) => {
+  const { eligible, protectedRows, shared, system } = useMemo(() => {
+    const needle = normalize(query.trim())
+    const eligible: Finding[] = [],
+      protectedRows: Finding[] = [],
+      shared: Finding[] = [],
+      system: Finding[] = []
+    for (const f of items) {
       const matches =
         filter === "available"
           ? actionable.has(f.id)
@@ -107,47 +123,61 @@ export function Findings({
             (filter === "system" && isSystem(f)) ||
             (filter === "reg" && isRegistry(f)) ||
             (filter === "files" && !isRegistry(f) && !isSystem(f))
-      if (!matches || !needle) return matches
-      const path = isSystem(f) ? term(f.path) : f.path
-      return normalize(path + " " + term(f.note) + " " + term(f.category)).includes(needle)
-    })
+      if (!matches) continue
+      if (needle) {
+        const path = isSystem(f) ? term(f.path) : f.path
+        if (!normalize(path + " " + term(f.note) + " " + term(f.category)).includes(needle))
+          continue
+      }
+      if (actionable.has(f.id)) eligible.push(f)
+      else if (isSharedValue(f)) shared.push(f)
+      else if (isSystem(f)) system.push(f)
+      else protectedRows.push(f)
+    }
+    return { eligible, protectedRows, shared, system }
   }, [items, filter, query, actionable, term])
-  // Shared and system references never become cleanup targets.
-  const entries = visible.filter((f) => !isReference(f))
-  const shared = visible.filter(isSharedValue)
-  const system = visible.filter(isSystem)
-  const eligible = allowedRows(entries, ignored, saved)
-  const selected = new Set(marks)
-  const chosen = eligible.filter((f) => selected.has(f.id))
-  const all = eligible.length > 0 && chosen.length === eligible.length
-  const bytes = (arr: Finding[]) => arr.reduce((v, f) => v + f.bytes, 0)
+  const selection = findingSelection(available, eligible, marks, saved)
+  const { chosen, regular, individual, reviewed, hidden, canAct, all, allReviewed, mixed } =
+    selection
+  const visible = [
+    ...regular,
+    ...individual,
+    ...reviewed,
+    ...protectedRows,
+    ...system,
+    ...shared,
+  ]
+  const usesBin = !saved && (chosen.length ? chosen : eligible).some((f) => f.systemBin)
+  const selected = new Set(chosen.map((f) => f.id))
+  const visibleBytes = bytes(visible)
+  const chosenBytes = bytes(chosen)
+  const protectedCount = visible.length - eligible.length
   const hasKeys = items.some(isRegistry)
   const hasSystem = items.some(isSystem)
   const hasFiles = items.some((f) => !isRegistry(f) && !isSystem(f))
-  const associations = shared.map((f) => (
-    <div key={f.id} className="item file" style={{ minHeight: 44, paddingBlock: 5 }}>
-      <ReadOnly note={f.note} />
-      <Database />
-      <div className="flex" title={f.path}>
-        <b className="ellipsis">{f.path}</b>
-        {shared.length <= 6 && findingCaption(f) && (
-          <small className="ellipsis">{term(findingCaption(f))}</small>
-        )}
-      </div>
-      <Btn
-        title={t("Copier le chemin", "Copy path")}
-        icon={Copy}
-        style="flat"
-        action={() => copy(f.path)}
-      />
-    </div>
-  ))
-  function clearSelection() {
-    mark([])
+  function showAll() {
+    anchor.current = undefined
+    search("")
+    setOnly("all")
+  }
+  function explicit(item: Finding) {
+    return needsReview(item) || (!saved && isMachineKey(item))
+  }
+  function select(item: Finding, range: boolean) {
+    if (range && explicit(item)) return
+    mark(selection.toggleRow(item.id, range ? (anchor.current ?? null) : undefined))
+    if (explicit(item)) anchor.current = undefined
+    else if (!range || !regular.some((f) => f.id === anchor.current)) anchor.current = item.id
+  }
+  function toggleVisible() {
+    anchor.current = undefined
+    mark(selection.toggleVisible())
   }
   function ignore(f: Finding) {
-    exclude(toggle(ignored, f.path.toLowerCase()))
-    mark(marks.filter((id) => id !== f.id))
+    const next = toggle(ignored, f.path.toLowerCase())
+    exclude(next)
+    mark(chosen.filter((row) => !overlapsExclusion(row.path, next)).map((row) => row.id))
+    anchor.current = undefined
   }
   async function action(f: Finding) {
     try {
@@ -157,6 +187,148 @@ export function Findings({
       notify(String(e))
     }
   }
+  const menu = useFindingMenu({
+    visible,
+    actionable,
+    saved,
+    preview,
+    nameOnly,
+    denied,
+    ignored,
+    copy,
+    apply: (item) => change(saved, [item], false),
+  })
+  function entry(f: Finding) {
+    const can = actionable.has(f.id)
+    const checked = selected.has(f.id)
+    const sharedValue = isSharedValue(f)
+    const reg = f.category === "Registre"
+    const off = !saved && !sharedValue && overlapsExclusion(f.path, ignored)
+    const exact = off && ignored.includes(f.path.toLowerCase())
+    const kept = can && denied.includes(f.id)
+    const caption = saved
+      ? [
+          f.restoreOnly && t("Restauration uniquement", "Restore only"),
+          f.date && date(f.date),
+          f.path,
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : !can
+        ? menu.reason(f)
+        : kept
+          ? t("Retrait interrompu · conservé", "Removal interrupted · kept")
+          : term(findingCaption(f))
+    const Icon =
+      reg || sharedValue
+        ? Database
+        : f.category === "Cache web"
+          ? Globe
+          : f.category === "Temporaire" || f.category === "Copie du désinstalleur"
+            ? FileText
+            : f.category.startsWith("Récents") || f.category === "Raccourci"
+              ? FileSymlink
+              : FolderOpen
+    return (
+      <div
+        key={f.id}
+        className={[
+          "item file",
+          can ? "selectable" : "protected",
+          can && needsReview(f) && "reviewed",
+          checked && "checked",
+          off && "ignored",
+          sharedValue && "association",
+        ]
+          .filter(Boolean)
+          .join(" ")}
+        onClick={(event) => {
+          if (!can || (event.target as Element).closest("button")) return
+          event.currentTarget
+            .querySelector<HTMLButtonElement>(".check")
+            ?.focus({ preventScroll: true })
+          select(f, event.shiftKey)
+        }}
+        onContextMenu={(event) => menu.context(f, event)}
+        onKeyDown={(event) => {
+          if (
+            event.ctrlKey &&
+            event.key.toLowerCase() === "c" &&
+            window.getSelection()?.isCollapsed
+          ) {
+            event.preventDefault()
+            copy(f.path)
+          }
+        }}
+      >
+        {can ? (
+          <CheckBox
+            checked={checked}
+            label={
+              t("Sélectionner ", "Select ") +
+              f.path +
+              (explicit(f) && caption ? " · " + caption : "")
+            }
+            set={(shift) => select(f, shift)}
+          />
+        ) : (
+          <ReadOnly note={caption} />
+        )}
+        <Icon aria-hidden="true" />
+        <div
+          className="flex"
+          title={!caption && f.note ? f.path + "\n" + term(f.note) : f.path}
+        >
+          <b className="ellipsis">{saved ? f.name : f.path}</b>
+          {caption && (
+            <small
+              className={can ? "ellipsis" : "findingReason"}
+              role={kept ? "status" : undefined}
+              title={can ? term(f.note) || caption : undefined}
+            >
+              {caption}
+            </small>
+          )}
+        </div>
+        {!reg && !sharedValue && (
+          <span className="muted findingSize">
+            {f.partial ? "≥ " : ""}
+            {size(f.bytes)}
+          </span>
+        )}
+        {(saved || appScan) && menu.action(f)}
+        <div className="row fileActions">
+          {!saved && !preview && !nameOnly && !sharedValue && f.movable && (
+            <Btn
+              title={
+                off
+                  ? exact
+                    ? t("Retirer l’exclusion", "Remove exclusion")
+                    : t("Gérer les exclusions", "Manage exclusions")
+                  : t("Exclure ce chemin", "Exclude this path")
+              }
+              icon={off ? Undo2 : EyeOff}
+              style="flat"
+              action={off && !exact ? manage : () => ignore(f)}
+            />
+          )}
+          {!saved && !sharedValue && (
+            <Btn
+              title={
+                reg
+                  ? t("Sauvegarder la clé en .reg", "Back up key as .reg")
+                  : t("Afficher dans l’Explorateur", "Show in File Explorer")
+              }
+              icon={reg ? Download : FolderOpen}
+              style="flat"
+              action={() => action(f)}
+            />
+          )}
+          {menu.trigger(f)}
+        </div>
+      </div>
+    )
+  }
   const warning = incomplete.length
     ? [t("Vérification partielle", "Partial check"), ...incomplete.map(term)].join(" · ")
     : ""
@@ -164,7 +336,7 @@ export function Findings({
     return (
       <Empty icon={warning ? TriangleAlert : saved ? Archive : Check}>
         {saved
-          ? t("Quarantaine vide", "Quarantine is empty")
+          ? t("Aucun élément à restaurer", "Nothing to restore")
           : appScan
             ? t("Aucun résidu trouvé", "No leftovers found")
             : t("Aucune correspondance", "No matches")}
@@ -187,7 +359,7 @@ export function Findings({
           term={query}
           set={(s) => {
             search(s)
-            clearSelection()
+            anchor.current = undefined
           }}
         />
         <i />
@@ -208,7 +380,7 @@ export function Findings({
                 aria-pressed={filter === key}
                 onClick={() => {
                   setOnly(key)
-                  clearSelection()
+                  anchor.current = undefined
                 }}
               >
                 {title}
@@ -218,27 +390,54 @@ export function Findings({
         )}
         {exportMenu(visible.map((f) => f.id))}
       </div>
-      <div className="results">
+      <div
+        className="results findingResults"
+        onKeyDown={(e) => {
+          if (eligible.length && e.ctrlKey && e.key.toLowerCase() === "a") {
+            e.preventDefault()
+            if (regular.length && !all) toggleVisible()
+          }
+        }}
+      >
         <div className="summary row">
-          {eligible.length > 0 && (
-            <CheckBox
-              label={t("Sélectionner les éléments disponibles", "Select available items")}
-              checked={all}
-              set={() => mark(all ? [] : eligible.map((f) => f.id))}
-            />
+          {regular.length > 0 && (
+            <button
+              type="button"
+              className="selectVisible"
+              role="checkbox"
+              aria-checked={mixed ? "mixed" : all}
+              aria-keyshortcuts="Control+A"
+              aria-description={
+                individual.length
+                  ? t("Hors choix individuels", "Excludes items requiring individual selection")
+                  : reviewed.length
+                    ? t("Hors éléments à vérifier", "Excludes items needing review")
+                    : t("Éléments disponibles affichés", "Available items in view")
+              }
+              onClick={toggleVisible}
+            >
+              <span className="check" aria-hidden="true">
+                {all ? <Check /> : mixed ? <Minus /> : null}
+              </span>
+              {all
+                ? t("Tout désélectionner", "Deselect all")
+                : t("Tout sélectionner", "Select all")}
+              <span>({number(regular.length)})</span>
+            </button>
           )}
+          <i />
           <span>
             {number(visible.length)} {t("élément", "item")}
             {visible.length === 1 ? "" : "s"}
+            {visibleBytes > 0 && (
+              <>
+                {" · "}
+                {visible.some((f) => !isReference(f) && f.partial) ? "≥ " : ""}
+                {size(visibleBytes)}
+                {saved ? t(" sur le disque", " on disk") : ""}
+              </>
+            )}
           </span>
-          <i />
-          {bytes(visible) > 0 && (
-            <span>
-              {visible.some((f) => !isReference(f) && f.partial) ? "≥ " : ""}
-              {size(bytes(visible))}
-              {saved ? t(" sur le disque", " on disk") : ""}
-            </span>
-          )}
         </div>
         {warning && (
           <div className="watchLimit row" role="status">
@@ -246,145 +445,93 @@ export function Findings({
             {warning}
           </div>
         )}
-        <div className="scroll">
+        <div className="scroll" key={filter + "\n" + query} onScroll={menu.close}>
           {!visible.length && (
             <Empty icon={Search}>
               {t("Aucun résultat", "No results")}
-              <Btn
-                label={t("Réinitialiser", "Reset")}
-                action={() => {
-                  search("")
-                  setOnly("all")
-                  clearSelection()
-                }}
-              />
+              <Btn label={t("Réinitialiser", "Reset")} action={showAll} />
             </Empty>
           )}
-          {entries.map((f) => {
-            const exact = ignored.includes(f.path.toLowerCase())
-            const off = !saved && overlapsExclusion(f.path, ignored),
-              reg = f.category === "Registre"
-            const can = saved || (f.movable && !off)
-            const caption = saved
-              ? (f.restoreOnly ? t("Restauration uniquement · ", "Restore only · ") : "") +
-                (f.date && date(f.date)) +
-                " · " +
-                f.path
-              : off
-                ? t("Exclu", "Excluded")
-                : term(findingCaption(f))
-            const Icon = reg
-              ? Database
-              : f.category === "Cache web"
-                ? Globe
-                : f.category === "Temporaire" || f.category === "Copie du désinstalleur"
-                  ? FileText
-                  : f.category.startsWith("Récents") || f.category === "Raccourci"
-                    ? FileSymlink
-                    : FolderOpen
-            return (
-              <div
-                key={f.id}
-                className={
-                  "item file " + (off ? "ignored" : selected.has(f.id) ? "checked" : "")
-                }
-              >
-                {can ? (
-                  <CheckBox
-                    checked={selected.has(f.id)}
-                    label={t("Sélectionner ", "Select ") + f.path}
-                    set={() => mark(toggle(marks, f.id))}
-                  />
-                ) : (
-                  <ReadOnly note={off ? t("Exclu", "Excluded") : f.note} />
-                )}
-                <Icon />
-                <div
-                  className="flex"
-                  title={!caption && f.note ? f.path + "\n" + term(f.note) : f.path}
+          {regular.map(entry)}
+          {individual.map(entry)}
+          {reviewed.length > 0 && (
+            <section className="reviewedGroup" aria-label={term("À vérifier")}>
+              <div className="reviewedHeading row">
+                <TriangleAlert aria-hidden="true" />
+                <span>
+                  {term("À vérifier")} ({number(reviewed.length)})
+                </span>
+                <i />
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    if (event.shiftKey) return
+                    anchor.current = undefined
+                    mark(selection.toggleReviewed())
+                  }}
                 >
-                  <b className="ellipsis">{saved ? f.name : f.path}</b>
-                  {caption && (
-                    <small className="ellipsis" title={term(f.note) || undefined}>
-                      {caption}
+                  {allReviewed
+                    ? t("Désélectionner ce groupe", "Deselect this group")
+                    : t("Sélectionner ce groupe", "Select this group")}
+                </button>
+              </div>
+              {reviewed.map(entry)}
+            </section>
+          )}
+          {protectedCount > 0 && (
+            <details className="keptItems" open={!eligible.length}>
+              <KeptSummary count={protectedCount} />
+              {protectedRows.map(entry)}
+              {system.map((f) => (
+                <div key={f.id} className="item file protected">
+                  <ReadOnly note={menu.reason(f)} />
+                  <Cpu aria-hidden="true" />
+                  <div className="flex">
+                    <b>{term(f.path)}</b>
+                    <small className="findingReason">
+                      {[term(findingCaption({ ...f, partial: false })), menu.reason(f)]
+                        .filter(Boolean)
+                        .join(" · ")}
                     </small>
-                  )}
+                  </div>
                 </div>
-                {!reg && (
-                  <span className="muted">
-                    {f.partial ? "≥ " : ""}
-                    {size(f.bytes)}
-                  </span>
-                )}
-                <div className="row fileActions">
-                  {!saved && f.movable && (
-                    <Btn
-                      title={
-                        off
-                          ? exact
-                            ? t("Retirer l’exclusion", "Remove exclusion")
-                            : t("Gérer les exclusions", "Manage exclusions")
-                          : t("Exclure ce chemin", "Exclude this path")
-                      }
-                      icon={off ? Undo2 : EyeOff}
-                      style="flat"
-                      action={off && !exact ? manage : () => ignore(f)}
-                    />
-                  )}
-                  <Btn
-                    title={t("Copier le chemin", "Copy path")}
-                    icon={Copy}
-                    style="flat"
-                    action={() => copy(f.path)}
-                  />
-                  {!saved && (
-                    <Btn
-                      title={
-                        reg
-                          ? t("Sauvegarder la clé en .reg", "Back up key as .reg")
-                          : t("Afficher dans l’Explorateur", "Show in File Explorer")
-                      }
-                      icon={reg ? Download : FolderOpen}
-                      style="flat"
-                      action={() => action(f)}
-                    />
-                  )}
-                </div>
-              </div>
-            )
-          })}
-          {system.map((f) => (
-            <div key={f.id} className="item file">
-              <ReadOnly note={f.note} />
-              <Cpu aria-hidden="true" />
-              <div className="flex">
-                <b>{term(f.path)}</b>
-                <small>{term(findingCaption({ ...f, partial: false }))}</small>
-              </div>
-            </div>
-          ))}
-          {shared.length > 6 ? (
-            <details open={only === "reg" || !!query || !entries.length}>
-              <summary style={{ paddingInline: 17 }}>
-                {t("Références du registre", "Registry references")} ({number(shared.length)})
-              </summary>
-              {associations}
+              ))}
+              {shared.map(entry)}
             </details>
-          ) : (
-            associations
           )}
         </div>
       </div>
-      <div className="row status actions">
+      <div className="row status actions findingFooter">
         {!saved && appScan && !actionable.size && (
-          <span>{t("Résultats en lecture seule", "Read-only results")}</span>
+          <span>{t("Tous les éléments restent en place", "All items will stay in place")}</span>
         )}
         {chosen.length > 0 && (
-          <span>
-            {number(chosen.length)}{" "}
-            {t(chosen.length > 1 ? "sélectionnés" : "sélectionné", "selected")}
-            {bytes(chosen) > 0 ? " · " + size(bytes(chosen)) : ""}
-          </span>
+          <div className="row selectionCount">
+            <span aria-live="polite">
+              {number(chosen.length)}{" "}
+              {t(chosen.length > 1 ? "sélectionnés" : "sélectionné", "selected")}
+              {chosenBytes > 0 && <span className="selectionSize"> · {size(chosenBytes)}</span>}
+            </span>
+            <Btn
+              title={t("Effacer la sélection", "Clear selection")}
+              icon={X}
+              style="flat tiny"
+              action={() => {
+                anchor.current = undefined
+                mark([])
+              }}
+            />
+          </div>
+        )}
+        {hidden > 0 && (
+          <button type="button" className="hiddenSelection" onClick={showAll}>
+            <TriangleAlert aria-hidden="true" />
+            {number(hidden)}{" "}
+            {t(
+              hidden > 1 ? "masqués · Afficher tout" : "masqué · Afficher tout",
+              "hidden · Show all",
+            )}
+          </button>
         )}
         <i />
         {!saved && deepScan && !actionable.size && (
@@ -398,32 +545,27 @@ export function Findings({
           <Btn
             icon={Trash2}
             label={t("Corbeille", "Recycle Bin")}
-            disabled={
-              !chosen.length ||
-              chosen.some(
-                (f) =>
-                  f.restoreOnly ||
-                  f.category === "Registre" ||
-                  (f.category === "Programme local" && !f.digest),
-              )
-            }
+            disabled={!canAct || !canRecycle(chosen)}
             action={() => change(true, chosen, true)}
           />
         )}
         {!preview && (
           <Btn
-            icon={saved ? RotateCcw : Archive}
+            icon={saved ? RotateCcw : usesBin ? Trash2 : Archive}
             label={
               saved
                 ? t("Restaurer", "Restore")
-                : t("Mettre en quarantaine", "Move to quarantine")
+                : usesBin
+                  ? t("Retirer la sélection", "Remove selected")
+                  : t("Mettre en quarantaine", "Move to quarantine")
             }
             style="primary"
-            disabled={!chosen.length}
+            disabled={!canAct}
             action={() => change(saved, chosen, false)}
           />
         )}
       </div>
+      {menu.popup}
     </>
   )
 }

@@ -93,7 +93,7 @@ export function Inspector({
           {metric ? (
             <div>
               {metric.partial ? "≥ " : ""}
-              {metric.bytes ? size(metric.bytes) : t("0 o", "0 B")}
+              {metric.bytes ? size(metric.bytes) : t("0 octet", "0 B")}
             </div>
           ) : a.location ? (
             <button

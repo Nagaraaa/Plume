@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://nagaraaa.github.io/Plume/?lang=en"><strong>Try the demo</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases/tag/v0.9.2"><strong>Download 0.9.2</strong></a><br>
+  <a href="https://nagaraaa.github.io/Plume/?lang=en"><strong>Try the demo</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases/tag/v0.12.6"><strong>Download 0.12.6</strong></a><br>
   Windows x64 · <strong>Unsigned preview</strong>
 </p>
 
@@ -26,8 +26,8 @@ Plume is an open-source uninstaller for Windows. It runs the app’s own uninsta
 
 Try measuring a folder without uninstalling anything. Plume requires WebView2 and Windows PowerShell 5.1.
 
-1. Extract the portable ZIP (`Plume-v0.9.2-windows-x64.zip`) and run `Plume.exe` with your usual Windows account.
-   On a new profile, you can **Skip** the four-step tutorial and reopen it from **Settings** or **Quarantine**.
+1. Extract the portable ZIP (`Plume-v0.12.6-windows-x64.zip`) and run `Plume.exe` with your usual Windows account.
+   On a new profile, you can **Skip** the four-step tutorial and reopen it from **Settings** or **Recovery**.
 2. In **Apps**, click an app’s name. Choose one that shows a **Location** in its details.
 3. Under **On disk**, select **Measure**. Compare the folder size with **Reported size**. The `≥` symbol means the measurement is incomplete.
 
@@ -55,13 +55,13 @@ Press <kbd>Ctrl</kbd> + <kbd>F</kbd> to search. Use the magnifying glass to choo
 
 ## Update Plume
 
-Using 0.7.0 or earlier? [Download 0.9.2 manually](https://github.com/Nagaraaa/Plume/releases/tag/v0.9.2). From 0.8.0 onward, open **Settings → Updates** and select **Check now**. **Check at startup** is off by default.
+Using 0.7.0 or earlier? [Download 0.12.6 manually](https://github.com/Nagaraaa/Plume/releases/tag/v0.12.6). From 0.8.0 onward, open **Settings → Updates** and select **Check now**. **Check at startup** is off by default.
 
 Review the changes, then select **Install and restart**. Plume verifies the update and keeps the previous executable in the same folder. Export any tracking report before restarting.
 
 ## Track an installation
 
-In **Tracking**, select **Start tracking** before running the installer. Keep Plume open. When installation finishes, select **Compare** to see changes to files and registry entries.
+Open **Tools → Track an installation** and select **Start tracking** before running the installer. Keep Plume open. When installation finishes, return to **Tracking in progress** and select **Compare** to see changes to files and registry entries.
 
 ![Installation report showing changes between two snapshots](docs/images/en/tracking.png)
 
@@ -71,41 +71,56 @@ When Plume detects a new app registration, it protects the folders and registry 
 
 ## Reading the results
 
-When confirming a single uninstall, set **Leftovers after uninstall** to **Ask me**, **Targeted scan**, **Deep scan** or **Skip scan**. With **Ask me**, you can choose a scan or select **Later** once Plume confirms removal.
+Choose **Uninstall** and check the command before confirming. To create a restore point first, right-click the app and choose **Uninstall options**. Plume also shows this step for batches, special precautions or a preset restore point.
 
-![Scan options after uninstalling Boreal Notes](docs/images/en/uninstall-complete.png)
+Once Windows confirms an uninstall, choose **Normal** or **Advanced** and click **Scan**. Select the items you want under **Files and folders** and **Registry**, then click **Remove selected**. Review the paths and confirm.
 
-If Windows still lists the app, both scans are read-only. You have up to five minutes to select **Check again** without rerunning the uninstaller. If Plume confirms removal, it asks which scan to run.
+![Files and folders selected for removal](docs/images/en/direct-results.png)
 
-Open **Cleanup → App leftovers** to revisit recent uninstalls. After restarting Plume, check each path when searching by name. Under **Unconfirmed uninstalls**, choose **Review** to inspect matching apps in read-only mode.
+Both scan modes can offer verified personal desktop and Start menu shortcuts. **Restore** brings the shortcut back. It does not reinstall the application.
+
+A verified HKLM key affects every Windows account. Select it individually in **Registry**, check the path and confirm. If Windows asks for permission, check the path again in Plume. Cancelling leaves the current key and selection intact. **Restore** reverses the rename. Recovery relies on the original key remaining under its backup name in the same branch.
+
+**Select all** skips HKLM keys, personal profiles and folders that require Windows permission. Leave the **items kept** alone. **See why** shows the reason for each one.
+
+**Restore** opens **Recovery**. For folders handled by **Remove with Windows**, use the Windows Recycle Bin. If you decline a permission request, you can **Retry** or **Finish**.
+
+If Windows still lists the app, leave the scan options open. Plume checks the last attempt automatically for up to 30 minutes. **Check again** runs an immediate check without rerunning the uninstaller. Both scans are read-only until removal is confirmed.
+
+Open **Leftovers** to revisit recent uninstalls. Under **Check removal**, **Review** opens a read-only preview. If the app is no longer listed, **Scan** can search by name. Name-only results are read-only. Locked rows show the reason.
 
 | Control | What it does |
 | --- | --- |
-| **Targeted scan** | Checks common app folders and registry keys. Folders matched by dropping a version number from the app name are read-only. |
-| **Deep scan** | Checks file associations, startup entries, registered paths, vendor folders, compatibility references and local shortcut targets. Looks for a newly created temporary copy of the uninstaller by SHA-256. |
+| **Normal** | Checks common app folders and registry keys. Folders matched by dropping a version number from the app name are read-only. |
+| **Advanced** | Checks file associations, startup entries, registered paths, vendor folders, compatibility references and local shortcut targets. After a confirmed removal, it can also flag the exact product folder in Temp as read-only. Temporary copies of the uninstaller are checked separately by SHA-256. |
 | **System** | Shows read-only references found in Windows services, drivers and scheduled tasks during a deep scan. |
-| **Manual removal** | In **App leftovers**, select a folder or EXE. Only eligible program folders in your user profile can be moved this way. |
+| **Manual removal** | Expand **Leftovers → Find another app** to choose a folder or EXE. Only eligible program folders in your user profile can be moved this way. |
 | **Review orphaned entry** | If an EXE uninstaller is missing, open the app’s details. You can hide an eligible entry for your account without removing the app’s files. |
-| **Available** | Shows only the results eligible for quarantine when a scan includes read-only items. |
-| **Quarantine → Restore** | Restores eligible items if the original parent exists and the destination is free. |
+| **Available** | Shows only the results eligible for removal when a scan includes read-only items. |
+| **Recovery → Restore** | Restores eligible items if the original parent exists and the destination is free. |
 
-Here, Windows no longer lists Boreal Notes. Only the program folder is eligible for quarantine. File associations are read-only. Press <kbd>F5</kbd> to rescan without rerunning the uninstaller.
+In the detailed **Leftovers** view, **Review needed** groups items that require a separate selection. Eligible empty installation folders and verified Logi Options+ folders go to the Windows Recycle Bin. The Options+ registry key can be restored in **Recovery**. Locked entries stay read-only.
+
+**Select all** only checks the ordinary items in view. If a filter hides selected items, choose **Show all** before continuing. Press <kbd>F5</kbd> to rescan without rerunning the uninstaller.
 
 ![A selectable folder and two read-only registry references](docs/images/en/leftovers.png)
 
 For supported Riot, Adobe, McAfee, Norton and Autodesk products, the uninstall dialog shows precautions and a link to the publisher’s guide. Plume keeps recognized McAfee folders and shared Autodesk material libraries read-only.
+
+For recognized **Logi Options+** installations, Plume checks the uninstaller’s path, command and Logitech signature before requesting administrator approval from Windows.
 
 <details>
 <summary><strong>More tools</strong> · Batch uninstalls, startup, cleanup and reports</summary>
 
 - Identify an app from a window or an executable.
 - Uninstall apps in batches. Plume asks for confirmation before each uninstall and stops on failure or a restart request.
-- Repair supported Windows Installer packages and disable startup entries for the current user.
-- Review temporary files, browser caches and recent shortcuts under **Cleanup → Files and caches**.
-- Open **Windows tools** for system shortcuts and **Create a restore point**.
+- Repair supported Windows Installer packages from the app’s details.
+- Disable current-user startup entries under **Tools → Startup**.
+- Review temporary files, browser caches and recent shortcuts under **Tools → Files and caches**.
+- Open **Tools** for Windows shortcuts and **Create a restore point**.
 - Export filtered lists to CSV, tab-separated text or offline HTML. Reports may contain personal file paths.
 
-![Manual search and recent uninstalls in Cleanup](docs/images/en/cleanup.png)
+![Recent uninstalls in Leftovers](docs/images/en/cleanup.png)
 
 </details>
 

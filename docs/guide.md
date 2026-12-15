@@ -1,12 +1,14 @@
 # Utiliser Plume
 
+Ce guide décrit la préversion **0.12.6**.
+
 Plume fonctionne sans installation. Utilise une seule instance à la fois sur un compte Windows standard. Les différents exemplaires partagent le même journal et la même quarantaine.
 
 ## Découvrir Plume
 
-Le tutoriel s’ouvre automatiquement au premier lancement sur un profil vierge. Ses quatre étapes illustrées montrent comment désinstaller une application, choisir les résidus à mettre en quarantaine et les restaurer. Les exemples sont fictifs et le tutoriel ne modifie aucun fichier.
+Le tutoriel s’ouvre automatiquement au premier lancement sur un profil vierge. Ses quatre étapes illustrées montrent comment désinstaller une application, choisir les résidus à retirer et les restaurer. Les exemples sont fictifs et le tutoriel ne modifie aucun fichier.
 
-Clique sur **Passer** ou appuie sur **Échap** pour quitter le tutoriel. Pour le revoir, choisis **Tutoriel** dans **Réglages** ou **Quarantaine**.
+Clique sur **Passer** ou appuie sur **Échap** pour quitter le tutoriel. Pour le revoir, choisis **Tutoriel** dans **Réglages** ou **Récupération**.
 
 ## Choisir la langue
 
@@ -22,7 +24,7 @@ Plume utilise une boîte de dialogue Windows si le contraste élevé est activé
 
 ## Mettre à jour Plume
 
-**Tu utilises la 0.7.0 ou une version antérieure ?** Ferme Plume et [télécharge la 0.9.2 sur GitHub](https://github.com/Nagaraaa/Plume/releases/tag/v0.9.2). Tu peux lancer `Plume.exe` seul ou extraire `Plume-v0.9.2-windows-x64.zip` dans un nouveau dossier pour obtenir aussi les guides. Plume lit lui-même le fichier `plume-update.json` lors des vérifications suivantes.
+**Tu utilises la 0.7.0 ou une version antérieure ?** Ferme Plume et [télécharge la 0.12.6 sur GitHub](https://github.com/Nagaraaa/Plume/releases/tag/v0.12.6). Tu peux lancer `Plume.exe` seul ou extraire `Plume-v0.12.6-windows-x64.zip` dans un nouveau dossier pour obtenir aussi les guides. Plume lit lui-même le fichier `plume-update.json` lors des vérifications suivantes.
 
 À partir de la 0.8.0, utilise **Réglages → Mises à jour**.
 
@@ -60,10 +62,10 @@ Quand plusieurs logiciels partagent un dossier, vérifie les noms dans la fiche 
 
 ## Suivre une installation
 
-1. Avant d’installer l’application, ouvre **Suivi** et clique sur **Démarrer le suivi**. Attends que Plume affiche **Installez l’application**.
+1. Ouvre **Outils → Suivre une installation** et clique sur **Démarrer le suivi**. Attends que Plume affiche **Installez l’application**.
 2. Lance toi-même l’installateur. Garde Plume ouvert et évite d’installer ou de mettre à jour d’autres applications en même temps.
-3. Une fois l’assistant terminé, clique sur **Comparer** pour voir les changements dans les fichiers et le registre. Filtre les **Ajouts**, **Modifications** ou **Retraits** et exporte les lignes visibles si tu souhaites les conserver.
-4. Après une désinstallation, reviens dans **Suivi** et choisis **Vérifier les ajouts**. Le filtre **Encore présents** isole les chemins retrouvés. Les chemins absents et ceux que Plume ne peut pas vérifier restent distincts. Le rapport et son export conservent les ajouts initiaux.
+3. Une fois l’assistant terminé, reviens dans **Suivi en cours** et clique sur **Comparer**. Filtre les **Ajouts**, **Modifications** ou **Retraits** et exporte les lignes visibles si tu souhaites les conserver.
+4. Après la désinstallation, retrouve le rapport dans **Outils → Suivre une installation** et choisis **Vérifier les ajouts**. Le filtre **Encore présents** isole les chemins retrouvés. Les chemins absents et ceux que Plume ne peut pas vérifier restent distincts. Le rapport et son export conservent les ajouts initiaux.
 
 Le relevé couvre une partie des dossiers de programmes et de données, le menu Démarrer et certaines clés du registre. Plume signale les relevés incomplets et les listes tronquées. Un autre logiciel peut avoir créé ou remplacé un élément au même chemin. Le suivi ne permet ni de déplacer ces éléments ni d’annuler l’installation.
 
@@ -72,24 +74,22 @@ Si une nouvelle inscription apparaît, Plume protège les dossiers et clés rele
 ## Désinstaller et contrôler le résultat
 
 1. Sauvegarde les données à conserver et ferme les applications concernées. Pour tes premiers essais, privilégie un système de test.
-2. Choisis **Désinstaller**. Pour une seule application, règle **Résidus après désinstallation** avant de cliquer sur **Continuer**. Ce choix vaut pour cette opération.
-3. Si tu demandes un point de restauration et que Plume ne peut pas le vérifier, le lot s’arrête avant la première application. Vérifie le produit et la commande dans la confirmation de Plume.
-4. Attends la fin de l’assistant de l’éditeur. Il peut demander des droits supplémentaires, supprimer les préférences ou redémarrer Windows. Plume vérifie deux fois que l’entrée a disparu de Windows.
+2. Dans **Applications**, choisis **Désinstaller**. Vérifie le nom et la commande avant de confirmer. L’assistant de l’éditeur peut demander des droits supplémentaires, supprimer les préférences ou redémarrer Windows.
+3. Une fois le retrait confirmé par Windows, choisis **Normal** pour les dossiers habituels et le registre, ou **Avancé** pour examiner davantage de raccourcis et les traces système. Clique sur **Scanner**. **Plus tard** te ramène aux applications.
+4. Dans **Fichiers et dossiers** et **Registre**, coche les éléments à retirer. **Tout sélectionner** coche seulement les éléments vérifiés. Les clés HKLM, les profils personnels et les dossiers nécessitant Windows se choisissent séparément.
+5. Clique sur **Supprimer la sélection**, vérifie les chemins et confirme. Les éléments sauvegardés par Plume restent récupérables par **Restaurer**. Ils occupent toujours de la place sur le disque.
+6. Si un dossier exige **Retirer avec Windows**, la confirmation précise que le dossier ira dans la Corbeille Windows. Annule si Windows propose une suppression définitive. En cas de refus, tu peux **Réessayer** ou **Terminer**.
+7. Les **éléments conservés** ne demandent aucune action. Ne les supprime pas à la main. Clique sur **Voir pourquoi** pour connaître le motif de chaque ligne. **Terminer** revient aux applications. **Aucun résidu trouvé** vaut pour les emplacements vérifiés.
 
-| Résidus après désinstallation | Après un retrait confirmé sans redémarrage |
-| --- | --- |
-| **Me demander** | Choisir le mode de recherche ou **Plus tard**. |
-| **Recherche ciblée** | Rechercher les dossiers et clés habituels. |
-| **Recherche approfondie** | Examiner aussi les raccourcis, associations et références système. |
-| **Ne pas analyser** | Afficher le résultat du retrait sans lancer de recherche. |
+Le scan attend toujours ton choix après un retrait individuel. L’ancien réglage de scan automatique n’est plus utilisé. Les recherches lancées depuis une fiche suivent le réglage **Recherches manuelles**.
 
-Pour présélectionner un mode à chaque retrait individuel, ouvre **Réglages**, choisis le mode puis active **Analyse automatique après désinstallation**.
+Pour créer un **point de restauration**, fais un clic droit sur l’application, choisis **Options de désinstallation** et coche **Créer un point de restauration**. Pour le demander par défaut, active **Réglages → Point de restauration avant désinstallation**. Si Plume ne peut pas vérifier le point demandé, il ne lance aucun désinstalleur.
 
-Si Windows répertorie encore l’application, **Désinstallation non confirmée** propose les deux recherches en lecture seule. Termine l’assistant, puis clique sur **Vérifier à nouveau**. Tu as jusqu’à cinq minutes pour vérifier la dernière tentative sans relancer le désinstalleur. Si Plume confirme alors le retrait, il te demande toujours quelle recherche lancer. Tu peux choisir **Plus tard**.
+Pour un **lot**, coche les applications, vérifie la liste puis clique sur **Continuer**. Confirme chaque commande séparément. **Arrêter après celle-ci** laisse finir l’assistant en cours. Un refus, une erreur, une demande de redémarrage ou une entrée toujours présente interrompt la file. Dans **Résultat**, choisis les retraits à analyser.
 
-Vérifie les chemins trouvés. Dans les résultats, **F5** relance l’analyse sans relancer le désinstalleur. Une réinstallation détectée invalide l’analyse précédente. Ouvre alors la nouvelle fiche.
+Si Windows répertorie encore l’application, laisse la fenêtre **Désinstallation non confirmée** ouverte. Plume vérifie automatiquement la dernière tentative pendant 30 minutes au maximum. **Vérifier à nouveau** lance un contrôle immédiat sans relancer le désinstalleur. En attendant, les deux recherches sont en lecture seule. **Retour** rouvre le choix après cet aperçu.
 
-**Arrêter après celle-ci** laisse finir l’assistant déjà lancé. Un refus, une erreur, une demande de redémarrage ou une entrée toujours présente interrompt la file.
+Pour l’installation reconnue de **Logi Options+**, Plume vérifie la commande et la signature du désinstalleur Logitech avant de demander une autorisation administrateur à Windows. Si la vérification échoue, utilise les paramètres Windows.
 
 Pour certains produits, la confirmation affiche une note par famille, même en lot. Le guide de l’éditeur s’ouvre dans ton navigateur uniquement sur demande.
 
@@ -105,11 +105,13 @@ Plume garde en lecture seule les dossiers McAfee et les dossiers partagés Autod
 
 ## Reprendre une recherche de résidus
 
-Ouvre **Nettoyage → Résidus d’applications** pour reprendre une recherche.
+Dans **Résidus**, choisis une ligne pour reprendre une recherche.
 
-- **Pendant la session**, choisis l’un des 20 derniers retraits confirmés sans redémarrage pour en relancer l’analyse. Le journal indique le mode, le nombre de résultats et si l’analyse était partielle.
-- **Pour un retrait confirmé plus ancien**, utilise le nom conservé dans le journal. Quand tu fermes Plume, les références de désinstallation expirent. Vérifie chaque chemin car une autre application peut utiliser le même nom.
-- Sous **Désinstallations non confirmées**, choisis **Examiner** pour lancer une recherche ciblée ou approfondie en lecture seule. Après avoir relancé Plume, cette option reste disponible si le nom du journal correspond à une seule application admissible de la liste. Le journal seul ne permet ni de confirmer le retrait ni de déplacer ces résultats.
+- **Désinstallations récentes** regroupe jusqu’à 20 retraits confirmés. Après avoir fermé Plume, **Analyser** utilise le nom du journal. Une recherche par nom seul reste en lecture seule.
+- **Retraits à vérifier** propose **Examiner** pour un aperçu en lecture seule. Si l’entrée a disparu depuis la dernière vérification, **Analyser** permet une recherche par nom. Le journal seul ne confirme aucun retrait.
+- **Rechercher une autre application** ouvre la recherche manuelle. Elle est repliée quand Plume propose des retraits.
+
+Dans les résultats, change le **Mode de recherche** ou appuie sur **F5** pour relancer l’analyse sans rouvrir le désinstalleur. Une réinstallation détectée invalide l’analyse précédente.
 
 Si le nom d’une application comporte un numéro de version, Plume peut repérer son dossier de profil sans ce numéro. Une recherche approfondie peut aussi repérer le dossier de son outil de mise à jour. Ces correspondances restent en lecture seule.
 
@@ -121,11 +123,25 @@ Une référence peut subsister après un retrait réussi. Elle ne suffit pas à 
 
 ## Retrait manuel
 
-Depuis **Nettoyage → Résidus d’applications**, cherche un nom précis ou choisis un dossier ou un fichier EXE. Le chemin sélectionné apparaît sous le champ. En modifiant le nom, tu repasses à une recherche par nom. Une correspondance de nom peut désigner des documents ou une autre application.
+Dans **Résidus → Rechercher une autre application**, choisis un dossier ou un fichier EXE. Sélectionne **Retrait manuel** puis **Rechercher**. Le chemin choisi apparaît sous le champ. Modifier le nom annule le choix du chemin. Les deux modes de recherche par nom restent en lecture seule.
 
 Avec un EXE, Plume examine son dossier parent. Seuls les dossiers de programme admissibles directement sous `%LOCALAPPDATA%\Programs` peuvent être déplacés en retrait manuel. Les autres emplacements choisis sont consultatifs. Le filtre **Déplaçables** apparaît si la liste mélange les deux types de résultats.
 
-La recherche approfondie lit les cibles locales des raccourcis du Bureau et du menu Démarrer sans les ouvrir. Une abréviation du nom du programme peut être reconnue si le dossier et l’EXE déclaré concordent. Les références du registre et les raccourcis ainsi identifiés restent en lecture seule.
+### Retirer un réglage commun à tous les comptes Windows
+
+Après une désinstallation lancée dans Plume, garde la fenêtre ouverte. Choisis **Normal** ou **Avancé** et clique sur **Scanner**. Dans **Registre**, coche la clé HKLM vérifiée, puis clique sur **Supprimer la sélection**. Vérifie le chemin et confirme. Si Windows demande une autorisation, contrôle aussi le chemin dans la confirmation qui suit. Si tu annules dans Plume ou dans Windows, la clé reste en place et ta sélection est conservée. Si tu annules une restauration, la sauvegarde reste disponible.
+
+Plume renomme la clé dans la même branche du registre et conserve une fiche dans ton profil. Pour revenir en arrière, ouvre **Récupération** et clique sur **Restaurer**. Plume ne remplace jamais une clé existante. Il bloque aussi le retour si la sauvegarde a changé ou si un autre programme peut utiliser cet emplacement.
+
+Cette sauvegarde dépend de la branche d’origine et de ta fiche de récupération. Garde-les intactes. Les clés partagées, les clés 32 bits et les clés sans preuve vérifiée avant la désinstallation restent en place.
+
+### Retirer et restaurer un raccourci
+
+Après une désinstallation lancée dans Plume, choisis **Normal** ou **Avancé**, puis **Scanner**. Coche le raccourci dans **Fichiers et dossiers**, clique sur **Supprimer la sélection** et confirme. Plume conserve le fichier pour que tu puisses revenir en arrière.
+
+**Restaurer** remet le raccourci à son emplacement d’origine. Un fichier qui porte déjà le même nom reste intact. Restaurer un raccourci ne réinstalle pas son programme.
+
+Plume vérifie les raccourcis personnels au nom exact du produit, directement sur le Bureau local et à la racine du menu Démarrer du compte. Les raccourcis publics, personnalisés avec des arguments, modifiés ou de provenance incertaine sont conservés. Une recherche par nom après un redémarrage ne suffit pas pour autoriser le retrait.
 
 Plume vérifie aussi certaines paires éditeur/produit et les références de compatibilité Windows, y compris dans le journal de l’Assistant Compatibilité. Plume examine jusqu’à 8 192 noms par clé, sans lire les données de ces valeurs. Une limite atteinte ou un nom illisible entraîne un avertissement. Le rapport indique la clé et le nombre de correspondances. Ces références peuvent subsister après un retrait réussi.
 
@@ -133,17 +149,29 @@ Dans la fiche d’une application protégée, les fichiers restent en lecture se
 
 ## Mettre de côté et restaurer
 
+Dans les résultats détaillés de **Résidus**, pour un seul dossier ou une seule clé, clique sur **Mettre en quarantaine** sur sa ligne, puis vérifie le chemin et confirme. L’action est également accessible par clic droit ou par **…**. Les autres cases cochées restent inchangées. Pour annuler le déplacement, ouvre **Récupération**, clique sur **Restaurer** sur la ligne et confirme.
+
+Une ligne verrouillée précise la raison. Les valeurs d’une clé partagée, les clés système et les dossiers dont le contenu ne peut pas être vérifié restent en place. **Copier le chemin** sert à conserver la référence.
+
+Pour les dossiers admissibles qui nécessitent une intervention de Windows, utilise **Retirer avec Windows**. Windows peut demander ton accord et gère la restauration depuis sa Corbeille. Après un refus, tu peux terminer ou réessayer depuis la ligne.
+
+- Après le retrait, choisis **Avancé** pour inclure les copies temporaires du désinstalleur. Un dossier de Temp au nom exact de l’application peut apparaître en lecture seule. Plume ne parcourt pas le contenu de ce dossier et ne le met pas en quarantaine.
+- Les dossiers au nom proche que Plume peut attribuer à une autre application installée sont écartés. Une correspondance exacte de la cible reste visible.
+- Dans les résultats détaillés ouverts depuis **Résidus**, sous **À vérifier**, coche les lignes voulues ou clique sur **Sélectionner ce groupe**. **Retirer la sélection** envoie les dossiers indiqués à la Corbeille Windows et place les autres éléments sélectionnés en quarantaine. Le récapitulatif indique les deux totaux.
+- Le cache de l’installeur peut être illisible sans droits administrateur. Dans ce cas Plume le laisse verrouillé. La présence d’un nom de dossier ne suffit pas pour autoriser son retrait.
+- Pour Options+, les dossiers vérifiés se restaurent depuis la Corbeille Windows, les réglages du registre depuis **Récupération**. Si Windows propose une suppression définitive, annule.
+- Dans cette vue avec filtres, **Tout sélectionner** laisse le groupe **À vérifier** de côté. **Maj + clic** étend la sélection. Si un filtre masque des éléments cochés, clique sur **Afficher tout** avant de continuer. Le compteur des **éléments conservés** suit les filtres. Ces lignes ne peuvent pas être cochées.
 - Dans **Réglages**, ajoute les chemins à protéger. Les exclusions s’appliquent aux sélections de Plume, y compris les parents et sous-dossiers concernés. Elles ne s’appliquent pas aux assistants tiers.
-- Vérifie les chemins, coche les éléments et choisis **Mettre en quarantaine**. Plume déplace les fichiers sur le même lecteur. L’espace reste occupé. Les clés utilisateur admissibles sont renommées et les entrées orphelines sont masquées.
-- Dans **Quarantaine**, coche les éléments puis choisis **Restaurer**. Le dossier parent doit exister et la destination doit être libre. Si elle a été recréée, conserve séparément les deux versions. Si un dossier de programme a changé en quarantaine, Plume bloque son retour. Garde son contenu et son manifeste pour inspection.
+- Vérifie les chemins, coche les éléments et choisis **Mettre en quarantaine**. Plume déplace les fichiers sur le même lecteur. L’espace reste occupé. Les clés admissibles sont renommées et les entrées orphelines sont masquées.
+- Dans **Récupération**, coche les éléments puis choisis **Restaurer**. Le dossier parent doit exister et la destination doit être libre. Si elle a été recréée, conserve séparément les deux versions. Si un dossier de programme a changé en quarantaine, Plume bloque son retour. Garde son contenu et son manifeste pour inspection.
 - Pour un dossier **Programme local**, Plume vérifie aussi le contenu des fichiers par SHA-256. La limite est de 512 Mio, 8 192 entrées et 64 niveaux. Une ancienne quarantaine sans empreinte reste restaurable après avertissement. Son envoi à la Corbeille est bloqué.
 - **Corbeille** s’applique aux fichiers et dossiers. Elle retire aussi leur manifeste de Plume. Si Windows propose une suppression définitive, annule pour préserver les données. Pour revenir depuis la Corbeille Windows, restaure le dossier entier, puis rouvre la quarantaine.
 
 ## Nettoyage et données locales
 
-Dans **Nettoyage → Fichiers et caches**, les fichiers temporaires sont filtrés au premier niveau par extension, par ancienneté et par date de dernier accès. Windows peut fournir des dates incomplètes. Ferme les navigateurs avant de déplacer leurs caches. Les listes de documents récents ciblent les raccourcis locaux `.lnk`.
+Dans **Outils → Fichiers et caches**, les fichiers temporaires sont filtrés au premier niveau par extension, par ancienneté et par date de dernier accès. Windows peut fournir des dates incomplètes. Ferme les navigateurs avant de déplacer leurs caches. Les listes de documents récents ciblent les raccourcis locaux `.lnk`.
 
-**Outils Windows** regroupe les raccourcis système, dont **Créer un point de restauration**.
+**Outils** donne aussi accès à **Démarrage** et aux raccourcis Windows, dont **Créer un point de restauration**.
 
 Le journal et la quarantaine se trouvent dans `%LOCALAPPDATA%\Plume-Data`. Les préférences et exclusions sont dans le profil WebView2. Les entrées de démarrage suspendues sont sous `HKCU\Software\Plume\Suspended`. Avant de cesser d’utiliser Plume, restaure les éléments et les démarrages à conserver.
 

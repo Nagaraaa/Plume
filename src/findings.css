@@ -1,0 +1,200 @@
+.findingBar .search {
+  min-width: 130px;
+}
+.findingBar .seg {
+  flex: none;
+}
+.findingResults .summary,
+.findingSize,
+.findingFooter {
+  font-variant-numeric: tabular-nums;
+}
+.findingResults .selectVisible {
+  height: 100%;
+  gap: 9px;
+  color: var(--text);
+  font-size: 13px;
+}
+.findingResults .selectVisible::before {
+  content: none;
+}
+.findingResults .file {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 66px;
+}
+.selectVisible > span:last-child {
+  color: var(--muted);
+  font-size: 12px;
+}
+.selectVisible .check {
+  display: grid;
+  place-items: center;
+}
+.selectVisible[aria-checked]:not([aria-checked="false"]) .check {
+  border-color: var(--solid);
+  background: var(--solid);
+}
+.findingResults .selectable {
+  cursor: pointer;
+}
+.findingResults .selectable .flex,
+.findingResults .selectable .flex * {
+  user-select: none;
+}
+.findingResults .selectable:hover {
+  background: var(--hover);
+}
+.findingResults .selectable:hover .check,
+.selectVisible:hover .check {
+  border-color: var(--focus);
+}
+.findingResults .selectable.checked {
+  background: var(--select);
+}
+.findingResults .selectable.checked:hover {
+  background: var(--tint);
+}
+.findingResults .selectable.checked small,
+.findingResults .selectable.checked .findingSize {
+  color: var(--secondary);
+}
+.findingResults .selectable.checked > svg {
+  color: var(--focus);
+}
+.findingResults .reviewedHeading,
+.findingResults .protectedHeading {
+  padding: 8px 17px;
+  background: var(--field);
+  color: var(--secondary);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 500;
+}
+.findingResults .reviewedGroup {
+  --review: #efc378;
+}
+.light .findingResults .reviewedGroup {
+  --review: #85520a;
+}
+.findingResults .reviewedHeading {
+  min-height: 40px;
+  padding: 4px 10px 4px 17px;
+  color: var(--review);
+}
+.reviewedHeading button {
+  padding: 6px 8px;
+  border-radius: 6px;
+  color: var(--text);
+}
+.reviewedHeading button:hover {
+  background: var(--hover);
+}
+.findingResults .file.reviewed {
+  box-shadow: inset 2px 0 color-mix(in srgb, var(--review) 65%, transparent);
+}
+.findingResults .protected .flex b,
+.findingResults .protected .lock {
+  color: var(--secondary);
+}
+.findingResults .protected.ignored {
+  opacity: 1;
+}
+.findingResults .protected.ignored .flex b {
+  color: var(--muted);
+}
+.findingResults .file.association {
+  contain-intrinsic-size: auto 44px;
+  min-height: 44px;
+  padding-block: 5px;
+}
+.findingResults details {
+  margin: 0;
+  border-top: 0;
+}
+.findingResults .keptItems .findingReason {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.findingResults summary {
+  padding: 10px 17px;
+  border-bottom: 1px solid var(--rule);
+}
+.findingSize {
+  white-space: nowrap;
+}
+.findingResults .fileActions {
+  flex: none;
+}
+.findingResults .fileActions button {
+  width: 31px;
+  height: 31px;
+}
+@media (hover: hover) {
+  .findingResults
+    .file:not(:hover):not(:focus-within)
+    .fileActions:not(:has([aria-expanded="true"])) button:not(.findingMore) {
+    opacity: 0;
+  }
+}
+.rowAction.btn {
+  font-size: 12px;
+  padding-inline: 8px;
+  color: var(--focus);
+}
+.findingMore[aria-expanded="true"] {
+  background: var(--hover);
+}
+.menu.findingMenu {
+  position: fixed;
+  right: auto;
+  width: 240px;
+  z-index: 9;
+}
+.findingMenu .findingReason {
+  padding: 8px 10px;
+  color: var(--secondary);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.findingMenu .findingReason svg {
+  flex: none;
+}
+.findingMenu button:first-child {
+  color: var(--focus);
+}
+.findingFooter .selectionCount {
+  color: var(--text);
+  gap: 6px;
+  font-weight: 500;
+}
+.findingFooter .selectionSize {
+  color: var(--muted);
+  font-weight: 400;
+}
+.findingFooter .hiddenSelection {
+  gap: 6px;
+  padding: 6px 8px;
+  color: var(--focus);
+  border-radius: 6px;
+}
+.findingFooter .hiddenSelection:hover {
+  background: var(--tint);
+}
+.findingFooter .hiddenSelection svg {
+  width: 14px;
+}
+@media (max-width: 1050px) {
+  .findingFooter:has(.hiddenSelection) .selectionSize {
+    display: none;
+  }
+  .findingFooter .hiddenSelection {
+    padding-inline: 3px;
+  }
+  .findingBar .search kbd {
+    display: none;
+  }
+}
+
+.dense .findingResults .item.file {
+  padding-inline: 17px 15px;
+}

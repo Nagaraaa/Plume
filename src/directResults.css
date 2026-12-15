@@ -1,0 +1,111 @@
+.directResults {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  font-variant-numeric: tabular-nums;
+}
+.directTools {
+  border-bottom: 1px solid var(--border);
+  padding: 0 calc(var(--gutter) + 8px) 9px;
+  min-height: 34px;
+}
+.directTools .selectVisible {
+  gap: 12px;
+  min-height: 28px;
+}
+.directList {
+  padding: 14px var(--gutter) 16px;
+  overflow-wrap: anywhere;
+}
+.directList > * + * {
+  margin-top: 20px;
+}
+.directGroup h2 {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: normal;
+  margin-bottom: 6px;
+}
+.directGroup h2 span {
+  color: var(--secondary);
+  font-weight: 400;
+  font-size: 13px;
+}
+.directRow {
+  border-bottom: 1px solid var(--rule);
+  padding-right: 8px;
+}
+.directItem {
+  flex: 1;
+  min-width: 0;
+  padding: 12px 8px;
+  gap: 12px;
+  white-space: normal;
+  text-align: left;
+}
+/* Full-width checkboxes already have generous hit targets. The small
+   checkbox expansion would overlap the rows above and below. */
+.directResults button[role="checkbox"]::before {
+  content: none;
+}
+.directRow .directItem > svg {
+  color: var(--secondary);
+}
+.directRow:has(button.directItem:hover) {
+  background: var(--hover);
+}
+.directItem:hover .check {
+  border-color: var(--focus);
+}
+.directRow[data-checked="true"] {
+  background: var(--select);
+}
+.directRow[data-checked="true"] .directItem > svg,
+.directTools .selectVisible:hover,
+.directDone,
+.directList .empty > svg {
+  color: var(--focus);
+}
+.directItem .check {
+  display: grid;
+  place-items: center;
+}
+.directItem[aria-checked="true"] .check {
+  border-color: var(--solid);
+  background: var(--solid);
+}
+.directItem .muted {
+  white-space: nowrap;
+}
+.directRow small {
+  margin-top: 3px;
+  font-weight: 400;
+}
+.directPath {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.directList .directLocked {
+  border: none;
+}
+.directLocked .directItem {
+  user-select: text;
+}
+.directBar {
+  padding: 16px var(--gutter);
+  border-top: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.directBar .muted {
+  margin-right: 6px;
+}
+.directList [role="alert"],
+.directList .empty > svg.lucide-triangle-alert {
+  color: var(--danger);
+}
+.progress progress {
+  accent-color: var(--focus);
+  height: 6px;
+  width: 98px;
+}

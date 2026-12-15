@@ -3,6 +3,8 @@
 mod http;
 #[path = "update_install.rs"]
 mod install;
+#[cfg(not(test))]
+pub(crate) use install::locked_self;
 pub(crate) use install::{remember_executable, swapping};
 #[path = "update_signature.rs"]
 mod signature;

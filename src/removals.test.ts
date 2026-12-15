@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
-import { preferenceData, type AppInfo, type Log } from "./model"
-import { recentTargets, unconfirmedTargets } from "./removals"
+import { formatSize, preferenceData, type AppInfo, type Log } from "./model"
+import { delayedTargets, recentTargets, unconfirmedTargets } from "./removals"
 
 const name = "PolarisNotes 3.12.4-127"
 const app = { id: "app1", name, family: "sample" } as AppInfo
@@ -8,15 +8,24 @@ const removal = { app, receipt: "current-session" }
 const entry: Log = { date: "14/12/2026 10:15", name, action: "Entrée retirée de Windows" }
 
 describe("post-uninstall scan", () => {
-  it("only starts automatically with explicit opt-in", () => {
-    expect(preferenceData(null).after).toBe("ask")
-    for (const after of [true, false, "ask", "unknown", null])
-      expect(preferenceData(JSON.stringify({ after })).after).toBe("ask")
-    expect(preferenceData(JSON.stringify({ after: "auto" })).after).toBe("auto")
+  it("never inherits automatic scans from previous preferences", () => {
+    expect(preferenceData(null)).not.toHaveProperty("after")
+    for (const after of [true, false, "ask", "auto", "prompt", null])
+      expect(preferenceData(JSON.stringify({ after }))).not.toHaveProperty("after")
+  })
+
+  it("spells out small file sizes in French and keeps registry placeholders empty", () => {
+    expect(formatSize(0)).toBe("—")
+    expect(formatSize(1)).toBe("1 octet")
+    expect(formatSize(25)).toBe("25 octets")
+    expect(formatSize(1024)).toBe("1 Ko")
+    expect(formatSize(25, "en")).toBe("25 B")
   })
 
   it("never recovers a receipt from the journal", () => {
-    expect(recentTargets([], [{ ...entry, ...removal }], [])).toEqual([{ name, date: entry.date }])
+    expect(recentTargets([], [{ ...entry, ...removal }], [])).toEqual([
+      { name, date: entry.date },
+    ])
   })
 
   it("keeps the most recent session receipt and date just once", () => {
@@ -48,7 +57,9 @@ describe("post-uninstall scan", () => {
       "Vérification impossible",
     ])
       expect(recentTargets([], [{ ...entry, action }, entry], [])).toEqual([])
-    expect(recentTargets([], [null as unknown as Log, { ...entry, name: "C:/sample" }], [])).toEqual([])
+    expect(
+      recentTargets([], [null as unknown as Log, { ...entry, name: "C:/sample" }], []),
+    ).toEqual([])
   })
 
   it("limits the list to the 20 most recent distinct apps", () => {
@@ -157,6 +168,24 @@ describe("unconfirmed uninstalls", () => {
     }))
     const history = apps.map((item) => ({ ...present, name: item.name }))
     const rows = unconfirmedTargets(live, history, [installed, ...apps])
-    expect(rows.map((item) => item.name)).toEqual([name, "Sample 0", "Sample 1", "Sample 2", "Sample 3"])
+    expect(rows.map((item) => item.name)).toEqual([
+      name,
+      "Sample 0",
+      "Sample 1",
+      "Sample 2",
+      "Sample 3",
+    ])
   })
+})
+
+it("suggests the name of a late removal without trusting a historical receipt", () => {
+  const stale = { ...entry, action: "Entrée toujours présente", ...removal, pending: "invalid" }
+  expect(delayedTargets([stale, stale], [], [])).toEqual([{ name, date: entry.date }])
+  expect(delayedTargets([stale], [app], [])).toEqual([])
+  expect(delayedTargets([stale], [], [{ name, removal }])).toEqual([])
+  expect(delayedTargets([entry, stale], [], [])).toEqual([])
+  expect(delayedTargets([{ ...stale, name: "C:/file" }], [], [])).toEqual([])
+  expect(delayedTargets([{ ...entry, action: "Redémarrage demandé" }, stale], [], [])).toEqual(
+    [],
+  )
 })

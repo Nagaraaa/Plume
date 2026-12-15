@@ -17,8 +17,12 @@ use windows_sys::Win32::Storage::FileSystem::{
 const HEADER: &[u8] = &[
     76, 0, 0, 0, 1, 0x14, 2, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46,
 ];
+mod verified;
+pub(crate) use verified::{capture, move_verified, offer, recheck, validate, Proof};
+
 const MAX_LINK: u64 = 65536;
-const CATEGORY: &str = "Raccourci";
+pub(crate) const CATEGORY: &str = "Raccourci";
+const PUBLIC_LINK: &str = "Raccourci commun aux comptes Windows · lecture seule";
 const MATCH: &str = "Cible liée à l’application · lecture seule";
 
 fn number(data: &[u8], at: usize) -> Option<usize> {
@@ -108,7 +112,14 @@ fn plain(path: &Path) -> bool {
 }
 
 fn read_target(path: &Path) -> Option<PathBuf> {
-    if !path.extension()?.eq_ignore_ascii_case("lnk") || !plain(path) {
+    if !path.extension()?.eq_ignore_ascii_case("lnk") {
+        return None;
+    }
+    target(&read_bytes(path)?)
+}
+
+fn read_bytes(path: &Path) -> Option<Vec<u8>> {
+    if !plain(path) {
         return None;
     }
     let file = fs::OpenOptions::new()
@@ -116,6 +127,10 @@ fn read_target(path: &Path) -> Option<PathBuf> {
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)
         .ok()?;
+    read_handle(&file)
+}
+
+fn read_handle(file: &fs::File) -> Option<Vec<u8>> {
     let m = file.metadata().ok()?;
     if !safe(&m) || !m.is_file() || m.len() > MAX_LINK {
         return None;
@@ -125,7 +140,7 @@ fn read_target(path: &Path) -> Option<PathBuf> {
     if bytes.len() as u64 != m.len() {
         return None;
     }
-    target(&bytes)
+    Some(bytes)
 }
 
 pub fn extend(out: &mut Vec<Item>, app: &App) {
@@ -138,11 +153,13 @@ pub fn extend(out: &mut Vec<Item>, app: &App) {
         return;
     };
     let menu = r"Microsoft\Windows\Start Menu\Programs";
+    let public_desktop = envpath("PUBLIC").join("Desktop");
+    let public_menu = envpath("PROGRAMDATA").join(menu);
     let mut pending = vec![
         (envpath("APPDATA").join(menu), 5),
-        (envpath("PROGRAMDATA").join(menu), 5),
+        (public_menu.clone(), 5),
         (envpath("USERPROFILE").join("Desktop"), 0),
-        (envpath("PUBLIC").join("Desktop"), 0),
+        (public_desktop.clone(), 0),
     ];
     let mut budget = 6000;
     let limit = out.len() + 64;
@@ -180,19 +197,24 @@ pub fn extend(out: &mut Vec<Item>, app: &App) {
                 continue;
             };
             let matched = identity.matches(&exe);
+            let reason = if path.starts_with(&public_desktop) || path.starts_with(&public_menu) {
+                PUBLIC_LINK
+            } else {
+                MATCH
+            };
             let Some(path) = path.to_str() else { continue };
             if let Some(it) = out
                 .iter_mut()
                 .find(|it| it.category == CATEGORY && it.path.eq_ignore_ascii_case(path))
             {
                 it.note = if matched {
-                    MATCH
+                    reason
                 } else {
                     "Cible différente · lecture seule"
                 }
                 .into();
             } else if matched {
-                if let Some(item) = crate::cleanup::inspect(path.into(), CATEGORY, MATCH, false) {
+                if let Some(item) = crate::cleanup::inspect(path.into(), CATEGORY, reason, false) {
                     out.push(item);
                 }
             }

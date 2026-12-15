@@ -176,12 +176,21 @@ pub fn resolve(token: &str, name: &str) -> Res<App> {
         .resolve(token, name)
 }
 
-// A picked path outside the per-user Programs folder never authorizes other
-// similarly named directories. Keep the chosen location visible for inspection.
+#[cfg(test)]
+pub(crate) fn fixture_token(dir: PathBuf) -> String {
+    let selection = Selection::new(dir, false).unwrap();
+    let token = selection.choice.token.clone();
+    *LAST.lock().unwrap() = Some(selection);
+    token
+}
+
+// A picker token only identifies the selected program directory. Its name
+// cannot authorize moves of sibling profiles, even in manual removal mode.
 pub fn constrain(rows: &mut Vec<cleanup::Item>, app: &App) {
     let dir = Path::new(&app.location);
-    if !scope::is_program_folder(dir) {
-        for row in rows.iter_mut().filter(|r| r.movable) {
+    let program = scope::is_program_folder(dir);
+    for row in rows.iter_mut().filter(|r| r.movable) {
+        if !program || row.category != "Programme local" || Path::new(&row.path) != dir {
             row.movable = false;
             row.note = "Emplacement distinct · lecture seule".into();
         }

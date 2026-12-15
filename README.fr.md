@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://nagaraaa.github.io/Plume/?lang=fr"><strong>Essayer la démo</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases/tag/v0.9.2"><strong>Télécharger 0.9.2</strong></a><br>
+  <a href="https://nagaraaa.github.io/Plume/?lang=fr"><strong>Essayer la démo</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases/tag/v0.12.6"><strong>Télécharger 0.12.6</strong></a><br>
   Windows x64 · <strong>Préversion non signée</strong>
 </p>
 
@@ -26,8 +26,8 @@ Quand tu retires une application, ses réglages et ses caches peuvent rester sur
 
 Mesure un dossier sans rien désinstaller. Plume nécessite WebView2 et Windows PowerShell 5.1.
 
-1. Extrais le ZIP portable (`Plume-v0.9.2-windows-x64.zip`) puis lance `Plume.exe` avec ton compte habituel.
-   Sur un nouveau profil, tu peux choisir **Passer** et revoir les quatre étapes du tutoriel dans **Réglages** ou **Quarantaine**.
+1. Extrais le ZIP portable (`Plume-v0.12.6-windows-x64.zip`) puis lance `Plume.exe` avec ton compte habituel.
+   Sur un nouveau profil, tu peux choisir **Passer** et revoir les quatre étapes du tutoriel dans **Réglages** ou **Récupération**.
 2. Dans **Applications**, clique sur le nom d’une application dont la fiche indique un **Emplacement**.
 3. Sous **Sur le disque**, clique sur **Mesurer**. Compare le résultat à la **Taille déclarée**. Le signe `≥` indique une mesure partielle.
 
@@ -55,13 +55,13 @@ Appuie sur <kbd>Ctrl</kbd> + <kbd>F</kbd> pour rechercher une application. La lo
 
 ## Mettre à jour Plume
 
-Si tu utilises la 0.7.0 ou une version antérieure, [télécharge la 0.9.2 manuellement](https://github.com/Nagaraaa/Plume/releases/tag/v0.9.2). Dès la 0.8.0, ouvre **Réglages → Mises à jour** et choisis **Vérifier maintenant**. L’option **Vérifier au démarrage** est désactivée par défaut.
+Si tu utilises la 0.7.0 ou une version antérieure, [télécharge la 0.12.6 manuellement](https://github.com/Nagaraaa/Plume/releases/tag/v0.12.6). Dès la 0.8.0, ouvre **Réglages → Mises à jour** et choisis **Vérifier maintenant**. L’option **Vérifier au démarrage** est désactivée par défaut.
 
 Lis les nouveautés, puis choisis **Installer et relancer**. Plume vérifie la mise à jour et garde l’ancien exécutable dans le même dossier. Exporte ton rapport de suivi avant le redémarrage.
 
 ## Suivre une installation
 
-Dans **Suivi**, choisis **Démarrer le suivi** avant de lancer l’installateur. Garde Plume ouvert. Une fois l’installation terminée, clique sur **Comparer** pour voir les changements dans les fichiers et le registre.
+Dans **Outils → Suivre une installation**, clique sur **Démarrer le suivi** avant de lancer l’installateur. Garde Plume ouvert. Une fois l’installation terminée, reviens dans **Suivi en cours** et clique sur **Comparer** pour voir les changements dans les fichiers et le registre.
 
 ![Suivi d’installation avec les changements relevés entre les deux mesures](docs/images/suivi.png)
 
@@ -71,40 +71,55 @@ Si le suivi repère une nouvelle application inscrite dans Windows, Plume protè
 
 ## Que faire des résidus ?
 
-Quand tu confirmes le retrait d’une seule application, règle **Résidus après désinstallation** sur **Me demander**, **Recherche ciblée**, **Recherche approfondie** ou **Ne pas analyser**. Avec **Me demander**, tu peux choisir une recherche ou **Plus tard** une fois le retrait confirmé.
+Choisis **Désinstaller** et vérifie la commande avant de confirmer. Pour créer un point de restauration au préalable, fais un clic droit sur l’application puis choisis **Options de désinstallation**. Plume affiche aussi cette étape pour un lot, une précaution particulière ou un point de restauration demandé par défaut.
 
-![Choix de la recherche après la désinstallation de Boreal Notes](docs/images/choix-recherche.png)
+Après un retrait individuel confirmé, choisis **Normal** ou **Avancé** et clique sur **Scanner**. Coche les éléments voulus dans **Fichiers et dossiers** et **Registre**, puis clique sur **Supprimer la sélection**. Vérifie les chemins et confirme.
 
-Si Windows répertorie encore l’application, les deux recherches restent en lecture seule. Tu as jusqu’à cinq minutes pour cliquer sur **Vérifier à nouveau** sans relancer le désinstalleur. Si le retrait est confirmé, Plume te redonne le choix.
+![Dossiers et clés sélectionnés pour le retrait](docs/images/resultats-directs.png)
 
-Retrouve les retraits récents dans **Nettoyage → Résidus d’applications**. Après avoir relancé Plume, vérifie chaque chemin lors des recherches par nom. Sous **Désinstallations non confirmées**, choisis **Examiner** pour revoir les applications correspondantes en lecture seule.
+Les deux modes proposent les raccourcis vérifiés de ton Bureau et de ton menu Démarrer. **Restaurer** remet le raccourci à sa place sans réinstaller le logiciel.
+
+Une clé HKLM vérifiée concerne tous les comptes Windows. Coche-la dans **Registre**, vérifie le chemin et confirme. Si Windows demande une autorisation, vérifie à nouveau le chemin dans Plume. Une annulation laisse la clé et la sélection intactes. **Restaurer** lui rend son nom d’origine. La sauvegarde reste dans la même branche du registre.
+
+**Tout sélectionner** exclut les clés HKLM, les profils personnels et les dossiers nécessitant Windows. Ne supprime pas les **éléments conservés** à la main. **Voir pourquoi** indique la raison pour chacun.
+
+Le lien **Restaurer** ouvre **Récupération**. Pour un dossier traité par **Retirer avec Windows**, utilise la Corbeille Windows. Si tu refuses l’autorisation, tu peux **Réessayer** ou **Terminer**.
+
+Si Windows répertorie encore l’application, laisse le choix de recherche ouvert. Plume vérifie automatiquement la dernière tentative pendant 30 minutes au maximum. **Vérifier à nouveau** lance un contrôle immédiat sans relancer le désinstalleur. Les deux recherches restent en lecture seule tant que le retrait est en attente.
+
+Retrouve les retraits récents dans **Résidus**. Sous **Retraits à vérifier**, **Examiner** ouvre un aperçu en lecture seule. Si l’entrée a disparu, **Analyser** permet une recherche par nom. La recherche par nom seul reste en lecture seule. Les lignes verrouillées en indiquent la raison.
 
 | Mode | Usage |
 | --- | --- |
-| **Recherche ciblée** | Repérer les dossiers et clés de registre au nom de l’application. Les dossiers repérés en omettant le numéro de version du nom restent en lecture seule. |
-| **Recherche approfondie** | Examiner les associations, les chemins éditeur/produit, les raccourcis et les références de démarrage et de compatibilité. Retrouver certaines copies temporaires du désinstalleur par SHA-256. |
-| **Retrait manuel** | Dans **Résidus d’applications**, choisis un dossier ou un EXE. Seuls les dossiers de programme admissibles de ton profil peuvent être déplacés de cette façon. |
+| **Normal** | Repérer les dossiers et clés de registre au nom de l’application. Les dossiers repérés en omettant le numéro de version du nom restent en lecture seule. |
+| **Avancé** | Examiner les associations, les chemins éditeur/produit, les raccourcis et les références de démarrage et de compatibilité. Après un retrait confirmé, signaler en lecture seule un dossier Temp au nom exact du produit. Les copies du désinstalleur sont vérifiées séparément par SHA-256. |
+| **Retrait manuel** | Déplie **Résidus → Rechercher une autre application** pour choisir un dossier ou un EXE. Seuls les dossiers de programme admissibles de ton profil peuvent être déplacés de cette façon. |
 | **Examiner l’entrée orpheline** | Si le désinstalleur EXE est introuvable, ouvre la fiche de l’application. Tu peux masquer une entrée admissible de ton compte sans retirer les fichiers du programme. |
 
-En recherche approfondie, le filtre **Système** regroupe les références trouvées dans les services, les pilotes et les tâches planifiées. Plume les affiche en lecture seule.
+Dans les résultats détaillés de **Résidus**, le filtre **Système** regroupe les références trouvées dans les services, les pilotes et les tâches planifiées. Plume les affiche en lecture seule.
 
-Ici, Windows ne liste plus Boreal Notes. **Déplaçables** isole le dossier du programme. Les deux associations restent en lecture seule. La touche <kbd>F5</kbd> relance l’analyse sans relancer le désinstalleur.
+Dans cette vue, coche séparément les résidus du groupe **À vérifier**. Les dossiers d’installation vides admissibles et les dossiers vérifiés de Logi Options+ vont à la Corbeille Windows. La clé de réglages d’Options+ se restaure depuis **Récupération**. Les lignes verrouillées restent en lecture seule.
 
-![Résultats du retrait manuel de Boreal Notes avec les deux associations protégées](docs/images/apres-retrait.png)
+**Tout sélectionner** ne coche que les éléments ordinaires affichés. Si un filtre masque des éléments cochés, clique sur **Afficher tout** avant de continuer. La touche <kbd>F5</kbd> relance l’analyse sans relancer le désinstalleur.
+
+![Deux résidus de Boreal Notes sélectionnés et une association protégée](docs/images/apres-retrait.png)
 
 Pour certains produits Riot, Adobe, McAfee, Norton et Autodesk, la confirmation affiche une précaution et un lien vers le guide de l’éditeur. Plume protège les dossiers McAfee et les bibliothèques de matériaux Autodesk qu’il reconnaît.
+
+Pour les installations reconnues de **Logi Options+**, Plume vérifie le chemin, la commande et la signature du désinstalleur Logitech avant de demander une autorisation administrateur à Windows.
 
 <details>
 <summary><strong>Autres outils</strong> · Démarrage, nettoyage et rapports</summary>
 
 - **Identifier** une application à partir d’un fichier EXE ou d’une fenêtre.
 - **Désinstaller en série** avec confirmation de chaque commande et arrêt du lot en cas d’échec ou de redémarrage demandé.
-- **Réparer** les produits Windows Installer compatibles et suspendre des entrées de démarrage du compte courant.
-- **Nettoyage → Fichiers et caches** regroupe les fichiers temporaires, les caches de navigateurs et les raccourcis récents.
-- **Outils Windows** regroupe les raccourcis système et l’action **Créer un point de restauration**.
+- **Réparer** les produits Windows Installer compatibles depuis la fiche de l’application.
+- Suspendre des entrées du compte courant dans **Outils → Démarrage**.
+- **Outils → Fichiers et caches** regroupe les fichiers temporaires, les caches de navigateurs et les raccourcis récents.
+- **Outils** regroupe aussi les raccourcis Windows et l’action **Créer un point de restauration**.
 - **Exporter** la sélection filtrée en CSV, texte tabulé ou HTML autonome.
 
-![Recherche manuelle et désinstallations récentes dans Nettoyage](docs/images/nettoyage.png)
+![Désinstallations récentes dans Résidus](docs/images/nettoyage.png)
 
 </details>
 

@@ -114,6 +114,58 @@ fs.mkdirSync(out, { recursive: true })
           bytes: 0,
         },
       ]
+      const shortcutHits = [
+        {
+          ...hits[0], id: "verified", category: "Raccourci", name: "Boreal Notes.lnk",
+          path: profile + "\\Desktop\\Boreal Notes.lnk", bytes: 530,
+          digest: "a1".repeat(32), note: "Raccourci vérifié",
+        },
+        {
+          ...hits[0], id: "sharedLink", category: "Raccourci", name: "Boreal Notes.lnk",
+          path: "C:\\Users\\Public\\Desktop\\Boreal Notes.lnk", bytes: 530,
+          movable: false, note: "Raccourci commun aux comptes Windows · lecture seule",
+        },
+      ]
+      const machineKeyHits = [
+        {
+          ...hits[1], id: "personal", name: "Boreal Notes", movable: true,
+          path: "HKCU\\Software\\Boreal Notes", note: "Clé utilisateur · renommage réversible",
+        },
+        {
+          ...hits[1], id: "nativeKey", name: "Boreal Notes", movable: true,
+          path: "HKLM\\Software\\Boreal\\Boreal Notes",
+          digest: "ab".repeat(32), note: "Clé de l’application vérifiée",
+        },
+        {
+          ...hits[1], id: "wowKey", name: "Boreal Notes", movable: false,
+          path: "HKLM\\Software\\WOW6432Node\\Boreal Notes",
+          note: "Clé non prise en charge.",
+        },
+        {
+          ...hits[1], id: "nameOnly", name: "Boreal Notes", movable: false,
+          path: "HKLM\\Software\\Boreal Notes", note: "Propriétaire de la clé non confirmé",
+        },
+      ]
+      const reviewHits = [
+        {
+          ...hits[0], id: "ordinary", name: "Boreal Notes",
+          path: profile + "\\AppData\\Local\\Boreal Notes",
+        },
+        {
+          ...hits[0], id: "profile", name: "Boreal Notes", reviewed: true,
+          path: profile + "\\AppData\\Roaming\\Boreal Notes",
+          note: "Dossier de l’application · quarantaine",
+        },
+        {
+          ...hits[0], id: "machine", name: "Boreal Notes", reviewed: true, systemBin: true,
+          path: "C:\\Program Files\\Boreal Notes",
+          note: "Corbeille Windows · autorisation possible",
+        },
+        {
+          ...hits[1], id: "locked", name: "Boreal Notes",
+          path: "HKCU\\Software\\Classes\\BorealNotes.txt",
+        },
+      ]
       // Synthetic app icons stand in for native PE and Store resources. QA only.
       const icons = {}
       const palettes = [
@@ -187,7 +239,7 @@ fs.mkdirSync(out, { recursive: true })
             if (window.simulate === "update-signature") throw "signature"
             if (window.simulate !== "update-available") return null
             return {
-              version: "0.9.3",
+              version: "0.12.7",
               fr: ["Un détail corrigé."],
               en: ["One fix."],
               size: 12345678,
@@ -238,6 +290,7 @@ fs.mkdirSync(out, { recursive: true })
                 window.finishMock = () => resolve({ gone: true, restart: false })
               })
             if (window.simulate === "restart") return { gone: true, restart: true }
+            if (window.simulate === "decline") throw "Désinstallation annulée."
             if (window.simulate === "cancel") throw new Error("Operation cancelled by user")
             if (window.simulate === "present")
               return { gone: false, restart: false, pending: "trial-" + opt.id }
@@ -344,11 +397,36 @@ fs.mkdirSync(out, { recursive: true })
           if (cmd === "inspect_install") return { bytes: 54525952, partial: false }
           if (cmd === "checkpoint") throw new Error("Point refusé pour le test")
           if (cmd === "change_files") {
+            if (window.machineKeyDemo) {
+              const rows = (opt.restore ? saved : machineKeyHits).filter(it => opt.ids.includes(it.id))
+              if (opt.recycle || rows.length !== opt.ids.length || rows.some(it => !opt.restore && !it.movable))
+                throw new Error("Unexpected registry selection")
+              if (window.machineKeyDemo === "cancel") return { done: [], denied: [], errors: [], cancelled: true }
+              if (window.machineKeyDemo === "partial" && opt.restore && rows.length === 2) {
+                saved = rows.slice(1)
+                return { done: [rows[0].id], denied: [], errors: [], cancelled: true }
+              }
+              if (window.machineKeyDemo === "failed")
+                return { done: [], errors: ["Windows a refusé la modification. La clé reste en place."] }
+              saved = opt.restore ? [] : rows.map(it => ({
+                ...it, id: "saved-" + it.id, date: "15/12/2026 10:30", restoreOnly: true, movable: false,
+              }))
+              return { done: opt.ids, errors: [] }
+            }
             if (opt.restore) saved = []
-            else
-              saved = hits
+            else if (window.shortcutDemo === "cancel") return { done: [], denied: [], errors: [], cancelled: true }
+            else if (window.reviewDemo) {
+              const rows = reviewHits.filter((row) => opt.ids.includes(row.id))
+              if (opt.recycle || rows.length !== opt.ids.length || rows.some((row) => !row.movable))
+                throw new Error("Unexpected review selection")
+              window.binned = rows.filter((row) => row.systemBin).map((row) => row.id)
+              saved = rows
+                .filter((row) => !row.systemBin)
+                .map((row) => ({ ...row, date: "14/12/2026 10:30" }))
+            } else
+              saved = (window.shortcutDemo ? shortcutHits : hits)
                 .filter((it) => opt.ids.includes(it.id))
-                .map((it) => ({ ...it, date: "14/12/2026 10:30" }))
+                .map((it) => ({ ...it, date: "14/12/2026 10:30", restoreOnly: !!window.shortcutDemo }))
             return { done: opt.ids, errors: [] }
           }
           if (cmd === "inventory_list") {
@@ -413,6 +491,32 @@ fs.mkdirSync(out, { recursive: true })
                   category: "Valeur de registre",
                   note: "Association partagée · lecture seule",
                 })),
+              ],
+            }
+          }
+          if (cmd === "scan" && (window.reviewDemo || window.directDemo) && opt.receipt === "receipt-app1" && opt.mode === "deep") {
+            const rows = window.directDemo
+              ? reviewHits.map(row => row.id === "profile" ? { ...row, reviewed: false, systemBin: false } : row)
+              : reviewHits
+            return { hits: rows, incomplete: [], localFolders: ["ordinary"] }
+          }
+          if (cmd === "scan" && window.shortcutDemo && opt.receipt === "receipt-app1" && opt.mode === "deep")
+            return { hits: shortcutHits, incomplete: [] }
+          if (cmd === "scan" && window.machineKeyDemo && opt.receipt === "receipt-app1" && ["standard", "deep"].includes(opt.mode)) {
+            const rows = machineKeyHits.map(it => window.machineKeyDemo === "cancel" && it.id === "nativeKey"
+              ? { ...it, note: "Clé de l’application vérifiée · autorisation Windows" }
+              : it)
+            return { hits: rows, incomplete: [] }
+          }
+          if (cmd === "scan" && window.selectionDemo && opt.receipt === "receipt-app1" && opt.mode === "deep") {
+            return {
+              incomplete: [],
+              localFolders: ["local"],
+              hits: [
+                { ...hits[0], id: "prefs", name: "Boreal Notes", path: profile + "\\AppData\\Roaming\\Boreal Notes" },
+                { ...hits[0], id: "local", name: "Boreal Notes", path: profile + "\\AppData\\Local\\Boreal Notes", bytes: 3058291 },
+                { ...hits[1], id: "key", name: "Boreal Notes", path: "HKCU\\Software\\Boreal Notes", movable: true, note: "Clé utilisateur · renommage réversible" },
+                { ...hits[1], id: "assoc", name: "Boreal Notes", path: "HKCU\\Software\\Classes\\.boreal\\OpenWithProgids → BorealNotes", category: "Valeur de registre", note: "Association partagée · lecture seule" },
               ],
             }
           }
@@ -535,12 +639,15 @@ fs.mkdirSync(out, { recursive: true })
       await p.screenshot({ path: path.join(out, label + ".png") })
     }
     const check = async () => {
+      // Wait for newly expanded rows and their scrollbar to finish layout.
+      await p.evaluate(() => new Promise(resolve =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
       const bad = await p.evaluate(() =>
         Array.from(
           document.querySelectorAll("main, .grid, .row, .sheet, .browser, .item, .inspector"),
         )
-          .filter((el) => el.clientWidth + 3 < el.scrollWidth)
-          .map((e) => [e.className, e.scrollWidth, e.clientWidth]),
+          .map((e) => [e.className, e.scrollWidth, e.clientWidth])
+          .filter(([, content, box]) => box + 3 < content),
       )
       assert.deepEqual(bad, [])
     }
@@ -582,6 +689,7 @@ fs.mkdirSync(out, { recursive: true })
     assert(await atlas.evaluate((b) => b === document.activeElement))
     await p.keyboard.press("Shift+F10")
     await p.keyboard.press("End")
+    await p.keyboard.press("ArrowUp")
     await p.keyboard.press("Enter")
     await btn("Annuler").click()
     assert(!(await p.evaluate(() => window.calls.some((c) => c.cmd === "uninstall"))))
@@ -636,11 +744,15 @@ fs.mkdirSync(out, { recursive: true })
     await btn("Réparer").waitFor()
     assert.equal(await btn("Réparer").getAttribute("title"), "Réparer avec Windows Installer")
     await snap("detail")
-    await btn("Désinstaller").click()
+    const openOptions = async (name) => {
+      await btn("Détails de " + name).click({ button: "right" })
+      await p.getByRole("menuitem", { name: "Options de désinstallation" }).click()
+    }
+    await openOptions("Atlas Studio")
     await p.waitForTimeout(200)
     const restorePoint = p.getByRole("checkbox", { name: "Créer un point de restauration" })
     await restorePoint.waitFor()
-    await p.getByText(/hors quarantaine/).waitFor()
+    await p.getByText(/ne pourra pas restaurer les données/).waitFor()
     assert.equal(await p.getByRole("dialog").getByRole("note").count(), 0)
     assert.equal(await btn("Guide Riot").count(), 0)
     await snap("confirmation")
@@ -654,12 +766,29 @@ fs.mkdirSync(out, { recursive: true })
       .getByRole("button", { name: "Fermer", exact: true })
       .last()
       .click()
-    await btn("Désinstaller").click()
+    await openOptions("Atlas Studio")
     await btn("Annuler").click()
     await btn("Rechercher les résidus").click()
     await p.getByText("Nom exact · peut contenir des données personnelles").waitFor()
     assert(await btn("Mettre en quarantaine").isDisabled())
     await snap("residus")
+    const row = p.locator(".findingResults .file.selectable").first()
+    await row.locator("b").click()
+    const moveSelected = btn("Mettre en quarantaine")
+    assert(await moveSelected.isEnabled())
+    await btn("Registre").click()
+    assert(await moveSelected.isDisabled())
+    await btn("1 masqué · Afficher tout").click()
+    assert(await moveSelected.isEnabled())
+    await p.getByRole("checkbox", { name: /Tout désélectionner/ }).click()
+    assert(await moveSelected.isDisabled())
+    await p.getByRole("checkbox", { name: /Tout sélectionner/ }).click()
+    assert.equal(await p.locator(".findingResults .file.checked").count(), 1)
+    await row.getByRole("button", { name: "Plus d’options" }).click()
+    await p.getByRole("menuitem", { name: "Copier le chemin" }).click()
+    assert.equal(await p.evaluate(() => window.copied), await row.locator("b").innerText())
+    assert(await moveSelected.isEnabled())
+    await btn("Effacer la sélection").click()
     await btn("Exporter la liste").click()
     await btn("Page web (.html)").click()
     const htmlRequest = await p.evaluate(
@@ -681,28 +810,30 @@ fs.mkdirSync(out, { recursive: true })
     assert(await p.getByRole("checkbox").last().isChecked())
     assert(await btn("Mettre en quarantaine").isEnabled())
     await btn("Mettre en quarantaine").click()
-    await btn("Quarantaine").click()
+    await btn("Récupération").click()
     await p.getByRole("checkbox").first().click()
     assert(await btn("Restaurer").isEnabled())
     await btn("Restaurer").click()
-    await p.getByText("Quarantaine vide").waitFor()
+    await p.getByText("Aucun élément à restaurer").waitFor()
     await p.evaluate(() => {
       window.sampleHistory = [
         { name: "Ivoire Mail 2.4", action: "Entrée retirée de Windows", date: "14/12/2026 10:15" },
         { name: "Polaris Music", action: "Entrée retirée de Windows", date: "13/12/2026 17:20" },
       ]
     })
-    await btn("Nettoyage").click()
+    await btn("Résidus").click()
     await btn("Retour").click()
-    const appLeftovers = btn("Résidus d’applications")
+    const appLeftovers = btn("Résidus")
     const filesAndCaches = btn("Fichiers et caches")
     const appName = p.getByLabel("Nom de l’application")
     await appLeftovers.waitFor()
-    await appName.waitFor()
     await p.getByText("Ivoire Mail 2.4", { exact: true }).waitFor()
     assert.equal(await btn("Analyser").count(), 0)
     await check()
-    await snap("nettoyage")
+    assert.equal(await appName.isVisible(), false)
+    await snap("residus-recents")
+    const manual = p.locator("details.manual > summary")
+    await btn("Outils").click()
     await filesAndCaches.click()
     await btn("Analyser").waitFor()
     assert.equal(await appName.count(), 0)
@@ -743,6 +874,7 @@ fs.mkdirSync(out, { recursive: true })
       await btn("Retour").click()
     }
     await appLeftovers.click()
+    await manual.click()
     await appName.fill("SlowMock")
     await btn("Rechercher").click()
     await btn("Annuler").waitFor()
@@ -755,6 +887,7 @@ fs.mkdirSync(out, { recursive: true })
     await p.getByText("Aucun résidu trouvé").waitFor()
     assert.equal(await btn("Recherche approfondie").count(), 0)
     await btn("Retour").click()
+    await manual.click()
     await btn("Choisir un fichier .exe").click()
     await p.getByText(/StudioPlume\\Studio\.exe/).waitFor()
     await p.getByLabel("Mode de recherche").selectOption("deep")
@@ -769,26 +902,38 @@ fs.mkdirSync(out, { recursive: true })
         2,
     )
     await btn("Retour").click()
+    await manual.click()
     await btn("Choisir un dossier").click()
     await btn("Effacer la cible").click()
     assert(await btn("Rechercher").isDisabled())
     await btn("Choisir un dossier").click()
     await btn("Effacer la cible").waitFor()
+    await p.getByLabel("Mode de recherche").selectOption("force")
     await p.getByLabel("Nom de l’application").fill("StudioPlumeX")
     assert.equal(await btn("Effacer la cible").count(), 0)
     await p.getByLabel("Nom de l’application").fill("StudioPlume")
-    await p.getByLabel("Mode de recherche").selectOption("force")
+    const nameMode = p.getByLabel("Mode de recherche")
+    assert.equal(await nameMode.locator("option[value=force]").count(), 0)
+    assert.equal(await nameMode.inputValue(), "deep")
     assert.equal(await p.getByText("Aucun désinstalleur ne sera lancé.").count(), 0)
     await btn("Rechercher").click()
-    const sharedValues = p.locator(".results details")
+    const nameResult = p.locator(".results .file").filter({ hasText: "StudioPlume-unins.exe" })
+    await nameResult.getByRole("button", { name: "Plus d’options" }).click()
+    const lockedMenu = p.locator(".findingMenu")
+    assert.match(await lockedMenu.innerText(), /nom seul/)
+    assert.equal(await lockedMenu.getByRole("menuitem").count(), 1)
+    await p.keyboard.press("Escape")
+    const sharedValues = p.locator(".results details.keptItems")
     await sharedValues.waitFor()
     assert.equal(await sharedValues.locator("summary").count(), 1)
-    assert.equal(await sharedValues.evaluate((el) => el.open), false)
+    assert.equal(await sharedValues.evaluate((el) => el.open), true)
     await btn("Registre").click()
     assert.equal(await sharedValues.evaluate((el) => el.open), true)
-    assert.equal(await sharedValues.getByRole("button").count(), 40)
+    await sharedValues.getByText("41 éléments conservés", { exact: true }).waitFor()
+    const associations = sharedValues.locator(".association")
+    assert.equal(await associations.getByRole("button").count(), 40)
     assert.equal(
-      await sharedValues.getByRole("button", { name: "Copier le chemin" }).count(),
+      await associations.getByRole("button", { name: "Plus d’options" }).count(),
       40,
     )
     assert.equal(await p.getByRole("checkbox").count(), 0)
@@ -810,7 +955,7 @@ fs.mkdirSync(out, { recursive: true })
     assert(
       requests.some((r) => r.days === 90 && r.types.length === 5 && !r.types.includes("bak")),
     )
-    assert(requests.some((r) => r.query === "StudioPlume" && r.mode === "force" && !r.target))
+    assert(requests.some((r) => r.query === "StudioPlume" && r.mode === "deep" && !r.target))
     assert(requests.filter((r) => r.target === "choice-exe").every((r) => r.mode === "deep"))
     for (const source of ["browsers", "office", "recent"])
       assert(requests.some((r) => r.source === source))
@@ -878,11 +1023,12 @@ fs.mkdirSync(out, { recursive: true })
     await btn("Choisir un fichier .exe").click()
     await btn("Tout afficher").click()
     for (const n of [
+      "Outils",
       "Démarrage",
-      "Nettoyage",
-      "Quarantaine",
+      "Résidus",
+      "Récupération",
       "Historique",
-      "Outils Windows",
+      "Outils",
       "Réglages",
     ]) {
       await btn(n).click()
@@ -898,13 +1044,7 @@ fs.mkdirSync(out, { recursive: true })
       await audit(n)
       await check()
     }
-    const automatic = p.getByRole("switch", { name: "Analyse automatique après désinstallation" })
-    await automatic.waitFor()
-    assert.equal(await automatic.getAttribute("aria-checked"), "false")
-    await automatic.click()
-    await p.waitForFunction(() => JSON.parse(localStorage.getItem("prefs")).after === "auto")
-    await automatic.click()
-    await p.waitForFunction(() => JSON.parse(localStorage.getItem("prefs")).after === "ask")
+    assert.equal(await p.getByRole("switch", { name: "Analyse automatique après désinstallation" }).count(), 0)
     assert.equal(await p.getByText("Windows x64 · MIT").count(), 0)
     await snap("reglages")
     await btn("À propos").click()
@@ -937,41 +1077,62 @@ fs.mkdirSync(out, { recursive: true })
     await btn("Détails de Boreal Notes").click()
     const scanCalls = () =>
       p.evaluate(() => window.calls.filter((c) => c.cmd === "scan").map((c) => c.opt))
-    const complete = p.getByRole("dialog", { name: "Désinstallation terminée", exact: true })
-    const option = (name) => complete.getByRole("button", { name })
+    const complete = p.getByRole("dialog", { name: "Rechercher les résidus", exact: true })
+    const option = (name) => complete.getByRole("button", { name, exact: true })
+    const radio = (name) => complete.getByRole("radio", { name, exact: true })
+    const advanced = async () => {
+      await radio("Avancé").check()
+      assert(await radio("Avancé").isChecked())
+      await option("Scanner").click()
+    }
     await p.evaluate(() => {
       window.calls = []
       window.simulate = "success"
       window.minimized = true
     })
     await btn("Désinstaller").click()
-    await btn("Continuer").click()
     await complete.waitFor()
-    await option("Recherche ciblée").waitFor()
-    await option("Recherche approfondie").waitFor()
+    assert(await radio("Normal").isChecked())
+    assert(!(await radio("Avancé").isChecked()))
     await option("Plus tard").waitFor()
     await check()
     await snap("choix-recherche")
     assert.deepEqual(await scanCalls(), [])
     assert.equal(await p.evaluate(() => window.minimized), false)
-    await option("Recherche ciblée").click()
-    const removed = p.getByRole("status").filter({ hasText: "Entrée retirée de Windows" })
-    await removed.waitFor()
-    const noLeftovers = p.getByText("Aucun résidu trouvé")
-    await noLeftovers.waitFor()
-    await btn("Recherche approfondie").waitFor()
+    await option("Scanner").click()
+    const removed = p.getByRole("status").filter({ hasText: /Entrée retirée de Windows|Désinstallation terminée/ })
+    const direct = p.locator(".directResults")
+    const finish = direct.getByRole("button", { name: "Terminer", exact: true })
     const mode = p.getByLabel("Mode de recherche")
-    assert.equal(await mode.inputValue(), "standard")
+    await removed.waitFor()
+    await direct.getByText("Aucun résidu trouvé").waitFor()
+    assert.equal(await mode.count(), 0)
+    assert.deepEqual((await scanCalls()).map((c) => c.mode), ["standard"])
+    await btn("Changer de mode").waitFor()
+    await finish.click()
+    await btn("Détails de Atlas Studio").waitFor()
+
+    // The full scan picker, force mode and selection tools remain available via history.
+    const recent = p.getByRole("button", { name: /^Boreal Notes .*Analyser$/ })
+    const resumeDeep = async () => {
+      await btn("Résidus").click()
+      await recent.click()
+      const resume = p.getByRole("dialog", { name: "Rechercher les résidus", exact: true })
+      await advanced()
+      await mode.waitFor()
+      assert.equal(await direct.count(), 0)
+      assert.equal(await mode.inputValue(), "deep")
+    }
+    await resumeDeep()
     await checkPickerTheme(mode, "light")
-    await check()
-    await mode.selectOption("deep")
-    await p.getByText("Programme local", { exact: true }).waitFor()
+    await p.getByText("Le dossier du programme n’a pas pu être vérifié.", { exact: true }).waitFor()
     await check()
     assert.equal(await p.getByRole("checkbox").count(), 0)
     await mode.selectOption("force")
+    await p.locator(".keptItems:not([open]) summary").click()
     await p.getByText("Association partagée", { exact: true }).waitFor()
     assert(!/lecture seule/i.test(await p.locator(".results").innerText()))
-    assert.equal(await p.getByRole("img", { name: "Lecture seule" }).count(), 2)
+    assert.equal(await p.getByRole("img", { name: "Conservé" }).count(), 2)
     assert.equal(await p.locator(".warningLine").count(), 0)
     await p.getByRole("checkbox").last().click()
     assert(await btn("Mettre en quarantaine").isEnabled())
@@ -981,8 +1142,12 @@ fs.mkdirSync(out, { recursive: true })
     await removed.waitFor()
     await check()
     await snap("apres-retrait")
+    await p.getByRole("checkbox", { name: /Tout sélectionner/ }).click()
+    await check()
+    await snap("selection-residus")
     await mode.selectOption("standard")
-    await noLeftovers.waitFor()
+    await p.getByText("Aucun résidu trouvé").waitFor()
+    assert.equal(await mode.inputValue(), "standard")
     const successCalls = await p.evaluate(() => window.calls)
     const scans = successCalls.filter((x) => x.cmd === "scan").map((x) => x.opt)
     assert.deepEqual(
@@ -1001,13 +1166,14 @@ fs.mkdirSync(out, { recursive: true })
     assert.equal(successCalls.filter((x) => x.cmd === "uninstall").length, 1)
     assert(!successCalls.some((x) => x.cmd === "change_files"))
     await btn("Recherche approfondie").click()
-    await p.getByText("Programme local", { exact: true }).waitFor()
+    await p.getByText("Le dossier du programme n’a pas pu être vérifié.", { exact: true }).waitFor()
     assert.equal(await mode.inputValue(), "deep")
     assert.deepEqual((await scanCalls()).slice(5), [scans[1]])
     await btn("Retour").click()
-    await appName.waitFor()
+    await recent.waitFor()
     assert.equal(await p.getByRole("dialog").count(), 0)
     await btn("Applications").click()
+    await btn("Détails de Atlas Studio").waitFor()
     assert.equal(await btn("Détails de Boreal Notes").count(), 0)
     await btn("Détails de Cadence Audio").click()
     await btn("Rechercher les résidus").click()
@@ -1094,7 +1260,6 @@ fs.mkdirSync(out, { recursive: true })
       }, [scenario, failScan])
       await btn("Détails de Boreal Notes").click()
       await btn("Désinstaller").click()
-      await btn("Continuer").click()
     }
     await startSingle("success")
     await option("Plus tard").click()
@@ -1102,42 +1267,236 @@ fs.mkdirSync(out, { recursive: true })
     assert.deepEqual(await scanCalls(), [])
     assert(!(await p.evaluate(() => window.calls.some((c) => c.cmd === "change_files"))))
     await startSingle("success")
-    await option("Recherche approfondie").click()
+    await advanced()
     await removed.waitFor()
-    assert.equal(await mode.inputValue(), "deep")
+    await direct.getByText("Avancé", { exact: true }).waitFor()
+    assert.equal(await mode.count(), 0)
+    assert.equal(await direct.getByRole("checkbox").count(), 0)
     assert.deepEqual(await scanCalls(), [scans[1]])
+    await finish.click()
+    await btn("Détails de Atlas Studio").waitFor()
+    // A profile must not join the verified Local folder and HKCU key in a bulk action.
+    await startSingle("success")
+    await p.evaluate(() => { window.selectionDemo = true })
+    await advanced()
+    await direct.getByRole("heading", { name: /Fichiers et dossiers/ }).waitFor()
+    await direct.getByRole("heading", { name: /Registre/ }).waitFor()
+    const profile = direct.locator(".directRow").filter({ hasText: /Roaming/ })
+    const removeSelected = btn("Supprimer la sélection")
+    assert(await removeSelected.isDisabled())
+    assert.equal(await direct.locator(".directRow").getByRole("checkbox").count(), 3)
+    const allEligible = direct.getByRole("checkbox", { name: /Tout sélectionner/ })
+    await allEligible.click()
+    assert.equal(await direct.locator(".directRow").getByRole("checkbox", { checked: true }).count(), 2)
+    assert(!(await profile.getByRole("checkbox").isChecked()))
+    assert.equal(await direct.locator("details").evaluate((el) => el.open), false)
+    assert.doesNotMatch(await direct.innerText(), /quarantaine|lecture seule|copier/i)
+    await check()
+    await snap("resultats-directs")
+    await removeSelected.click()
+    await direct.getByText("2 éléments supprimés", { exact: true }).waitFor()
+    await direct.getByText("Restaurer", { exact: true }).waitFor()
+    assert.deepEqual(
+      await p.evaluate(() => window.calls.filter(c => c.cmd === "change_files").map(c => c.opt)),
+      [{ ids: ["local", "key"], restore: false, recycle: false, selection: true }],
+    )
+    await profile.waitFor()
+    await finish.click()
+    const cancelSilently = async (action, checkbox) => {
+      const changes = () => p.evaluate(() => window.calls.filter(c => c.cmd === "change_files").length)
+      const before = await changes()
+      await action.click()
+      await p.waitForFunction(n => window.calls.filter(c => c.cmd === "change_files").length > n, before)
+      await p.locator(".overlay").waitFor({ state: "hidden" })
+      await p.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      assert.equal(await changes(), before + 1)
+      assert.equal(await p.getByText("Éléments non déplacés", { exact: true }).count(), 0)
+      assert.equal(await p.getByText("Opération annulée.", { exact: true }).count(), 0)
+      assert(await checkbox.isChecked())
+      assert(await action.isEnabled())
+    }
+    // Only the verified user shortcut may leave its original location, and only reversibly.
+    await startSingle("success")
+    await p.evaluate(() => { window.shortcutDemo = "cancel" })
+    await advanced()
+    const links = direct.locator(".directGroup").filter({ hasText: "Fichiers et dossiers" })
+    const shortcut = links.getByRole("checkbox", { name: "C:\\Profil\\Desktop\\Boreal Notes.lnk" })
+    await shortcut.waitFor()
+    assert(await removeSelected.isDisabled())
+    await direct.locator("details.keptItems summary").click()
+    await direct.getByText("Raccourci commun aux comptes Windows", { exact: true }).waitFor()
+    assert.equal(await direct.locator(".keptItems").getByRole("checkbox").count(), 0)
+    await allEligible.click()
+    assert(await shortcut.isChecked())
+    await snap("raccourcis-selection")
+    await cancelSilently(removeSelected, shortcut)
+    await p.evaluate(() => { window.shortcutDemo = "accept" })
+    await removeSelected.click()
+    await direct.getByText("1 élément supprimé", { exact: true }).waitFor()
+    await btn("Restaurer").click()
+    await p.locator(".findingResults .file").getByText(/Restauration uniquement/).waitFor()
+    await p.locator(".findingResults .file").getByRole("checkbox").click()
+    await snap("raccourcis-restauration")
+    assert(await btn("Corbeille").isDisabled())
+    await btn("Restaurer").click()
+    await p.getByText("Aucun élément à restaurer", { exact: true }).waitFor()
+    const linkRequest = { ids: ["verified"], restore: false, recycle: false, selection: true }
+    assert.deepEqual(
+      await p.evaluate(() => window.calls.filter(c => c.cmd === "change_files").map(c => c.opt)),
+      [linkRequest, linkRequest, { ids: ["verified"], restore: true, recycle: false }],
+    )
+    // Machine keys are opt-in, even with valid ownership, backup and restore checks.
+    await startSingle("success")
+    await p.evaluate(() => { window.machineKeyDemo = "cancel" })
+    await option("Scanner").click()
+    const keyGroup = direct.locator(".directGroup").filter({ hasText: "Registre" })
+    const userKey = keyGroup.getByRole("checkbox", { name: /^HKCU/ })
+    const nativeKey = keyGroup.getByRole("checkbox", { name: /^HKLM\\Software\\Boreal\\/ })
+    await nativeKey.waitFor()
+    assert.deepEqual((await scanCalls()).map(scan => scan.mode), ["standard"])
+    assert.equal(await keyGroup.getByRole("checkbox").count(), 2)
+    await keyGroup.getByText("Clé de l’application vérifiée · autorisation Windows", { exact: true }).waitFor()
+    await direct.locator("details.keptItems summary").click()
+    await direct.locator(".keptItems").getByText(/WOW6432Node/).waitFor()
+    await direct.getByText("Plume ne peut pas vérifier à quelle application appartient ce réglage.").waitFor()
+    assert.equal(await direct.locator(".keptItems").getByRole("checkbox").count(), 0)
+    await allEligible.click()
+    assert(await userKey.isChecked())
+    assert(!(await nativeKey.isChecked()))
+    await check()
+    await snap("cles-machine-groupe")
+    await nativeKey.click()
+    await allEligible.click()
+    assert(!(await userKey.isChecked()))
+    assert(await nativeKey.isChecked())
+    await snap("cles-machine-selection")
+    await cancelSilently(removeSelected, nativeKey)
+    await p.evaluate(() => { window.machineKeyDemo = "accept" })
+    await removeSelected.click()
+    await direct.getByText("1 élément supprimé", { exact: true }).waitFor()
+    assert(await userKey.isVisible())
+    await btn("Restaurer").click()
+    const savedKey = p.locator(".findingResults .file")
+    await savedKey.getByText(/Restauration uniquement.*HKLM\\Software\\Boreal\\/).waitFor()
+    await savedKey.getByRole("checkbox").click()
+    assert(await btn("Corbeille").isDisabled())
+    await check()
+    await snap("cles-machine-restauration")
+    await p.evaluate(() => { window.machineKeyDemo = "cancel" })
+    await cancelSilently(btn("Restaurer"), savedKey.getByRole("checkbox"))
+    await p.evaluate(() => { window.machineKeyDemo = "failed" })
+    await btn("Restaurer").click()
+    await p.getByText("Éléments non déplacés", { exact: true }).waitFor()
+    await p.getByText("Windows a refusé la modification. La clé reste en place.", { exact: true }).waitFor()
+    await p.keyboard.press("Escape")
+    assert(await savedKey.getByRole("checkbox").isChecked())
+    await p.evaluate(() => { window.machineKeyDemo = "accept" })
+    await btn("Restaurer").click()
+    await p.getByText("Aucun élément à restaurer", { exact: true }).waitFor()
+    const restoreRequest = { ids: ["saved-nativeKey"], restore: true, recycle: false }
+    const keyRequest = { ids: ["nativeKey"], restore: false, recycle: false, selection: true }
+    assert.deepEqual(
+      await p.evaluate(() => window.calls.filter(c => c.cmd === "change_files").map(c => c.opt)),
+      [keyRequest, keyRequest, restoreRequest, restoreRequest, restoreRequest],
+    )
+    // The detailed view must also require an explicit choice, including keyboard navigation.
+    await startSingle("success")
+    await p.evaluate(() => { window.machineKeyDemo = "accept" })
+    await option("Plus tard").click()
+    await resumeDeep()
+    const detailKeys = p.locator(".findingResults .file.selectable").filter({ hasText: /HKLM/ })
+    await detailKeys.getByText("Clé de l’application vérifiée", { exact: true }).waitFor()
+    assert.equal(await detailKeys.count(), 1)
+    assert.equal(await detailKeys.locator(".rowAction").count(), 0)
+    await detailKeys.locator(".findingMore").click()
+    assert.deepEqual(await p.getByRole("menuitem").allInnerTexts(), ["Copier le chemin"])
+    await p.keyboard.press("Escape")
+    await detailKeys.getByRole("checkbox").press("Control+a")
+    assert.equal(await detailKeys.getByRole("checkbox", { checked: true }).count(), 0)
+    await detailKeys.getByRole("checkbox").click({ modifiers: ["Shift"] })
+    assert.equal(await detailKeys.getByRole("checkbox", { checked: true }).count(), 0)
+    await detailKeys.getByRole("checkbox").click()
+    await check()
+    await snap("cles-machine-detail")
+    await btn("Mettre en quarantaine").click()
+    await detailKeys.waitFor({ state: "detached" })
+    assert.deepEqual(
+      await p.evaluate(() => window.calls.filter(c => c.cmd === "change_files").map(c => c.opt)),
+      [{ ids: ["personal", "nativeKey"], restore: false, recycle: false }],
+    )
+    // A prior success still counts when a later confirmation is cancelled.
+    await p.evaluate(() => { window.machineKeyDemo = "partial" })
+    await btn("Récupération").click()
+    await savedKey.nth(1).waitFor()
+    await savedKey.first().getByRole("checkbox").click()
+    await savedKey.last().getByRole("checkbox").click()
+    await btn("Restaurer").click()
+    await p.getByText("Restauration · 1 sur 2", { exact: true }).waitFor()
+    await savedKey.nth(1).waitFor({ state: "detached" })
+    assert(await savedKey.getByRole("checkbox").isChecked())
+    assert.equal(await p.getByText("Éléments non déplacés", { exact: true }).count(), 0)
+    await btn("Restaurer").click()
+    await p.getByText("Aucun élément à restaurer", { exact: true }).waitFor()
+    // Selection in a resumed scan uses the original receipt with no manual path.
+    await startSingle("success")
+    await p.evaluate(() => { window.selectionDemo = true })
+    await option("Plus tard").click()
+    await resumeDeep()
+    await removed.waitFor()
+    const rows = p.locator(".findingResults .file.selectable")
+    assert.equal(await rows.count(), 3)
+    await rows.first().locator("b").click()
+    await rows.last().locator("b").click({ modifiers: ["Shift"] })
+    assert.equal(await p.locator(".findingResults .file.checked").count(), 3)
+    await rows.first().locator("b").click()
+    await p.locator(".findingResults .file.checked").nth(2).waitFor({ state: "detached" })
+    assert.equal(await p.locator(".findingResults .file.checked").count(), 2)
+    assert.equal(await p.locator(".findingResults .protected [role=checkbox]").count(), 0)
+    await check()
+    await snap("choisir-residus")
+    await btn("Mettre en quarantaine").click()
+    await p.waitForFunction(() => window.calls.some(c => c.cmd === "change_files"))
+    const selectedOnly = await p.evaluate(() => window.calls.filter(c => c.cmd === "change_files").map(c => c.opt))
+    assert.deepEqual(selectedOnly, [{ ids: ["local", "key"], restore: false, recycle: false }])
+    await startSingle("decline")
+    await p.waitForFunction(() => window.calls.some(c => c.cmd === "uninstall"))
+    await btn("Fermer les détails").waitFor()
+    assert.equal(await p.getByRole("dialog").count(), 0)
+    assert.deepEqual(await scanCalls(), [])
     await startSingle("missing-receipt")
     await result.getByText(/Analyse indisponible/).waitFor()
     assert.equal(await result.getByRole("button", { name: /Résidus/ }).count(), 0)
     assert.deepEqual(await scanCalls(), [])
-    // Opt into the automatic path for stale inventory, failed scans and batch retries.
+    // A scan started from the mode picker keeps errors on the results screen with an explicit retry.
     const setAfter = (after) =>
       p.evaluate((value) => {
         const prefs = JSON.parse(localStorage.getItem("prefs"))
         localStorage.setItem("prefs", JSON.stringify({ ...prefs, after: value }))
       }, after)
     await setAfter("auto")
+    const scanAlert = direct.getByRole("alert")
+    const retry = direct.getByRole("button", { name: "Réessayer", exact: true })
     await startSingle("inventory-error")
-    await result
-      .getByRole("alert")
-      .filter({ hasText: /Inventaire indisponible/ })
-      .waitFor()
+    await complete.waitFor()
+    // The picker retries the inventory once when the first refresh failed.
+    await p.evaluate(() => { window.failInventory = true })
+    await option("Scanner").click()
+    await scanAlert.filter({ hasText: /Inventaire indisponible/ }).waitFor()
+    assert.equal(await p.getByRole("dialog").count(), 0)
     assert.deepEqual(await scanCalls(), [])
-    await btn("Résidus · Boreal Notes").click()
-    await removed.waitFor()
+    await retry.click()
+    await direct.getByText("Aucun résidu trouvé").waitFor()
     assert.deepEqual(
       (await scanCalls()).map((c) => c.receipt),
       ["receipt-app1"],
     )
     await startSingle("replacement")
-    await result
-      .getByRole("alert")
-      .filter({ hasText: /installation a changé/ })
-      .waitFor()
-    await btn("Résidus · Boreal Notes").click()
-    await result.getByRole("alert").waitFor()
+    await option("Scanner").click()
+    await scanAlert.filter({ hasText: /installation a changé/ }).waitFor()
+    await retry.click()
+    await scanAlert.filter({ hasText: /installation a changé/ }).waitFor()
     assert.deepEqual(await scanCalls(), [])
-    await p.keyboard.press("Escape")
+    await finish.click()
     await btn("Détails de Nouvelle application").click()
     await btn("Rechercher les résidus").click()
     await mode.waitFor()
@@ -1149,8 +1508,9 @@ fs.mkdirSync(out, { recursive: true })
     })
     await p.keyboard.press("F5")
     await btn("Détails de Nouvelle entrée").waitFor()
-    await btn("Nettoyage").click()
+    await btn("Résidus").click()
     await appName.waitFor()
+    await btn("Outils").click()
     await filesAndCaches.click()
     await btn("Analyser").waitFor()
     assert.equal(await btn("Réanalyser · F5").count(), 0)
@@ -1159,12 +1519,19 @@ fs.mkdirSync(out, { recursive: true })
     await p.waitForFunction(() => !!window.releaseRefresh)
     assert.deepEqual(await scanCalls(), [])
     await p.evaluate(() => window.releaseRefresh())
-    await result
-      .getByRole("alert")
-      .filter({ hasText: /Analyse interrompue/ })
-      .waitFor()
-    await btn("Résidus · Boreal Notes").click()
+    await complete.waitFor()
+    assert.deepEqual(await scanCalls(), [])
+    await option("Scanner").click()
+    await scanAlert.filter({ hasText: /Analyse interrompue/ }).waitFor()
+    assert.equal(await p.getByRole("dialog").count(), 0)
+    assert.equal((await scanCalls()).length, 1)
+    await retry.click()
+    await direct.getByText("Aucun résidu trouvé").waitFor()
+    assert.equal(await scanAlert.count(), 0)
     await removed.waitFor()
+    await btn("Réanalyser · F5").waitFor()
+    await btn("Changer de mode").waitFor()
+    await finish.waitFor()
     assert.deepEqual(
       (await scanCalls()).map((c) => c.receipt),
       ["receipt-app1", "receipt-app1"],
@@ -1225,7 +1592,7 @@ fs.mkdirSync(out, { recursive: true })
       ],
     )
     assert(!(await p.evaluate(() => window.calls.some((c) => c.cmd === "change_files"))))
-    await setAfter("ask")
+    await setAfter("prompt")
 
     // Keep these registrations out of all the general inventory and removal fixtures.
     await p.setViewportSize({ width: 1216, height: 780 })
@@ -1260,7 +1627,8 @@ fs.mkdirSync(out, { recursive: true })
       p.evaluate(() => window.calls.filter((c) => ["tool", "uninstall"].includes(c.cmd)))
     for (const name of ["Vanguard", ...riotApps]) {
       await btn("Détails de " + name).click()
-      await btn("Désinstaller").click()
+      if (name === "Vanguard") await openOptions(name)
+      else await btn("Désinstaller").click()
       await confirmation.waitFor()
       const expected = name === "Vanguard" ? 0 : 1
       assert.equal(await note.count(), expected, name)
@@ -1307,7 +1675,8 @@ fs.mkdirSync(out, { recursive: true })
     ])
     for (const [name, , label] of [[wrongPublisher], ...guideCases.slice(1)]) {
       await btn("Détails de " + name).click()
-      await btn("Désinstaller").click()
+      if (label) await btn("Désinstaller").click()
+      else await openOptions(name)
       await confirmation.waitFor()
       assert.equal(await note.count(), label ? 1 : 0, name)
       if (label) await note.getByRole("button", { name: label, exact: true }).waitFor()
@@ -1334,7 +1703,8 @@ fs.mkdirSync(out, { recursive: true })
       guideCases.map(([, , , id]) => ({ cmd: "tool", opt: { id } })),
     )
     await resetApps()
-    await btn("Suivi").click()
+    await btn("Outils").click()
+    await btn("Suivre une installation").click()
     await p.getByRole("heading", { name: "Repérer les changements d’une installation" }).waitFor()
     await p
       .getByText(

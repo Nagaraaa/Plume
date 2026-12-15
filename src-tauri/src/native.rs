@@ -1,10 +1,16 @@
 //! Small, bounded Win32 adapters. Registry strings never go through a command shell.
+#[path = "logi.rs"]
+pub(crate) mod logi;
+
 use crate::Res;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::{
     ffi::OsStr,
     mem::size_of,
-    os::windows::ffi::OsStrExt,
+    os::windows::{
+        ffi::OsStrExt,
+        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    },
     path::{Path, PathBuf},
     ptr::null_mut,
 };
@@ -55,44 +61,118 @@ pub fn shell(target: &str, args: &str, wait: bool) -> Res<u32> {
     execute(target, args, wait, "open")
 }
 fn execute(target: &str, args: &str, wait: bool, action: &str) -> Res<u32> {
+    process_status(start(target, args, wait, action, None)?)
+}
+fn start(
+    target: &str,
+    args: &str,
+    wait: bool,
+    action: &str,
+    directory: Option<&Path>,
+) -> Res<Option<OwnedHandle>> {
+    start_with_owner(target, args, wait, action, directory, null_mut()).map_err(|e| e.to_string())
+}
+fn start_with_owner(
+    target: &str,
+    args: &str,
+    wait: bool,
+    action: &str,
+    directory: Option<&Path>,
+    owner: windows_sys::Win32::Foundation::HWND,
+) -> std::io::Result<Option<OwnedHandle>> {
     if target.contains('\0') || args.contains('\0') {
-        return Err("Commande incorrecte.".into());
+        return Err(std::io::Error::other("Commande incorrecte."));
     }
     let file = wide(OsStr::new(target));
     let params = wide(OsStr::new(args));
     let verb = wide(OsStr::new(action));
+    let working_dir = directory.map(|dir| wide(dir.as_os_str()));
     // Buffers live until the call returns. Only request a process handle when waiting.
     unsafe {
         let mut info: SHELLEXECUTEINFOW = std::mem::zeroed();
         info.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
+        info.hwnd = owner;
         info.lpVerb = verb.as_ptr();
         info.lpFile = file.as_ptr();
         if !args.is_empty() {
             info.lpParameters = params.as_ptr()
         }
+        if let Some(dir) = &working_dir {
+            info.lpDirectory = dir.as_ptr();
+        }
         info.fMask = SEE_MASK_NOASYNC | if wait { SEE_MASK_NOCLOSEPROCESS } else { 0 };
         info.nShow = SW_SHOWNORMAL;
         if ShellExecuteExW(&mut info) == 0 {
-            return Err(std::io::Error::last_os_error().to_string());
+            return Err(std::io::Error::last_os_error());
         }
         let handle = info.hProcess;
         if handle.is_null() {
             if wait {
-                return Err("Windows n’a pas renvoyé de processus à suivre.".into());
+                return Err(std::io::Error::other(
+                    "Windows n’a pas renvoyé de processus à suivre.",
+                ));
             }
-            return Ok(0);
+            return Ok(None);
         }
-        let mut code = 0;
-        if wait
-            && (WaitForSingleObject(handle, INFINITE) != 0
-                || GetExitCodeProcess(handle, &mut code) == 0)
-        {
-            CloseHandle(handle);
-            return Err("Impossible de vérifier le résultat du processus.".into());
-        }
-        CloseHandle(handle);
-        Ok(code)
+        let process = OwnedHandle::from_raw_handle(handle);
+        Ok(wait.then_some(process))
     }
+}
+fn uac_cancelled(error: &std::io::Error) -> bool {
+    error.raw_os_error() == Some(windows_sys::Win32::Foundation::ERROR_CANCELLED as i32)
+}
+
+#[test]
+fn uac_cancellation_is_distinct_from_access_denied() {
+    assert!(uac_cancelled(&std::io::Error::from_raw_os_error(1223)));
+    assert!(!uac_cancelled(&std::io::Error::from_raw_os_error(5)));
+    assert!(!uac_cancelled(&std::io::Error::other("1223")));
+}
+
+#[cfg(not(test))]
+pub(crate) fn machine_permission(request: &str) -> Res<u32> {
+    let (exe, _lock) = crate::updates::locked_self().ok_or("Commande incorrecte.")?;
+    let owner = crate::confirmation::main_window().ok_or("Fenêtre indisponible.")?;
+    let child = match start_with_owner(
+        exe.to_str().ok_or("Commande incorrecte.")?,
+        &format!(
+            "{} {request} {} {}",
+            crate::machine_key::SWITCH,
+            crate::confirmation::theme_code(),
+            owner as usize
+        ),
+        true,
+        "runas",
+        Some(&system()),
+        owner,
+    ) {
+        Ok(child) => child,
+        Err(e) if uac_cancelled(&e) => return Ok(crate::machine_key::CANCELLED),
+        Err(e) => return Err(e.to_string()),
+    };
+    if let Some(process) = child.as_ref() {
+        // SAFETY: grant only the child returned by ShellExecuteExW the
+        // opportunity to activate its prompt. Windows may deny the handoff.
+        unsafe {
+            let pid = GetProcessId(process.as_raw_handle());
+            if pid != 0 && pid != ASFW_ANY {
+                AllowSetForegroundWindow(pid);
+            }
+        }
+    }
+    process_status(child)
+}
+fn process_status(process: Option<OwnedHandle>) -> Res<u32> {
+    let Some(process) = process else { return Ok(0) };
+    let handle = process.as_raw_handle();
+    let mut code = 0;
+    // SAFETY: process owns this handle until after the exit code is read.
+    if unsafe {
+        WaitForSingleObject(handle, INFINITE) != 0 || GetExitCodeProcess(handle, &mut code) == 0
+    } {
+        return Err("Impossible de vérifier le résultat du processus.".into());
+    }
+    Ok(code)
 }
 pub fn foreground(pointer: bool) -> Option<String> {
     unsafe {
@@ -281,7 +361,7 @@ pub fn icon(source: &str) -> Option<String> {
     Some(format!("data:image/png;base64,{}", STANDARD.encode(out)))
 }
 
-/// Only a fixed restore-point request can use elevation. No user expressions.
+/// Elevate this fixed restore-point request without accepting user expressions.
 pub fn checkpoint() -> Res<()> {
     let program = system().join(r"WindowsPowerShell\v1.0\powershell.exe");
     let args = r#"-NonInteractive -NoProfile -Command "try { $ErrorActionPreference='Stop'; $d='Plume '+[Guid]::NewGuid().ToString('N'); Checkpoint-Computer -Description $d -RestorePointType APPLICATION_UNINSTALL -WarningAction Stop; if (Get-ComputerRestorePoint | Where-Object Description -eq $d) { exit 0 }; exit 2 } catch {exit 1}""#;

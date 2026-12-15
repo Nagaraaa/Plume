@@ -22,7 +22,7 @@ fn previous<'a>(report: &'a Report, key: &str) -> Option<&'a HashSet<String>> {
 fn known(paths: &HashSet<String>, item: &Item) -> bool {
     matches!(
         item.category.as_str(),
-        "Dossier" | "Programme local" | "Registre"
+        "Dossier" | "Programme local" | "Registre" | "Raccourci"
     ) && paths.contains(&item.path.trim_end_matches('\\').to_lowercase())
 }
 
@@ -93,6 +93,8 @@ mod tests {
             note: String::new(),
             date: String::new(),
             digest: String::new(),
+            reviewed: false,
+            system_bin: false,
         };
         let paths = previous(&report, &key.to_lowercase()).unwrap();
         assert!(known(paths, &item));

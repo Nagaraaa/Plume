@@ -1,6 +1,7 @@
 //! Fixed, per-user cleanup scopes. The WebView can choose a category, never an arbitrary path.
 use crate::{
     cleanup::{self, envpath, inspect, plain, Item},
+    inventory::App,
     Res,
 };
 use std::fs;
@@ -161,16 +162,7 @@ pub fn permitted(path: &Path, category: &str, directory: bool) -> bool {
                 && path.parent() == Some(recent(category == "Récents Office").as_path())
         }
         "Programme local" => directory && is_program_folder(path),
-        "Raccourci" => {
-            !directory
-                && shortcut(path)
-                && path.parent()
-                    == Some(
-                        envpath("APPDATA")
-                            .join(r"Microsoft\Windows\Start Menu\Programs")
-                            .as_path(),
-                    )
-        }
+        // Application shortcuts require an origin-bound digest in cleanup::permitted_origin.
         _ => false,
     }
 }
@@ -366,7 +358,35 @@ pub fn local_uninstaller_present(app: &crate::inventory::App) -> bool {
                 && exe.is_file()
         })
 }
-pub fn extend(out: &mut Vec<Item>, a: &crate::inventory::App, mode: &str) {
+// Suppress only secondary guesses. Never discard an exact result, a known
+// target path or a previously added row just because a product shares a prefix.
+fn peer_hint(path: &Path, local: &Path, target: &App, current: &[App]) -> bool {
+    let Some(leaf) = path.file_name().and_then(|part| part.to_str()) else {
+        return false;
+    };
+    if leaf.eq_ignore_ascii_case(target.name.trim())
+        || leaf.eq_ignore_ascii_case(basic_name(&target.name))
+        || same_location(&target.location, path)
+    {
+        return false;
+    }
+    let profile = path.parent() == Some(local)
+        && !target.publisher.trim().is_empty()
+        && profile_product(leaf);
+    current.iter().any(|peer| {
+        !peer.id.is_empty()
+            && peer.id != target.id
+            && (same_location(peer.location.trim().trim_matches('"'), path)
+                || (profile
+                    && leaf.eq_ignore_ascii_case(peer.name.trim())
+                    && target
+                        .publisher
+                        .trim()
+                        .eq_ignore_ascii_case(peer.publisher.trim())))
+    })
+}
+
+pub fn extend(out: &mut Vec<Item>, a: &App, mode: &str, current: &[App]) {
     let name = a.name.trim();
     if !cleanup::allowed_name(name) {
         return;
@@ -378,13 +398,12 @@ pub fn extend(out: &mut Vec<Item>, a: &crate::inventory::App, mode: &str) {
         .filter(|_| local_uninstaller_present(a))
         .unwrap_or_else(|| programs.join(name));
     if p.is_dir() && is_program_folder(&p) {
-        let eligible = mode == "force"
-            && !a.protected
-            && a.kind != "Store"
-            && retained_folder(&p).is_none()
-            && (a.location.is_empty()
-                || Path::new(&a.location.to_lowercase())
-                    == Path::new(&p.to_string_lossy().to_lowercase()));
+        let manual =
+            mode == "force" && !a.protected && a.kind != "Store" && retained_folder(&p).is_none();
+        let eligible = manual
+            && !a.location.is_empty()
+            && Path::new(&a.location.to_lowercase())
+                == Path::new(&p.to_string_lossy().to_lowercase());
         if let Some(it) = out.iter_mut().find(|it| same_location(&it.path, &p)) {
             if !it.partial && eligible && it.category == "Installation" {
                 it.path = p.display().to_string();
@@ -399,6 +418,8 @@ pub fn extend(out: &mut Vec<Item>, a: &crate::inventory::App, mode: &str) {
                 "Programme local",
                 if eligible {
                     "Retrait manuel · programme de la session"
+                } else if manual && a.location.is_empty() {
+                    "Nom seul · lecture seule"
                 } else {
                     "Programme local · lecture seule"
                 },
@@ -463,7 +484,7 @@ pub fn extend(out: &mut Vec<Item>, a: &crate::inventory::App, mode: &str) {
     }
     for base in [
         roaming,
-        local,
+        local.clone(),
         envpath("USERPROFILE").join(r"AppData\LocalLow"),
         envpath("PROGRAMDATA"),
         envpath("ProgramFiles"),
@@ -498,10 +519,18 @@ pub fn extend(out: &mut Vec<Item>, a: &crate::inventory::App, mode: &str) {
                 if out.len() >= 80 || crate::cancelled() {
                     return;
                 }
-                if (similar(&n, name) || name.eq_ignore_ascii_case(&n)) && d.path().is_dir() {
+                let exact = name.eq_ignore_ascii_case(&n);
+                if !exact && !similar(&n, name) {
+                    continue;
+                }
+                let candidate = d.path();
+                if !exact && peer_hint(&candidate, &local, a, current) {
+                    continue;
+                }
+                if candidate.is_dir() {
                     add(
                         out,
-                        d.path(),
+                        candidate,
                         "À vérifier",
                         "Nom proche · lecture seule",
                         false,
@@ -584,6 +613,17 @@ pub fn recheck(
     Ok(())
 }
 
+// A possible match can only block a move. Keep the accents and compare the
+// complete product name even when an edition combines a build number and (x64).
+pub(crate) fn edition_conflict(display: &str, matches: impl Fn(&str) -> bool) -> bool {
+    let display = display.trim();
+    let basic = basic_name(display);
+    matches(display)
+        || (basic != display && matches(basic))
+        || versioned_profile(display).is_some_and(&matches)
+        || (basic != display && versioned_profile(basic).is_some_and(matches))
+}
+
 /// A distinct registration under the candidate folder makes ownership ambiguous.
 pub fn protect_shared(items: &mut [Item], other: &[&crate::inventory::App]) {
     for it in items.iter_mut().filter(|i| {
@@ -597,14 +637,9 @@ pub fn protect_shared(items: &mut [Item], other: &[&crate::inventory::App]) {
         if other.iter().any(|b| {
             let at = PathBuf::from(b.location.to_lowercase());
             let candidate = it.name.trim_end_matches(".lnk");
-            let same_name = [b.name.as_str(), basic_name(&b.name)]
-                .iter()
-                .any(|n| candidate.eq_ignore_ascii_case(n))
-                || (it.category == "Dossier"
-                    && versioned_profile(&b.name)
-                        .is_some_and(|name| candidate.eq_ignore_ascii_case(name)));
-            same_name
-                || (!b.location.is_empty() && (at.starts_with(&folder) || folder.starts_with(&at)))
+            edition_conflict(&b.name, |name| {
+                cleanup::same_windows_name(candidate, name) != Some(false)
+            }) || (!b.location.is_empty() && (at.starts_with(&folder) || folder.starts_with(&at)))
         }) {
             it.movable = false;
             it.note = "Autre application inscrite · lecture seule".into();
@@ -733,6 +768,94 @@ mod tests {
             },
         ] {
             assert!(versioned_folder(&invalid, &programs).is_none());
+        }
+    }
+    #[test]
+    fn only_a_distinct_registered_peer_can_suppress_a_close_match() {
+        let local = Path::new(r"C:\Local");
+        let target = App {
+            id: "original".into(),
+            name: "Aster Reader".into(),
+            publisher: "Pollen Labs".into(),
+            location: r"C:\Apps\Aster Reader".into(),
+            ..App::default()
+        };
+        let mut sister = App {
+            id: "sister".into(),
+            name: "ASTER READER BETA".into(),
+            publisher: "pollen labs".into(),
+            location: r"C:\Apps\Aster Reader Beta\".into(),
+            ..App::default()
+        };
+        let owned = |path: &str, target: &App, peer: &App| {
+            peer_hint(Path::new(path), local, target, std::slice::from_ref(peer))
+        };
+        assert!(owned(r"C:\Apps\Aster Reader Beta", &target, &sister));
+        assert!(owned(r"C:\Local\Aster Reader Beta", &target, &sister));
+        for keep in [
+            r"C:\Apps\Aster Reader",
+            r"C:\Local\Aster Reader",
+            r"C:\Local\Aster Reader Beta Tools",
+            r"C:\Local\Aster Reader Beta\Nested",
+            r"C:\Other\Aster Reader Beta",
+            r"C:\Apps",
+        ] {
+            assert!(!owned(keep, &target, &sister), "{keep}");
+        }
+        let declared = App {
+            location: sister.location.clone(),
+            ..target.clone()
+        };
+        assert!(!owned(r"C:\Apps\Aster Reader Beta", &declared, &sister));
+        let named = App {
+            name: "Aster Reader Beta (64-bit)".into(),
+            ..target.clone()
+        };
+        assert!(!owned(r"C:\Local\Aster Reader Beta", &named, &sister));
+        sister.publisher = "Other vendor".into();
+        assert!(!owned(r"C:\Local\Aster Reader Beta", &target, &sister));
+        assert!(owned(r"C:\Apps\Aster Reader Beta", &target, &sister));
+        sister.id = target.id.clone();
+        assert!(!owned(r"C:\Apps\Aster Reader Beta", &target, &sister));
+    }
+
+    #[test]
+    fn ambiguous_profile_names_remain_protected_after_confirmation() {
+        use crate::inventory::App;
+        let mut folder = inspect(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
+            "Dossier",
+            "",
+            true,
+        )
+        .unwrap();
+        folder.path = r"C:\Example\Local\Épure Studio".into();
+        folder.name = "Épure Studio".into();
+        let source = App {
+            id: "original".into(),
+            name: folder.name.clone(),
+            ..App::default()
+        };
+        for (edition, shared) in [
+            ("Épure Studio Beta", false),
+            ("Epure Studio", false),
+            ("épure STUDIO (x64)", true),
+            ("Épure Studio 3.2.1-417 (x64)", true),
+        ] {
+            let other = App {
+                id: "edition".into(),
+                name: edition.into(),
+                location: r"C:\Example\Other".into(),
+                ..App::default()
+            };
+            let mut scanned = folder.clone();
+            protect_shared(std::slice::from_mut(&mut scanned), &[&other]);
+            assert_eq!(!scanned.movable, shared, "{edition}");
+            assert_eq!(
+                recheck(&[&folder], &source, &[other]).is_err(),
+                shared,
+                "{edition}"
+            );
         }
     }
     #[test]

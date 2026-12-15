@@ -75,6 +75,16 @@ fn open(path: &Path, movable: bool) -> Result<File> {
         .open(path)
         .map_err(|_| "location")
 }
+#[cfg(not(test))]
+pub(crate) fn locked_self() -> Option<(PathBuf, File)> {
+    if swapping() || unsafe { IsUserAnAdmin() } != 0 {
+        return None;
+    }
+    let path = std::env::current_exe().ok()?;
+    let file = open(&path, false).ok()?;
+    (AT_START.get() == Some(&identity(&file).ok()?)).then_some((path, file))
+}
+
 fn target(path: PathBuf) -> Result<Target> {
     if !path
         .extension()

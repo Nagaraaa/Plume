@@ -8,6 +8,8 @@ use std::{
     time::SystemTime,
 };
 use winreg::{enums::*, RegKey, HKEY};
+#[path = "logi_hints.rs"]
+pub(crate) mod logi_hints;
 #[path = "publisher.rs"]
 mod publisher;
 
@@ -25,6 +27,14 @@ pub struct Item {
     pub date: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub digest: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reviewed: bool,
+    #[serde(
+        default,
+        rename = "systemBin",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub system_bin: bool,
 }
 pub fn envpath(name: &str) -> PathBuf {
     std::env::var_os(name)
@@ -199,6 +209,8 @@ pub fn inspect(p: PathBuf, category: &str, note: &str, movable: bool) -> Option<
         note: retained.unwrap_or(note).into(),
         date: String::new(),
         digest: String::new(),
+        reviewed: false,
+        system_bin: false,
     })
 }
 fn valid_folder(p: &Path) -> bool {
@@ -283,6 +295,9 @@ fn add_key(items: &mut Vec<Item>, root: HKEY, prefix: &str, sub: &str, view: u32
         return;
     };
     let n = k.query_info().map(|x| x.values).unwrap_or_default();
+    record_key(items, prefix, sub, n);
+}
+fn record_key(items: &mut Vec<Item>, prefix: &str, sub: &str, n: u32) {
     let path = format!(r"{prefix}\{sub}");
     if !items.iter().any(|x| x.path.eq_ignore_ascii_case(&path)) {
         items.push(Item {
@@ -297,6 +312,8 @@ fn add_key(items: &mut Vec<Item>, root: HKEY, prefix: &str, sub: &str, view: u32
             note: format!("{n} valeur{} · lecture seule", if n > 1 { "s" } else { "" }),
             date: String::new(),
             digest: String::new(),
+            reviewed: false,
+            system_bin: false,
         })
     }
 }
@@ -304,6 +321,10 @@ fn add_key(items: &mut Vec<Item>, root: HKEY, prefix: &str, sub: &str, view: u32
 // Probe only a direct child. Do not enumerate a profile, follow a junction,
 // measure game data, or infer ownership from a display name.
 fn profile_hint(out: &mut Vec<Item>, path: PathBuf) {
+    profile_hint_if(out, path, local_directory);
+}
+
+fn local_directory(path: &Path) -> bool {
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
         FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_ATTRIBUTE_REPARSE_POINT,
@@ -312,6 +333,16 @@ fn profile_hint(out: &mut Vec<Item>, path: PathBuf) {
         | FILE_ATTRIBUTE_OFFLINE
         | FILE_ATTRIBUTE_RECALL_ON_OPEN
         | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+    path.ancestors()
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .all(|p| {
+            fs::symlink_metadata(p).is_ok_and(|m| m.is_dir() && m.file_attributes() & SKIP == 0)
+        })
+}
+
+fn profile_hint_if(out: &mut Vec<Item>, path: PathBuf, exists: impl FnOnce(&Path) -> bool) {
     let (Some(location), Some(name)) = (path.to_str(), path.file_name().and_then(|n| n.to_str()))
     else {
         return;
@@ -321,14 +352,7 @@ fn profile_hint(out: &mut Vec<Item>, path: PathBuf) {
         || out
             .iter()
             .any(|i| i.path.trim_end_matches('\\').eq_ignore_ascii_case(location))
-        || !path
-            .ancestors()
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .all(|p| {
-                fs::symlink_metadata(p).is_ok_and(|m| m.is_dir() && m.file_attributes() & SKIP == 0)
-            })
+        || !exists(&path)
     {
         return;
     }
@@ -344,7 +368,74 @@ fn profile_hint(out: &mut Vec<Item>, path: PathBuf) {
         note: "Nom dérivé ou données partagées · lecture seule".into(),
         date: String::new(),
         digest: String::new(),
+        reviewed: false,
+        system_bin: false,
     });
+}
+
+// No linguistic matching, accent folding or Unicode normalization. An API
+// failure must suppress the hint or veto the move on a possible conflict.
+pub(crate) fn same_windows_name(a: &str, b: &str) -> Option<bool> {
+    use windows_sys::Win32::Globalization::{
+        CompareStringOrdinal, CSTR_EQUAL, CSTR_GREATER_THAN, CSTR_LESS_THAN,
+    };
+    if a.is_empty() || b.is_empty() || (a.is_ascii() && b.is_ascii()) {
+        return Some(a.eq_ignore_ascii_case(b));
+    }
+    let left: Vec<_> = a.encode_utf16().collect();
+    let right: Vec<_> = b.encode_utf16().collect();
+    let lengths = (
+        i32::try_from(left.len()).ok()?,
+        i32::try_from(right.len()).ok()?,
+    );
+    // SAFETY: both UTF-16 buffers live for the call, with explicit element counts.
+    match unsafe { CompareStringOrdinal(left.as_ptr(), lengths.0, right.as_ptr(), lengths.1, 1) } {
+        CSTR_EQUAL => Some(true),
+        CSTR_LESS_THAN | CSTR_GREATER_THAN => Some(false),
+        _ => None,
+    }
+}
+
+// Called only for a receipt-backed deep scan. Probe one child, never enumerate
+// Temp or measure its contents. A matching name cannot authorize quarantine.
+pub(crate) fn temp_product_hint(out: &mut Vec<Item>, app: &App, current: &[App]) {
+    let name = app.name.trim();
+    let install = Path::new(app.location.trim_end_matches('\\'));
+    let conflicts = |other: &str| same_windows_name(name, other) != Some(false);
+    if !crate::scope::profile_product(name)
+        || conflicts(app.publisher.trim())
+        || !crate::fingerprint::valid_path(install)
+        || install
+            .file_name()
+            .and_then(|leaf| leaf.to_str())
+            .and_then(|leaf| same_windows_name(name, leaf))
+            != Some(true)
+    {
+        return;
+    }
+    let root = std::env::temp_dir();
+    let candidate = root.join(name);
+    // GetTempPath can return a trailing separator. Validate the complete
+    // path (including all parent components) in profile_hint.
+    if root.file_name().is_none() || candidate.parent() != Some(root.as_path()) {
+        return;
+    }
+    let lower = PathBuf::from(candidate.to_string_lossy().to_lowercase());
+    if current.iter().any(|peer| {
+        let path = PathBuf::from(peer.location.trim().trim_matches('"').to_lowercase());
+        conflicts(crate::scope::basic_name(&peer.name))
+            || crate::scope::versioned_profile(&peer.name).is_some_and(conflicts)
+            || conflicts(peer.publisher.trim())
+            || (!path.as_os_str().is_empty()
+                && (lower.starts_with(&path) || path.starts_with(&lower)))
+    }) {
+        return;
+    }
+    let index = out.len();
+    profile_hint(out, candidate);
+    if let Some(row) = out.get_mut(index) {
+        row.note = "Dossier temporaire · nom exact · lecture seule".into();
+    }
 }
 
 fn profile_hints(out: &mut Vec<Item>, display: &str, deep: bool) {
@@ -505,6 +596,7 @@ pub fn vault() -> Res<PathBuf> {
 fn permitted_origin(it: &Item, content: &Path) -> bool {
     let path = Path::new(&it.path);
     if !it.movable
+        || it.system_bin
         || it.partial
         || !crate::fingerprint::valid_path(path)
         || path.file_name() != Some(std::ffi::OsStr::new(&it.name))
@@ -525,6 +617,7 @@ fn permitted_origin(it: &Item, content: &Path) -> bool {
                 && supported_extension(path)
         }
         crate::trace::CATEGORY => meta.is_file() && crate::trace::verify(it, content),
+        crate::shortcuts::CATEGORY => meta.is_file() && crate::shortcuts::validate(it, content),
         _ => crate::scope::permitted(path, &it.category, meta.is_dir()),
     }
 }
@@ -542,7 +635,10 @@ fn check_source(it: &Item) -> Res<()> {
     Ok(())
 }
 const MAX_MANIFEST: usize = 65536;
-pub fn hold(it: &Item) -> Res<()> {
+pub fn hold(it: &Item) -> crate::ChangeResult {
+    if it.system_bin || (it.reviewed && it.category != "Registre") {
+        return Err("Emplacement protégé ou modifié.".into());
+    }
     if let Some(reason) = crate::scope::retained_folder(Path::new(&it.path)) {
         return Err(reason.into());
     }
@@ -563,8 +659,9 @@ pub fn hold(it: &Item) -> Res<()> {
     }
     let dir = vault()?.join(&saved.id);
     fs::create_dir(&dir).map_err(|e| e.to_string())?;
-    use std::io::Write;
+    use std::{io::Write, os::windows::fs::OpenOptionsExt};
     let mut manifest = fs::OpenOptions::new()
+        .share_mode(windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ)
         .create_new(true)
         .write(true)
         .open(dir.join("origine.json"))
@@ -576,16 +673,67 @@ pub fn hold(it: &Item) -> Res<()> {
     drop(manifest);
     if it.category == "Registre" {
         // A failed registry exchange may still need its recovery record.
-        return crate::registry::exchange(&saved, false);
+        let result = registry_exchange(&dir, &saved, false);
+        if result.is_err() && crate::machine_key::unchanged(&saved) {
+            retire_manifest(&dir, &saved);
+        }
+        return result;
     }
     // The destination is new. Reject cross-drive moves even for individual files.
     let src = Path::new(&it.path);
-    let result = move_once(src, &dir.join("contenu"));
+    let result = move_content(it, src, &dir.join("contenu"));
     if result.is_err() && permitted_origin(&saved, src) && verify_saved_content(&saved, src).is_ok()
     {
         retire_manifest(&dir, &saved);
     }
-    result
+    result.map_err(Into::into)
+}
+
+// A Windows prompt can stay open indefinitely. Keep the exact, synced
+// receipt and its directory pinned for the whole machine-key operation.
+fn registry_exchange(dir: &Path, item: &Item, restore: bool) -> crate::ChangeResult {
+    use std::io::Read;
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::*;
+
+    if !crate::machine_key::is_machine(item) {
+        return crate::registry::exchange(item, restore);
+    }
+    const ERROR: &str = "Élément de quarantaine absent ou modifié.";
+    let pin = |path: &Path, folder: bool| -> Res<fs::File> {
+        let flags = FILE_FLAG_OPEN_NO_RECALL | FILE_FLAG_OPEN_REPARSE_POINT;
+        let file = fs::File::options()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .custom_flags(if folder {
+                flags | FILE_FLAG_BACKUP_SEMANTICS
+            } else {
+                flags
+            })
+            .open(path)
+            .map_err(|_| ERROR)?;
+        if !plain(path) || file.metadata().map_err(|_| ERROR)?.is_dir() != folder {
+            return Err(ERROR.into());
+        }
+        Ok(file)
+    };
+    let _folder = pin(dir, true)?;
+    let path = dir.join("origine.json");
+    let file = pin(&path, false)?;
+    let expected = serde_json::to_vec_pretty(item).map_err(|_| ERROR)?;
+    let mut actual = Vec::new();
+    (&file)
+        .take((MAX_MANIFEST + 1) as u64)
+        .read_to_end(&mut actual)
+        .map_err(|_| ERROR)?;
+    if expected.len() > MAX_MANIFEST || actual != expected {
+        return Err(ERROR.into());
+    }
+    crate::registry::exchange(item, restore)?;
+    if !restore && get_saved(dir).as_ref() != Some(item) {
+        return Err(ERROR.into());
+    }
+    Ok(())
 }
 
 // Best effort only. Never scan for old receipts or undo a successful restore.
@@ -669,6 +817,14 @@ fn retire_manifest(dir: &Path, it: &Item) {
         retire(&folder);
     }
 }
+fn move_content(item: &Item, src: &Path, dest: &Path) -> Res<()> {
+    if item.category == crate::shortcuts::CATEGORY {
+        crate::shortcuts::move_verified(item, src, dest)
+    } else {
+        move_once(src, dest)
+    }
+}
+
 pub(crate) fn move_once(src: &Path, dest: &Path) -> Res<()> {
     use std::os::windows::ffi::OsStrExt;
     if src.components().next() != dest.components().next() {
@@ -700,7 +856,9 @@ fn get_saved(dir: &Path) -> Option<Item> {
         return None;
     }
     let item: Item = serde_json::from_slice(&json).ok()?;
-    if dir.file_name()?.to_str()? != item.id
+    if item.system_bin
+        || (item.reviewed && item.category != "Registre")
+        || dir.file_name()?.to_str()? != item.id
         || !item.id.bytes().all(|x| x.is_ascii_digit() || x == b'-')
     {
         return None;
@@ -723,13 +881,13 @@ pub fn saved() -> Res<Vec<Item>> {
     items.sort_by(|a, b| b.id.cmp(&a.id));
     Ok(items)
 }
-pub fn restore(it: &Item) -> Res<()> {
+pub fn restore(it: &Item) -> crate::ChangeResult {
     let dir = vault()?.join(&it.id);
     if get_saved(&dir).as_ref() != Some(it) {
         return Err("Élément de quarantaine absent ou modifié.".into());
     }
     if it.category == "Registre" {
-        crate::registry::exchange(it, true)?;
+        registry_exchange(&dir, it, true)?;
         retire_manifest(&dir, it);
         return Ok(());
     }
@@ -744,7 +902,7 @@ pub fn restore(it: &Item) -> Res<()> {
         return Err("Destination occupée ou modifiée. Aucun remplacement.".into());
     }
     verify_saved_content(it, &src)?;
-    move_once(&src, p)?;
+    move_content(it, &src, p)?;
     retire_manifest(&dir, it);
     Ok(())
 }
@@ -759,8 +917,10 @@ fn prepare_recycle(it: &Item) -> Res<PathBuf> {
         );
     }
     let dir = vault()?.join(&it.id);
-    if it.category == "Registre"
-        || get_saved(&dir).as_ref() != Some(it)
+    if matches!(
+        it.category.as_str(),
+        "Registre" | crate::shortcuts::CATEGORY
+    ) || get_saved(&dir).as_ref() != Some(it)
         || !permitted_origin(it, &dir.join("contenu"))
         || dir.as_os_str().len() > 220
     {
@@ -843,6 +1003,22 @@ pub fn export_key(it: &Item) -> Res<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn temporary_names_preserve_accents_and_require_complete_ordinal_matches() {
+        let title = "Éditeur Lumière";
+        assert_eq!(same_windows_name(title, "éditeur LUMIÈRE"), Some(true));
+        for other in [
+            "Editeur Lumiere",
+            "Éditeur Lumiere",
+            "E\u{301}diteur Lumière",
+            "Éditeur",
+            "Éditeur Lumière Beta",
+            "",
+        ] {
+            assert_eq!(same_windows_name(title, other), Some(false), "{other}");
+        }
+    }
+
     #[test]
     fn deny_broad_or_unsafe() {
         for n in [
@@ -953,7 +1129,7 @@ mod tests {
         profile_hints(&mut rows, "PolarisNotes", true);
         assert_eq!(rows.len(), 2);
         assert_eq!(Path::new(&rows[1].path), local.join("polarisnotes-updater"));
-        crate::scope::extend(&mut rows, &app, "force");
+        crate::scope::extend(&mut rows, &app, "force", &[]);
         assert_eq!(rows.len(), 2);
         for mut row in rows {
             assert!(!row.movable && row.note.contains("lecture seule"));
@@ -1013,7 +1189,7 @@ mod tests {
             };
             if category == "Programme local" {
                 let mut rows = vec![inspect(dir.clone(), "Installation", "", false).unwrap()];
-                crate::scope::extend(&mut rows, &app, "force");
+                crate::scope::extend(&mut rows, &app, "force", &[]);
                 assert!(rows.iter().all(|row| !row.movable));
             }
             item.movable = true;
@@ -1394,10 +1570,11 @@ mod tests {
         fs::write(bin.join("app.sample"), b"test").unwrap();
         let fake = App {
             name: "StudioPlume".into(),
+            location: bin.display().to_string(),
             ..App::default()
         };
         let mut force = vec![];
-        crate::scope::extend(&mut force, &fake, "force");
+        crate::scope::extend(&mut force, &fake, "force", &[]);
         assert_eq!(force.len(), 1);
         assert!(force[0].movable);
         let versioned = App {
@@ -1421,7 +1598,7 @@ mod tests {
             },
         ] {
             let mut rows = vec![];
-            crate::scope::extend(&mut rows, &restricted, "force");
+            crate::scope::extend(&mut rows, &restricted, "force", &[]);
             assert!(!rows.is_empty());
             assert!(!rows.iter().any(|i| i.movable));
         }
@@ -1440,7 +1617,7 @@ mod tests {
             name: "StudioPlume (Beta)".into(),
             ..App::default()
         };
-        crate::scope::extend(&mut variant, &beta, "force");
+        crate::scope::extend(&mut variant, &beta, "force", &[]);
         assert!(!variant.is_empty());
         assert!(!variant.iter().any(|it| it.movable));
         hold(&force[0]).unwrap();
@@ -1465,7 +1642,9 @@ mod tests {
                 .unwrap();
         };
         replace(b"edit");
-        assert!(restore(item).unwrap_err().contains("changé"));
+        assert!(
+            matches!(restore(item), Err(crate::ChangeError::Failed(e)) if e.contains("changé"))
+        );
         assert!(prepare_recycle(item).is_err());
         replace(b"test");
         assert!(prepare_recycle(item).is_ok());
@@ -1475,7 +1654,9 @@ mod tests {
             .join("contenu")
             .join("new.txt");
         fs::write(&altered, b"unexpected file").unwrap();
-        assert!(restore(item).unwrap_err().contains("changé"));
+        assert!(
+            matches!(restore(item), Err(crate::ChangeError::Failed(e)) if e.contains("changé"))
+        );
         assert!(altered.is_file() && !bin.exists());
     }
 }

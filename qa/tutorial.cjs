@@ -136,7 +136,7 @@ exports.tutorialPreview = async ({ p, btn, check, snap }) => {
     await btn(settings).waitFor()
     assert.equal(await dialog.count(), 0)
 
-    for (const page of [settings, en ? "Quarantine" : "Quarantaine"]) {
+    for (const page of [settings, en ? "Recovery" : "Récupération"]) {
       await btn(page).click()
       await replay.waitFor()
       const baseline = await commands(p)

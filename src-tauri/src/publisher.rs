@@ -120,6 +120,8 @@ fn collect(
             partial: false,
             date: String::new(),
             digest: String::new(),
+            reviewed: false,
+            system_bin: false,
         });
     };
     for base in folders {

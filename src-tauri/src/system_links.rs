@@ -167,6 +167,8 @@ impl Counts {
                 movable: false,
                 modified: 0,
                 digest: String::new(),
+                reviewed: false,
+                system_bin: false,
                 date: String::new(),
                 note: format!("{count} référence{suffix} · lecture seule"),
             });

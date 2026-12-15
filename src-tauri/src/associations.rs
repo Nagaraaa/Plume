@@ -117,6 +117,8 @@ fn add(out: &mut Vec<Item>, path: String, name: &str, note: &str, value: bool) {
         movable: false,
         modified: 0,
         digest: String::new(),
+        reviewed: false,
+        system_bin: false,
         note: format!("{note} · lecture seule"),
         date: String::new(),
     });

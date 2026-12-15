@@ -1,5 +1,5 @@
-//! Reversible quarantine for leaves owned by an uninstalled per-user application.
-//! No recursive deletion and no editing of machine settings.
+//! Reversible quarantine for eligible per-user keys of an uninstalled application.
+//! No recursive deletion. Machine keys have their own narrow verification path.
 use crate::{
     cleanup::{allowed_name, Item},
     inventory::App,
@@ -7,6 +7,14 @@ use crate::{
 };
 use std::io::ErrorKind;
 use winreg::{enums::*, RegKey};
+#[path = "registry_options.rs"]
+mod options;
+
+/// Called only for a verified removal. Manual scans must leave this key read-only.
+pub(crate) fn enable_options_key(item: &mut Item) -> bool {
+    options::enable(&RegKey::predef(HKEY_CURRENT_USER), item)
+}
+
 pub(crate) fn allowed_part(x: &str) -> bool {
     let lc = x.to_lowercase();
     allowed_name(x)
@@ -71,6 +79,9 @@ fn snapshot(base: &RegKey, name: &str) -> Option<u64> {
 }
 pub fn enable(items: &mut [Item], app: &App) {
     for it in items.iter_mut().filter(|i| i.category == "Registre") {
+        if options::reserved(it) {
+            continue;
+        }
         let Some((folder, name)) = relative(&it.path) else {
             continue;
         };
@@ -88,7 +99,54 @@ pub fn enable(items: &mut [Item], app: &App) {
         it.note = "Clé utilisateur · renommage réversible".into();
     }
 }
+
+// Another edition can still use the same settings even if its installation
+// directory differs. Reduced names only veto a move, never authorize one.
+fn shared_key(item: &Item, current: &[App]) -> bool {
+    if item.category != "Registre" || options::reserved(item) || orphan_leaf(&item.path).is_some() {
+        return false;
+    }
+    let Some((folder, name)) = relative(&item.path) else {
+        return false;
+    };
+    let qualified = folder
+        .strip_prefix(r"Software\")
+        .map(|publisher| format!("{publisher} {name}"));
+    let conflicts = |candidate: &str| {
+        let matches =
+            |expected: &str| crate::cleanup::same_windows_name(expected, candidate) != Some(false);
+        matches(name) || qualified.as_deref().is_some_and(matches)
+    };
+    current.iter().any(|app| {
+        crate::scope::edition_conflict(&app.name, conflicts)
+            || (qualified.is_none() && conflicts(app.publisher.trim()))
+    })
+}
+
+pub(crate) fn protect_shared(items: &mut [Item], current: &[App]) {
+    for row in items
+        .iter_mut()
+        .filter(|row| row.movable && shared_key(row, current))
+    {
+        row.movable = false;
+        row.note = "Autre application inscrite · lecture seule".into();
+    }
+}
+
+pub(crate) fn recheck_shared(chosen: &[&Item], current: &[App]) -> Res<()> {
+    if chosen.iter().any(|item| shared_key(item, current)) {
+        return Err("Une application a changé. Relancez l’analyse.".into());
+    }
+    Ok(())
+}
+
 pub fn retained(it: &Item) -> bool {
+    if crate::machine_key::is_machine(it) {
+        return crate::machine_key::retained(it);
+    }
+    if options::reserved(it) {
+        return options::retained(&RegKey::predef(HKEY_CURRENT_USER), it);
+    }
     if orphan_leaf(&it.path).is_some() {
         return orphan_saved(it);
     }
@@ -97,7 +155,20 @@ pub fn retained(it: &Item) -> bool {
     };
     parent(folder, false).is_ok_and(|base| base.open_subkey(saved).is_ok())
 }
-pub fn exchange(it: &Item, restore: bool) -> Res<()> {
+pub fn exchange(it: &Item, restore: bool) -> crate::ChangeResult {
+    if crate::machine_key::is_machine(it) {
+        return crate::machine_key::exchange(it, restore);
+    }
+    user_exchange(it, restore).map_err(Into::into)
+}
+
+fn user_exchange(it: &Item, restore: bool) -> Res<()> {
+    if options::reserved(it) {
+        if !restore && crate::inventory::desktop().iter().any(options::registered) {
+            return Err("Windows répertorie à nouveau cette application.".into());
+        }
+        return options::exchange(&RegKey::predef(HKEY_CURRENT_USER), it, restore);
+    }
     if orphan_leaf(&it.path).is_some() {
         return flag_orphan(it, restore);
     }
@@ -106,12 +177,8 @@ pub fn exchange(it: &Item, restore: bool) -> Res<()> {
     if !it.movable || it.name != name || it.modified == 0 {
         return Err("Clé non prise en charge.".into());
     }
-    if !restore
-        && crate::inventory::desktop()
-            .iter()
-            .any(|a| a.name.eq_ignore_ascii_case(name))
-    {
-        return Err("Windows répertorie à nouveau cette application.".into());
+    if !restore {
+        recheck_shared(&[it], &crate::inventory::desktop())?;
     }
     let base = parent(folder, true)?;
     let (from, to) = if restore {
@@ -189,6 +256,8 @@ pub fn include_orphan(items: &mut Vec<Item>, a: &App) {
         note: "Désinstalleur absent · masquer cette entrée Windows sans effacer sa clé".into(),
         date: String::new(),
         digest: String::new(),
+        reviewed: false,
+        system_bin: false,
     };
     if orphan_key(&entry, false).is_ok_and(|key| can_flag(&key)) {
         items.push(entry)

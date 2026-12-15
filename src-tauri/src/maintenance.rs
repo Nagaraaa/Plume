@@ -93,6 +93,8 @@ pub async fn export_application(id: String) -> Res<String> {
         note: String::new(),
         date: String::new(),
         digest: String::new(),
+        reviewed: false,
+        system_bin: false,
     })
 }
 

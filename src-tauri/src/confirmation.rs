@@ -35,9 +35,42 @@ pub fn set_owner(owner: HWND) {
     OWNER.store(owner, Ordering::Release);
 }
 
+#[cfg(not(test))]
+pub(crate) fn main_window() -> Option<HWND> {
+    let owner = OWNER.load(Ordering::Acquire);
+    valid_owner(owner, std::process::id()).then_some(owner)
+}
+
+// An elevated prompt may only be owned by the authenticated requesting
+// process's live, visible top-level window. Never fall back to another app.
+#[cfg(not(test))]
+pub(crate) fn valid_owner(window: HWND, pid: u32) -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+    let mut actual = 0;
+    // SAFETY: query only. The HWND comes from another process and may expire.
+    unsafe {
+        !window.is_null()
+            && GetWindowThreadProcessId(window, &mut actual) != 0
+            && actual == pid
+            && GetAncestor(window, GA_ROOTOWNER) == window
+            && IsWindowVisible(window) != 0
+            && IsIconic(window) == 0
+            && IsWindowEnabled(window) != 0
+    }
+}
+
 #[tauri::command]
 pub fn set_dialog_theme(dark: bool) {
     DARK.store(dark, Ordering::Relaxed);
+}
+
+#[cfg(not(test))]
+pub(crate) fn theme_code() -> &'static str {
+    if DARK.load(Ordering::Relaxed) {
+        "dark"
+    } else {
+        "light"
+    }
 }
 
 pub fn ask(lang: Lang, title: &str, description: &str) -> Option<bool> {
@@ -45,21 +78,7 @@ pub fn ask(lang: Lang, title: &str, description: &str) -> Option<bool> {
     if owner.is_null() || unsafe { IsWindow(owner) } == 0 {
         return Some(false);
     }
-    let size = size_of::<HIGHCONTRASTW>() as u32;
-    let mut contrast = HIGHCONTRASTW {
-        cbSize: size,
-        ..Default::default()
-    };
-    if unsafe {
-        SystemParametersInfoW(
-            SPI_GETHIGHCONTRAST,
-            size,
-            (&mut contrast as *mut HIGHCONTRASTW).cast(),
-            0,
-        )
-    } == 0
-        || contrast.dwFlags & HCF_HIGHCONTRASTON != 0
-    {
+    if high_contrast() {
         return None;
     }
     show(
@@ -69,6 +88,76 @@ pub fn ask(lang: Lang, title: &str, description: &str) -> Option<bool> {
         title,
         description,
     )
+}
+
+fn high_contrast() -> bool {
+    let size = size_of::<HIGHCONTRASTW>() as u32;
+    let mut contrast = HIGHCONTRASTW {
+        cbSize: size,
+        ..Default::default()
+    };
+    (unsafe {
+        SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST,
+            size,
+            (&mut contrast as *mut HIGHCONTRASTW).cast(),
+            0,
+        )
+    }) == 0
+        || contrast.dwFlags & HCF_HIGHCONTRASTON != 0
+}
+
+// Build the complete confirmation inside the privileged helper. Only the
+// validated registry path and fixed language/theme codes cross this boundary.
+fn key_prompt(lang: Lang, restore: bool) -> (&'static str, &'static str, &'static str) {
+    if restore {
+        (
+            lang.text("Restaurer ce réglage ?", "Restore this setting?"),
+            lang.text(
+                "Le réglage sera rétabli pour tous les comptes Windows.",
+                "This setting will be restored for all Windows accounts.",
+            ),
+            lang.text("Restaurer", "Restore"),
+        )
+    } else {
+        (
+            lang.text("Retirer ce réglage ?", "Remove this setting?"),
+            lang.text(
+                "Le retrait concerne tous les comptes Windows. Plume conserve une sauvegarde dans le registre.",
+                "This affects all Windows accounts. Plume keeps a backup in the registry.",
+            ),
+            lang.text("Retirer", "Remove"),
+        )
+    }
+}
+
+#[cfg(not(test))]
+pub(crate) fn confirm_key(
+    owner: HWND,
+    pid: u32,
+    dark: bool,
+    lang: Lang,
+    path: &str,
+    restore: bool,
+) -> Option<bool> {
+    let (title, warning, action) = key_prompt(lang, restore);
+    let colors = if high_contrast() {
+        Palette::system()
+    } else {
+        Palette::new(dark)
+    };
+    if !valid_owner(owner, pid) {
+        return None;
+    }
+    let approved = show_prompt(
+        owner,
+        colors,
+        lang,
+        title,
+        &format!("{warning}\n\n{path}"),
+        action,
+    )?;
+    valid_owner(owner, pid).then_some(approved)
 }
 
 const ACCEPT: i32 = 100;
@@ -86,6 +175,8 @@ struct Palette {
     secondary: u32,
     border: u32,
     primary: u32,
+    primary_text: u32,
+    primary_pressed: u32,
     focus: u32,
     pressed: u32,
 }
@@ -98,8 +189,29 @@ impl Palette {
             secondary: color(0xb3b8c0, 0x47525c),
             border: color(0x30343a, 0xd9dfe4),
             primary: color(0x66e4bf, 0x53e0b6),
+            primary_text: rgb(0x102b23),
+            primary_pressed: rgb(0x43c9a3),
             focus: color(0x6ae4c2, 0x006c55),
             pressed: color(0x33383e, 0xe8f7f3),
+        }
+    }
+    // Retain the localized controls and the verified owner even when
+    // Windows high contrast takes precedence over the app palette.
+    #[cfg(not(test))]
+    fn system() -> Self {
+        // SAFETY: reads only the current Windows system colors.
+        unsafe {
+            Self {
+                card: GetSysColor(COLOR_WINDOW),
+                text: GetSysColor(COLOR_WINDOWTEXT),
+                secondary: GetSysColor(COLOR_WINDOWTEXT),
+                border: GetSysColor(COLOR_WINDOWTEXT),
+                primary: GetSysColor(COLOR_HIGHLIGHT),
+                primary_text: GetSysColor(COLOR_HIGHLIGHTTEXT),
+                primary_pressed: GetSysColor(COLOR_HIGHLIGHT),
+                focus: GetSysColor(COLOR_WINDOWTEXT),
+                pressed: GetSysColor(COLOR_WINDOW),
+            }
         }
     }
 }
@@ -135,6 +247,7 @@ struct Prompt {
     title: Vec<u16>,
     caption: Vec<u16>,
     message: Vec<u16>,
+    action: &'static str,
     lang: Lang,
     owner: HWND,
 }
@@ -148,6 +261,24 @@ struct Template {
 }
 
 fn show(owner: HWND, dark: bool, lang: Lang, title: &str, description: &str) -> Option<bool> {
+    show_prompt(
+        owner,
+        Palette::new(dark),
+        lang,
+        title,
+        description,
+        lang.text("Confirmer", "Confirm"),
+    )
+}
+
+fn show_prompt(
+    owner: HWND,
+    colors: Palette,
+    lang: Lang,
+    title: &str,
+    description: &str,
+    action: &'static str,
+) -> Option<bool> {
     if title.contains('\0') || description.contains('\0') || description.is_empty() {
         return Some(false);
     }
@@ -180,7 +311,6 @@ fn show(owner: HWND, dark: bool, lang: Lang, title: &str, description: &str) -> 
                 w!("Segoe UI"),
             ))
         };
-        let colors = Palette::new(dark);
         let prompt = Prompt {
             dpi,
             brush: Object::new(CreateSolidBrush(colors.card))?,
@@ -192,6 +322,7 @@ fn show(owner: HWND, dark: bool, lang: Lang, title: &str, description: &str) -> 
             caption: wide(title.strip_prefix("Plume · ").unwrap_or(title)),
             message: wide(&description.replace("\r\n", "\n").replace('\n', "\r\n")),
             lang,
+            action,
             owner,
         };
         let template = Template {
@@ -209,8 +340,9 @@ fn show(owner: HWND, dark: bool, lang: Lang, title: &str, description: &str) -> 
             (&prompt as *const Prompt) as isize,
         );
         match result {
-            -1 | FAILED => None,
-            _ => Some(result == ACCEPT as isize),
+            code if code == ACCEPT as isize => Some(true),
+            code if code == IDCANCEL as isize => Some(false),
+            _ => None,
         }
     }
 }
@@ -348,11 +480,7 @@ impl Prompt {
             self.lang.text("Annuler", "Cancel"),
             [right - px(202), y, px(88), button_h],
         )?;
-        button(
-            ACCEPT,
-            self.lang.text("Confirmer", "Confirm"),
-            [right - px(104), y, px(104), button_h],
-        )?;
+        button(ACCEPT, self.action, [right - px(104), y, px(104), button_h])?;
         button(
             DISMISS,
             self.lang.text("Fermer", "Close"),
@@ -393,7 +521,7 @@ impl Prompt {
         let focused = item.itemState & ODS_FOCUS != 0;
         let bg = if primary {
             if pressed {
-                rgb(0x43c9a3)
+                colors.primary_pressed
             } else {
                 colors.primary
             }
@@ -403,7 +531,7 @@ impl Prompt {
             colors.card
         };
         let fg = if primary {
-            rgb(0x102b23)
+            colors.primary_text
         } else if close {
             colors.secondary
         } else {
@@ -465,7 +593,7 @@ fn decision(id: i32, from_button: bool) -> Option<isize> {
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
     if msg == WM_INITDIALOG {
         if lp == 0 || GetWindowLongPtrW(hwnd, GWLP_USERDATA) != 0 {
-            EndDialog(hwnd, IDCANCEL as isize);
+            EndDialog(hwnd, FAILED);
             return 0;
         }
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, lp);
@@ -529,4 +657,32 @@ fn confirmation_requires_its_own_button() {
         show(null_mut(), true, Lang::Fr, "Title", "A\0B"),
         Some(false)
     );
+}
+
+#[test]
+fn machine_key_copy_follows_application_language_and_action() {
+    for (lang, restore, verb, accounts, backup) in [
+        (
+            Lang::Fr,
+            false,
+            "Retirer",
+            "tous les comptes Windows",
+            "sauvegarde",
+        ),
+        (
+            Lang::Fr,
+            true,
+            "Restaurer",
+            "tous les comptes Windows",
+            "sauvegarde",
+        ),
+        (Lang::En, false, "Remove", "all Windows accounts", "backup"),
+        (Lang::En, true, "Restore", "all Windows accounts", "backup"),
+    ] {
+        let (title, message, label) = key_prompt(lang, restore);
+        assert!(title.starts_with(verb));
+        assert!(message.contains(accounts));
+        assert_eq!(message.contains(backup), !restore);
+        assert_eq!(label, verb);
+    }
 }

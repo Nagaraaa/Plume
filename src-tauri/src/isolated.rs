@@ -5,6 +5,9 @@ use std::process::Command;
 use windows_sys::Win32::System::Registry::RegOverridePredefKey;
 use winreg::{enums::*, RegKey, HKEY};
 
+#[path = "coverage.rs"]
+mod coverage;
+
 const CATALOG: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
 const NAME: &str = "Plume Fixture Suite";
 const ID: &str = "HKCU:PlumeFixture";
@@ -58,6 +61,12 @@ fn with_hives(case: &str, run: impl FnOnce(&Path, &RegKey, &RegKey)) {
     assert!(cleanup::plain(&root));
     assert_eq!(cleanup::envpath("LOCALAPPDATA"), root.join("Local"));
     assert_eq!(std::env::temp_dir(), root.join("Temp"));
+    // Windows can repopulate these two variables at process creation. Pin
+    // both inside the isolated test child before any inventory or scan runs.
+    for (name, dir) in [("ProgramFiles", "Apps64"), ("ProgramFiles(x86)", "Apps32")] {
+        std::env::set_var(name, root.join(dir));
+        assert_eq!(cleanup::envpath(name), root.join(dir));
+    }
     let hive = RegKey::load_app_key(root.join("private.dat"), true).unwrap();
     let bind = |predefined: HKEY, label: &str| {
         let key = hive.create_subkey(label).unwrap().0;
@@ -129,6 +138,79 @@ fn search(mode: &str, receipt: Option<&str>) -> Res<Vec<Item>> {
         None,
     ))
     .map(|response| response.hits)
+}
+
+#[test]
+fn private_name_only_scan() {
+    with_hives("private_name_only_scan", |root, user, _| {
+        let folders = ["Local", "Roaming", r"Local\Programs", "Common"];
+        for dir in folders {
+            fs::create_dir_all(root.join(dir).join(NAME)).unwrap();
+        }
+        let key = user.create_subkey(format!(r"Software\{NAME}")).unwrap().0;
+        key.set_value("Example", &"fixture").unwrap();
+
+        let run = |mode: &str, target: Option<String>| {
+            tauri::async_runtime::block_on(scan(
+                None,
+                Some(NAME.into()),
+                Some(mode.into()),
+                None,
+                None,
+                None,
+                target,
+                None,
+                None,
+            ))
+            .unwrap()
+        };
+        // Even while a valid token exists, a journal suggestion or typed text
+        // sent without that token can never authorize a move.
+        let program = root.join(r"Local\Programs").join(NAME);
+        let token = manual::fixture_token(program.clone());
+        for mode in ["standard", "deep", "force"] {
+            let report = run(mode, None);
+            let rows = &report.hits;
+            assert!(report.local_folders.is_empty());
+            assert_eq!(SCAN.lock().unwrap().as_slice(), rows.as_slice());
+            for row in rows {
+                assert!(
+                    !row.movable && !row.reviewed && !row.system_bin,
+                    "{mode}: {row:?}"
+                );
+            }
+            for dir in folders {
+                let path = root.join(dir).join(NAME);
+                let row = rows.iter().find(|r| Path::new(&r.path) == path).unwrap();
+                let expected = match dir {
+                    "Common" => "Nom dérivé ou données partagées · lecture seule",
+                    r"Local\Programs" if mode != "force" => "Programme local · lecture seule",
+                    _ => "Nom seul · lecture seule",
+                };
+                assert_eq!(row.note, expected);
+            }
+            let path = format!(r"HKCU\Software\{NAME}");
+            let row = rows.iter().find(|r| r.path == path).unwrap();
+            assert_eq!(row.note, "1 valeur · lecture seule");
+
+            let report = run(mode, Some(token.clone()));
+            let rows = &report.hits;
+            assert!(report.local_folders.is_empty());
+            assert_eq!(SCAN.lock().unwrap().as_slice(), rows.as_slice());
+            for dir in ["Local", "Roaming"] {
+                let path = root.join(dir).join(NAME);
+                let row = rows.iter().find(|r| Path::new(&r.path) == path).unwrap();
+                assert!(!row.movable, "{mode}: {row:?}");
+                assert_eq!(row.note, "Emplacement distinct · lecture seule");
+            }
+            let selected = rows.iter().find(|r| Path::new(&r.path) == program).unwrap();
+            assert_eq!(selected.movable, mode == "force");
+            assert_eq!(
+                rows.iter().filter(|r| r.movable).count(),
+                usize::from(mode == "force")
+            );
+        }
+    });
 }
 
 #[test]
@@ -300,6 +382,41 @@ fn private_compatibility_store() {
 }
 
 #[test]
+fn private_program_requires_location() {
+    test_process("private_program_requires_location", |root, user| {
+        let folder = root.join(r"Local\Programs").join(NAME);
+        fs::create_dir_all(&folder).unwrap();
+        // A separate maintenance tool does not identify an installation folder.
+        let exe = root.join(r"Temp\maintenance.exe");
+        fs::write(&exe, b"fixture only, never executed").unwrap();
+        let key = user
+            .create_subkey(format!(r"{CATALOG}\PlumeFixture"))
+            .unwrap()
+            .0;
+        key.set_value("DisplayName", &NAME).unwrap();
+        key.set_value("UninstallString", &format!("\"{}\"", exe.display()))
+            .unwrap();
+        let check = |located: bool| {
+            let apps = tauri::async_runtime::block_on(inventory_list(false)).unwrap();
+            assert_eq!(apps.len(), 1);
+            assert!(!apps[0].protected);
+            assert_eq!(!apps[0].location.is_empty(), located);
+            let rows = search("force", None).unwrap();
+            let row = rows.iter().find(|r| Path::new(&r.path) == folder).unwrap();
+            assert_eq!(row.category, "Programme local");
+            assert_eq!(row.movable, located, "{row:?}");
+            if !located {
+                assert_eq!(row.note, "Nom seul · lecture seule");
+            }
+        };
+        check(false);
+        key.set_value("InstallLocation", &folder.display().to_string())
+            .unwrap();
+        check(true);
+    });
+}
+
+#[test]
 fn private_versioned_program() {
     test_process("private_versioned_program", |root, user| {
         let programs = root.join(r"Local\Programs");
@@ -352,7 +469,7 @@ fn private_versioned_program() {
         assert!(!scope::local_uninstaller_present(&source));
         // Exercise the stale inventory directly, before the live orphan check.
         let mut stale = cleanup::leftovers(&source, false, true).unwrap();
-        scope::extend(&mut stale, &source, "force");
+        scope::extend(&mut stale, &source, "force", &[]);
         assert!(stale.iter().all(|r| !r.movable));
         read_only();
         assert!(scope::recheck(&[&selected], &source, &inventory::desktop()).is_err());
@@ -464,6 +581,96 @@ fn private_recheck_completed_later() {
 }
 
 #[test]
+fn private_shared_user_keys() {
+    test_process("private_shared_user_keys", |root, user| {
+        const PRODUCT: &str = "Aster Reader";
+        const VENDOR: &str = "Éditeur";
+        fixture(root, user, false);
+        let catalog = user
+            .open_subkey_with_flags(CATALOG, KEY_ALL_ACCESS)
+            .unwrap();
+        let entry = catalog
+            .open_subkey_with_flags("PlumeFixture", KEY_WRITE)
+            .unwrap();
+        entry.set_value("DisplayName", &PRODUCT).unwrap();
+        entry.set_value("Publisher", &VENDOR).unwrap();
+        let app = inventory::desktop().pop().unwrap();
+        catalog.rename_subkey("PlumeFixture", "Archived").unwrap();
+        entry.set_value("SystemComponent", &1u32).unwrap();
+        let token = stamp();
+        REMOVED.lock().unwrap().insert(
+            ID.into(),
+            Removal {
+                app,
+                receipt: token.clone(),
+                snapshot: None,
+            },
+        );
+        let settings = format!(r"Software\{VENDOR}\{PRODUCT}");
+        let path = format!(r"HKCU\{settings}");
+        for sub in [&settings, &format!(r"Software\{PRODUCT}")] {
+            let key = user.create_subkey(sub).unwrap().0;
+            key.set_value("Option", &"Keep").unwrap();
+        }
+        let peer = catalog.create_subkey("OtherEdition").unwrap().0;
+        peer.set_value("Publisher", &VENDOR).unwrap();
+        peer.set_value(
+            "InstallLocation",
+            &root.join("Apps64").display().to_string(),
+        )
+        .unwrap();
+        let scan_key = |path: &str| {
+            search("standard", Some(&token))
+                .unwrap()
+                .into_iter()
+                .find(|it| it.path == path)
+                .unwrap()
+        };
+        // A separate product is not a match merely because it shares a prefix.
+        peer.set_value("DisplayName", &"Aster Reader Beta").unwrap();
+        let key = scan_key(&path);
+        assert!(key.movable);
+        validate_selection(&[&key]).unwrap();
+        for display in [
+            "Aster Reader (x64)",
+            "Aster Reader version 3.2.1",
+            "Aster Reader 3.2.1-417",
+            "éditeur ASTER READER (x64)",
+            "ÉDITEUR Aster Reader v3.2.1-417",
+            "Éditeur Aster Reader v3.2.1-417 (x64)",
+        ] {
+            // A new edition can appear after the scan or after confirmation.
+            peer.set_value("DisplayName", &display).unwrap();
+            assert!(validate_selection(&[&key]).is_err(), "{display}");
+            assert!(registry::exchange(&key, false).is_err(), "{display}");
+            let row = scan_key(&path);
+            assert!(!row.movable, "{display}");
+            assert_eq!(row.note, "Autre application inscrite · lecture seule");
+            assert_eq!(
+                inventory::value(&user.open_subkey(&settings).unwrap(), "Option"),
+                "Keep"
+            );
+        }
+        peer.set_value("DisplayName", &"Editeur Aster Reader (x64)")
+            .unwrap();
+        assert!(scan_key(&path).movable); // Different accent, not just different case.
+        peer.set_value("DisplayName", &"Aster Reader Beta").unwrap();
+        peer.set_value("Publisher", &PRODUCT).unwrap();
+        assert!(!scan_key(&format!(r"HKCU\Software\{PRODUCT}")).movable);
+        assert!(scan_key(&path).movable);
+        // Recovery still works if another edition appears after a legitimate move.
+        registry::exchange(&key, false).unwrap();
+        peer.set_value("DisplayName", &"Aster Reader (x64)")
+            .unwrap();
+        registry::exchange(&key, true).unwrap();
+        assert_eq!(
+            inventory::value(&user.open_subkey(&settings).unwrap(), "Option"),
+            "Keep"
+        );
+    });
+}
+
+#[test]
 fn private_reinstall() {
     test_process("private_reinstall", |root, user| {
         let app = fixture(root, user, false);
@@ -521,4 +728,59 @@ fn private_reinstall() {
         assert!(search("force", Some(&token)).is_err());
         assert!(search("deep", None).is_ok());
     })
+}
+
+#[test]
+fn private_options_leftovers() {
+    test_process("private_options_leftovers", |root, user| {
+        let folders = [
+            r"Common\Logi\LogiOptionsPlus",
+            r"Common\Logishrd\LogiOptionsPlus",
+            r"Temp\com.logi.optionsplus.agent.logs",
+            r"Apps64\LogiOptionsPlus",
+        ];
+        for name in folders {
+            fs::create_dir_all(root.join(name)).unwrap();
+        }
+        let sibling = root.join(r"Common\Logi\LGHUB");
+        fs::create_dir_all(&sibling).unwrap();
+        user.create_subkey(r"Software\Logitech\LogiOptionsPlus\Data")
+            .unwrap();
+        user.create_subkey(r"Software\Logitech\LGHUB").unwrap();
+
+        // Simulate reopening Plume after the vendor finished on its own.
+        // No real process, installed application or vendor hive is involved.
+        let run = |name: &str| {
+            tauri::async_runtime::block_on(scan(
+                None,
+                Some(name.to_string()),
+                Some("standard".into()),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            ))
+            .unwrap()
+            .hits
+        };
+        for name in ["Logi Options+", "LogiOptionsPlus"] {
+            let hits = run(name);
+            for folder in folders {
+                let path = root.join(folder);
+                let mut matches = hits.iter().filter(|row| Path::new(&row.path) == path);
+                assert!(!matches.next().expect(folder).movable);
+                assert!(matches.next().is_none());
+            }
+            assert!(hits
+                .iter()
+                .any(|row| row.path == r"HKCU\Software\Logitech\LogiOptionsPlus" && !row.movable));
+            assert!(hits.iter().all(|row| !row.path.contains("LGHUB")));
+        }
+        assert!(run("Logi Options+ Beta")
+            .iter()
+            .all(|row| !row.path.contains("LogiOptionsPlus")));
+        assert!(sibling.is_dir());
+    });
 }

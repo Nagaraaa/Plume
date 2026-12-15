@@ -151,9 +151,7 @@ impl Guard {
     }
 }
 
-/// Bound the number of open handles as well as the bytes read. An incomplete
-/// traversal never returns a digest. The filesystem is not locked after return.
-pub fn program(root: &Path) -> Res<String> {
+fn pin_path(root: &Path, directory: bool) -> Res<(Vec<Guard>, Guard)> {
     if !valid_path(root)
         || root.as_os_str().len() > MAX_PATH_BYTES
         || root.components().count() > MAX_DEPTH + 2
@@ -175,13 +173,28 @@ pub fn program(root: &Path) -> Res<String> {
         ancestors.push(guard);
     }
     let base = Guard::open(root)?;
-    if !base.before.directory() {
+    if base.before.directory() != directory {
         return Err(UNSAFE.into());
     }
     let volume = base.before.volume;
     if ancestors.iter().any(|guard| guard.before.volume != volume) {
         return Err(UNSAFE.into());
     }
+    Ok((ancestors, base))
+}
+
+/// Keep every directory and the unique, read-only file handle pinned until
+/// the verified executable is handed to Windows. Drop them before waiting.
+pub(crate) fn with_pinned_file<T>(path: &Path, use_file: impl FnOnce(&File) -> Res<T>) -> Res<T> {
+    let (_ancestors, file) = pin_path(path, false)?;
+    use_file(&file.file)
+}
+
+/// Bound the number of open handles as well as the bytes read. An incomplete
+/// traversal never returns a digest. The filesystem is not locked after return.
+pub fn program(root: &Path) -> Res<String> {
+    let (_ancestors, base) = pin_path(root, true)?;
+    let volume = base.before.volume;
     let mut entries = vec![(String::new(), base)];
     let mut remaining = MAX_BYTES;
     let mut next = 0;

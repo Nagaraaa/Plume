@@ -300,7 +300,7 @@ impl ReferenceTarget {
         })
     }
 
-    fn icon_executable(raw: &str) -> Option<PathBuf> {
+    pub(crate) fn icon_executable(raw: &str) -> Option<PathBuf> {
         if raw.chars().any(char::is_control) {
             return None;
         }
@@ -407,6 +407,11 @@ pub fn roots() -> [(HKEY, u32, &'static str, &'static str); 3] {
 pub fn desktop() -> Vec<App> {
     let mut list = Vec::new();
     for (root, view, tag, scope) in roots() {
+        // RegOverridePredefKey aliases both views of the private test hive.
+        #[cfg(test)]
+        if tag == "HKLM32" && std::env::var_os("PLUME_HIVE_CASE").is_some() {
+            continue;
+        }
         let Ok(keys) = RegKey::predef(root).open_subkey_with_flags(APPS, KEY_READ | view) else {
             continue;
         };
@@ -703,7 +708,11 @@ pub fn launch(app: &App) -> Res<Outcome> {
         if !Path::new(&program).is_file() {
             return Err("Désinstalleur introuvable. Essayez la recherche de résidus.".into());
         }
-        let code = shell(&program, &params, true)?;
+        let code = if logi::product(app) {
+            logi::launch(app)?
+        } else {
+            shell(&program, &params, true)?
+        };
         match code {
             1602 => return Err("Désinstallation annulée.".into()),
             3010 | 1641 => return Ok(Outcome::RestartRequested),
