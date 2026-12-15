@@ -2142,7 +2142,7 @@ dependencies = [
 
 [[package]]
 name = "plume"
-version = "0.12.6"
+version = "0.12.7"
 dependencies = [
  "base64 0.22.1",
  "chrono",

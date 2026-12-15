@@ -1,5 +1,10 @@
 # Historique
 
+## 0.12.7 · 15 décembre 2026
+
+- Après une mise à jour, Plume résume en trois points maximum les changements depuis ta version précédente. Tu peux relire ce résumé dans Réglages, puis ouvrir l’historique pour les détails.
+- Avant l’installation, Plume peut aussi afficher les nouveautés de deux versions publiques intermédiaires si leurs notes signées sont disponibles.
+
 ## 0.12.6 · 15 décembre 2026
 
 Première préversion publique depuis la 0.9.2. Elle regroupe les améliorations des versions intermédiaires ci-dessous.

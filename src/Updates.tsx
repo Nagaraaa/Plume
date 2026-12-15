@@ -4,12 +4,11 @@ import { Check, Download, ExternalLink, LoaderCircle, RefreshCw } from "lucide-r
 import { Btn, Dialog, Switch } from "./components"
 import { useI18n, type Translator } from "./i18n"
 import releases from "./releases.json"
-import { isUpgrade } from "./updateModel"
+import { highlights, isUpgrade, type ReleaseNote } from "./updateModel"
 import "./updates.css"
 
 export const version = releases[0].version
-type Note = (typeof releases)[number]
-type Offer = Note & { preview: boolean; size: number }
+type Offer = ReleaseNote & { preview: boolean; size: number; previous?: ReleaseNote[] }
 type Status = "idle" | "checking" | "current" | "available" | "installing" | "error"
 
 function message(t: Translator, reason: string) {
@@ -74,6 +73,7 @@ function message(t: Translator, reason: string) {
 
 export function useUpdates(auto: boolean, diagnostic: boolean, openNews: () => void) {
   const [upgradedFrom, setUpgradedFrom] = useState("")
+  const [summaryFrom, setSummaryFrom] = useState<string | null>(null)
   const [offer, setOffer] = useState<Offer | null>(null)
   const [status, setStatus] = useState<Status>("idle")
   const [error, setError] = useState("")
@@ -115,7 +115,14 @@ export function useUpdates(auto: boolean, diagnostic: boolean, openNews: () => v
       const previous = localStorage.getItem("plume.version")
       if (previous && isUpgrade(previous, version)) {
         setUpgradedFrom(previous)
+        setSummaryFrom(previous)
         openNews()
+        localStorage.setItem("plume.summaryFrom", previous)
+      } else if (previous === version) {
+        const saved = localStorage.getItem("plume.summaryFrom")
+        if (isUpgrade(saved, version)) setSummaryFrom(saved)
+      } else {
+        localStorage.removeItem("plume.summaryFrom")
       }
       localStorage.setItem("plume.version", version)
     } catch {
@@ -124,14 +131,13 @@ export function useUpdates(auto: boolean, diagnostic: boolean, openNews: () => v
     if (auto) void check()
   }, [])
   const dismissNews = () => setUpgradedFrom("")
-  return { offer, status, check, install, error, upgradedFrom, dismissNews }
+  return { offer, status, check, install, error, upgradedFrom, summaryFrom, dismissNews }
 }
 
-function Summary({ note }: { note: Note }) {
-  const { language } = useI18n()
+function Summary({ lines }: { lines: string[] }) {
   return (
     <ul>
-      {note[language].map((line) => (
+      {lines.map((line) => (
         <li key={line}>{line}</li>
       ))}
     </ul>
@@ -146,8 +152,9 @@ type UpdateProps = {
   close: () => void
 }
 export function Updates({ updates, auto, setAuto, tracking, close }: UpdateProps) {
-  const { t, size } = useI18n()
-  const { status, offer, check, install, error, upgradedFrom } = updates
+  const { t, size, language } = useI18n()
+  const { status, offer, check, install, error, upgradedFrom, summaryFrom } = updates
+  const pending = offer ? [offer, ...(offer.previous ?? [])] : []
   const installing = status === "installing"
   const running = installing || status === "checking"
   const autoLabel = t("Vérifier au démarrage", "Check at startup")
@@ -206,7 +213,7 @@ export function Updates({ updates, auto, setAuto, tracking, close }: UpdateProps
                   {size(offer.size)}
                 </span>
               </div>
-              <Summary note={offer} />
+              <Summary lines={highlights(pending, version, offer.version, language)} />
               {tracking && <p>{message(t, "tracking")}</p>}
               {installing ? (
                 <div role="status" className="row">
@@ -239,17 +246,22 @@ export function Updates({ updates, auto, setAuto, tracking, close }: UpdateProps
           />
         </div>
         <div className="releaseNotes">
-          <b>
-            {t("Nouveautés", "What’s new")}
-            {offer && " · " + version}
-          </b>
-          <Summary note={releases[0]} />
+          {!offer && (
+            <>
+              <b>
+                {summaryFrom && !upgradedFrom
+                  ? t("Nouveautés depuis la ", "What’s new since ") + summaryFrom
+                  : t("Nouveautés", "What’s new")}
+              </b>
+              <Summary lines={highlights(releases, summaryFrom, version, language)} />
+            </>
+          )}
           <details>
-            <summary>{t("Versions précédentes", "Previous versions")}</summary>
-            {releases.slice(1).map((note) => (
+            <summary>{t("Historique des versions", "Version history")}</summary>
+            {[...pending, ...releases].map((note) => (
               <div key={note.version}>
                 <b>{note.version}</b>
-                <Summary note={note} />
+                <Summary lines={note[language]} />
               </div>
             ))}
           </details>

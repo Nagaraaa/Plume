@@ -1,48 +1,59 @@
 [
   {
+    "version": "0.12.7",
+    "priority": 0,
+    "fr": ["Le résumé inclut les nouveautés des versions intermédiaires."],
+    "en": ["Update summaries now cover skipped versions."]
+  },
+  {
     "version": "0.12.6",
     "fr": [
-      "Certaines clés de registre communes à tous les comptes peuvent être retirées et restaurées. Cochez-les une par une."
+      "Retirez et restaurez certaines clés de registre communes à tous les comptes.",
+      "Cochez ces clés une par une."
     ],
     "en": [
-      "Verified registry keys that affect all accounts can be removed and restored. Select them individually."
+      "Remove and restore verified registry keys that affect all accounts.",
+      "Select these keys individually."
     ]
   },
   {
     "version": "0.12.5",
     "fr": [
-      "Après une désinstallation, les raccourcis vérifiés du Bureau et du menu Démarrer peuvent être retirés puis restaurés.",
+      "Les raccourcis retirés du Bureau et du menu Démarrer sont récupérables.",
       "Les raccourcis partagés ou modifiés restent en place."
     ],
     "en": [
-      "You can now remove and restore verified desktop and Start menu shortcuts after uninstalling an app.",
+      "You can recover removed desktop and Start menu shortcuts.",
       "Shared or modified shortcuts stay in place."
     ]
   },
   {
     "version": "0.12.4",
+    "priority": 0,
     "fr": [
-      "Les deux listes indiquent combien d’éléments Plume conserve et pourquoi.",
+      "« Voir pourquoi » explique quels éléments Plume conserve.",
       "Plume protège les réglages partagés entre plusieurs éditions d’une application."
     ],
     "en": [
-      "Both lists show how many items Plume keeps and why.",
+      "See which items Plume keeps and why.",
       "Plume protects settings shared by multiple editions of an app."
     ]
   },
   {
     "version": "0.12.3",
+    "topic": "scan",
     "fr": [
-      "Après la désinstallation, choisissez Normal ou Avancé puis cliquez sur Scanner.",
+      "Choisissez le scan Normal ou Avancé après la désinstallation.",
       "Cochez les fichiers et les clés à retirer. Les éléments conservés sont regroupés avec leur motif."
     ],
     "en": [
-      "After uninstalling, choose Normal or Advanced and click Scan.",
+      "Choose a Normal or Advanced scan after uninstalling an app.",
       "Select files and registry keys to remove. Items left in place are grouped with a reason."
     ]
   },
   {
     "version": "0.12.2",
+    "priority": 0,
     "fr": [
       "Dans Temp, la recherche approfondie reconnaît les majuscules accentuées et écarte les dossiers dont le nom est ambigu."
     ],
@@ -52,6 +63,7 @@
   },
   {
     "version": "0.12.1",
+    "priority": 0,
     "fr": [
       "La recherche approfondie écarte les dossiers reconnus d’une autre application installée.",
       "Certains dossiers temporaires au nom exact du produit apparaissent en lecture seule."
@@ -63,6 +75,7 @@
   },
   {
     "version": "0.12.0",
+    "topic": "scan",
     "fr": [
       "Après le retrait confirmé d’une application, la recherche ciblée démarre automatiquement.",
       "Mettez les résidus vérifiés en quarantaine ensemble ou un par un. Les dossiers protégés restent à part."
@@ -85,6 +98,7 @@
   },
   {
     "version": "0.10.0",
+    "topic": "scan",
     "fr": [
       "Choisissez le scan à la fin de la désinstallation.",
       "Cochez les résidus par ligne ou sélectionnez tous les éléments disponibles.",
@@ -98,6 +112,7 @@
   },
   {
     "version": "0.9.2",
+    "topic": "scan",
     "fr": [
       "Choisissez la recherche de résidus dès la confirmation d’une désinstallation.",
       "Si Windows affiche encore l’application, vérifiez à nouveau ou lancez une recherche en lecture seule.",
@@ -122,6 +137,7 @@
   },
   {
     "version": "0.9.0",
+    "topic": "scan",
     "fr": [
       "Choisissez une recherche ciblée ou approfondie après la désinstallation.",
       "Retrouvez les désinstallations récentes dans Nettoyage, séparées des fichiers et caches."

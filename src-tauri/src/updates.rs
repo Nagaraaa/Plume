@@ -13,7 +13,11 @@ use crate::{actions, i18n::Lang, operation, tracking, watch};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::sync::Mutex;
+use std::{
+    collections::BTreeMap,
+    sync::{mpsc, Mutex},
+    time::{Duration, Instant},
+};
 
 type Result<T> = std::result::Result<T, &'static str>;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -63,6 +67,21 @@ pub struct Offer {
     preview: bool,
 }
 
+// Supplemental notes are display-only and never part of the install authorization.
+#[derive(Serialize)]
+pub struct UpdatePreview {
+    #[serde(flatten)]
+    offer: Offer,
+    previous: Vec<PreviousNotes>,
+}
+
+#[derive(Serialize)]
+struct PreviousNotes {
+    version: String,
+    fr: Vec<String>,
+    en: Vec<String>,
+}
+
 // Plume tags use vMAJOR.MINOR.PATCH, including GitHub pre-releases.
 fn number(text: &str) -> Option<[u32; 3]> {
     let mut parts = text.split('.');
@@ -77,7 +96,7 @@ fn number(text: &str) -> Option<[u32; 3]> {
     parts.next().is_none().then_some(value)
 }
 
-fn newest(data: &[u8], current: &str) -> Result<Option<Release>> {
+fn candidates(data: &[u8], current: &str) -> Result<impl Iterator<Item = Release>> {
     let releases: Vec<Release> = serde_json::from_slice(data).map_err(|_| "invalid")?;
     let installed = number(current).ok_or("invalid")?;
     Ok(releases
@@ -86,8 +105,9 @@ fn newest(data: &[u8], current: &str) -> Result<Option<Release>> {
             let v = number(release.tag_name.strip_prefix('v')?)?;
             (v > installed && !release.draft).then_some((v, release))
         })
-        .max_by_key(|(v, _)| *v)
-        .map(|(_, r)| r))
+        .collect::<BTreeMap<_, _>>()
+        .into_values()
+        .rev())
 }
 
 fn asset_size(release: &Release, name: &str) -> Result<usize> {
@@ -147,11 +167,11 @@ fn asset(version: &str, name: &str, limit: usize) -> Result<Vec<u8>> {
     http::get(&url, limit)
 }
 
-fn find(current: &str) -> Result<Option<Offer>> {
-    let data = http::get(RELEASES, 1024 * 1024)?;
-    let Some(release) = newest(&data, current)? else {
-        return Ok(None);
-    };
+fn available(current: &str) -> Result<impl Iterator<Item = Release>> {
+    candidates(&http::get(RELEASES, 1024 * 1024)?, current)
+}
+
+fn verified_offer(release: Release) -> Result<Offer> {
     let version = &release.tag_name[1..];
     let len = asset_size(&release, MANIFEST)?;
     let size = asset_size(&release, BINARY)?;
@@ -163,9 +183,48 @@ fn find(current: &str) -> Result<Option<Offer>> {
         return Err("invalid");
     }
     let manifest = verify_notes(&bytes, version, size)?;
-    Ok(Some(Offer {
+    Ok(Offer {
         manifest,
         preview: release.prerelease,
+    })
+}
+
+fn find(current: &str) -> Result<Option<Offer>> {
+    available(current)?.next().map(verified_offer).transpose()
+}
+
+fn preview(
+    mut releases: impl Iterator<Item = Release>,
+    load: fn(Release) -> Result<Offer>,
+) -> Result<Option<UpdatePreview>> {
+    let Some(latest) = releases.next() else {
+        return Ok(None);
+    };
+    let offer = load(latest)?;
+    // Both optional requests share one short wait. Late replies are discarded.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let (tx, rx) = mpsc::channel();
+    for (index, release) in releases.take(2).enumerate() {
+        let tx = tx.clone();
+        let _ = std::thread::Builder::new().spawn(move || {
+            if let Ok(Offer { manifest, .. }) = load(release) {
+                let Manifest {
+                    version, fr, en, ..
+                } = manifest;
+                let _ = tx.send((index, PreviousNotes { version, fr, en }));
+            }
+        });
+    }
+    drop(tx);
+    let mut notes = [None, None];
+    while let Ok((index, entry)) =
+        rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+    {
+        notes[index] = Some(entry);
+    }
+    Ok(Some(UpdatePreview {
+        offer,
+        previous: notes.into_iter().flatten().collect(),
     }))
 }
 
@@ -185,13 +244,14 @@ fn verify_file(data: &[u8], m: &Manifest) -> Result<()> {
 }
 
 #[tauri::command]
-pub async fn check_update() -> Result<Option<Offer>> {
+pub async fn check_update() -> Result<Option<UpdatePreview>> {
     tauri::async_runtime::spawn_blocking(|| {
         let _lock = UPDATING.try_lock().map_err(|_| "busy")?;
         let mut offer = OFFER.lock().map_err(|_| "busy")?;
         *offer = None;
-        *offer = find(VERSION)?;
-        Ok(offer.clone())
+        let update = preview(available(VERSION)?, verified_offer)?;
+        *offer = update.as_ref().map(|u| u.offer.clone());
+        Ok(update)
     })
     .await
     .map_err(|_| "invalid")?
@@ -264,13 +324,75 @@ mod tests {
             .map(|t| json!({"tag_name":t,"draft":*t=="v0.11.0","prerelease":true,"assets":[]}))
             .collect();
         let data = serde_json::to_vec(&releases).unwrap();
-        let r = newest(&data, "0.8.0").unwrap().unwrap();
+        let r = candidates(&data, "0.8.0").unwrap().next().unwrap();
         assert_eq!(r.tag_name, "v0.10.0");
         assert!(r.prerelease);
-        assert!(newest(&data, "0.10.0").unwrap().is_none());
-        assert!(newest(&data, "1.0.0").unwrap().is_none());
+        assert!(candidates(&data, "0.10.0").unwrap().next().is_none());
+        assert!(candidates(&data, "1.0.0").unwrap().next().is_none());
         assert_eq!(asset_size(&r, MANIFEST), Err("unavailable"));
-        assert!(newest(b"{}", "0.1.0").is_err());
+        assert!(candidates(b"{}", "0.1.0").is_err());
+    }
+
+    fn sample_offer(release: Release) -> Result<Offer> {
+        Ok(Offer {
+            manifest: Manifest {
+                version: release.tag_name[1..].into(),
+                fr: vec!["Nouveauté".into()],
+                en: vec!["New".into()],
+                size: 9,
+                sha256: "a".repeat(64),
+            },
+            preview: release.prerelease,
+        })
+    }
+
+    fn sample_releases(current: &str) -> impl Iterator<Item = Release> {
+        let releases: Vec<_> = [
+            "v0.9.2", "v0.12.6", "v0.10.0", "v0.12.6", "v0.12.5", "v0.11.0",
+        ]
+        .iter()
+        .map(|t| json!({"tag_name":t,"draft":false,"prerelease":true,"assets":[]}))
+        .collect();
+        candidates(&serde_json::to_vec(&releases).unwrap(), current).unwrap()
+    }
+
+    #[test]
+    fn preview_adds_only_two_skipped_versions_and_keeps_offer_flat() {
+        let update = preview(sample_releases("0.9.2"), sample_offer)
+            .unwrap()
+            .unwrap();
+        let mut encoded = serde_json::to_value(&update).unwrap();
+        assert_eq!(encoded["version"], "0.12.6");
+        assert_eq!(encoded["preview"], true);
+        assert_eq!(
+            encoded.as_object_mut().unwrap().remove("previous").unwrap(),
+            json!([
+                {"version":"0.12.5","fr":["Nouveauté"],"en":["New"]},
+                {"version":"0.11.0","fr":["Nouveauté"],"en":["New"]}
+            ])
+        );
+        assert_eq!(encoded, serde_json::to_value(&update.offer).unwrap());
+        let adjacent = preview(sample_releases("0.12.5"), sample_offer)
+            .unwrap()
+            .unwrap();
+        assert!(adjacent.previous.is_empty());
+        assert_eq!(adjacent.offer, update.offer);
+    }
+
+    #[test]
+    fn invalid_history_is_optional_but_invalid_latest_is_fatal() {
+        let update = preview(sample_releases("0.9.2"), |r| match r.tag_name.as_str() {
+            "v0.12.5" => Err("signature"),
+            _ => sample_offer(r),
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(update.previous.len(), 1);
+        assert_eq!(update.previous[0].version, "0.11.0");
+        assert!(matches!(
+            preview(sample_releases("0.9.2"), |_| Err("signature")),
+            Err("signature")
+        ));
     }
     #[test]
     fn malformed_or_forged_manifests_are_rejected() {

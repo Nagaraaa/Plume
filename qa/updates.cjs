@@ -4,7 +4,7 @@ const { version } = require("../package.json")
 module.exports = async function updatesPreview({ p, btn, check, snap }) {
   const calls = async (checks, installRequested = false) => {
     const expected = Array(checks).fill(["check_update", {}])
-    if (installRequested) expected.push(["install_update", { version: "0.12.7" }])
+    if (installRequested) expected.push(["install_update", { version: "0.12.9" }])
     const actual = await p.evaluate(() =>
       window.calls
         .filter(({ cmd }) => cmd === "check_update" || cmd === "install_update")
@@ -28,14 +28,15 @@ module.exports = async function updatesPreview({ p, btn, check, snap }) {
     await simulate("update-available")
     await btn(english ? "Check now" : "Vérifier maintenant").click()
     const sheet = english ? p.getByRole("dialog", { name: "Updates", exact: true }) : dialog
-    await sheet
+    await sheet.locator(".offer")
       .getByText(english ? "One fix." : "Un détail corrigé.", { exact: true })
       .waitFor()
     assert.ok((await sheet.innerText()).includes("Plume " + require("../package.json").version))
     await sheet.getByText(english ? /Preview ·/ : /Préversion ·/).waitFor()
-    await sheet
-      .getByText((english ? "What’s new" : "Nouveautés") + " · " + version, { exact: true })
-      .waitFor()
+    assert.deepEqual(await sheet.locator(".offer li").allTextContents(), english
+      ? ["One fix.", "Scans are faster."]
+      : ["Un détail corrigé.", "Le scan est plus rapide."])
+    assert.equal(await sheet.locator(".releaseNotes > ul").count(), 0)
     const install = sheet.getByRole("button", {
       name: english ? "Install and restart" : "Installer et relancer",
       exact: true,
@@ -116,7 +117,7 @@ module.exports = async function updatesPreview({ p, btn, check, snap }) {
     await p.evaluate(
       (language) => {
         localStorage.setItem("prefs", JSON.stringify({ theme: "dark", language }))
-        localStorage.setItem("plume.version", "0.8.0")
+        localStorage.setItem("plume.version", "0.9.2")
       },
       en ? "en" : "fr",
     )
@@ -125,8 +126,14 @@ module.exports = async function updatesPreview({ p, btn, check, snap }) {
       name: en ? "Update complete" : "Mise à jour réussie",
       exact: true,
     })
-    await news.getByText("Plume 0.8.0 → " + version, { exact: true }).waitFor()
+    await news.getByText("Plume 0.9.2 → " + version, { exact: true }).waitFor()
     await news.getByText(en ? "What’s new" : "Nouveautés", { exact: true }).waitFor()
+    const lines = await news.locator(".releaseNotes > ul li").allTextContents()
+    assert.equal(lines.length, 3)
+    assert.match(lines.join(" "), en ? /registry keys/ : /clés de registre/)
+    assert.match(lines.join(" "), en ? /shortcuts/ : /raccourcis/)
+    assert.match(lines.join(" "), en ? /Normal or Advanced/ : /Normal ou Avancé/)
+    assert.doesNotMatch(lines.join(" "), /automati/)
     assert.doesNotMatch(await news.innerText(), /GitHub ·|Windows x64/)
     const startup = news.getByRole("switch", {
       name: en ? "Check at startup" : "Vérifier au démarrage",
@@ -138,7 +145,7 @@ module.exports = async function updatesPreview({ p, btn, check, snap }) {
     )
     await snap(en ? "en-updates-current" : "updates-current")
     await news
-      .getByText(en ? "Previous versions" : "Versions précédentes", { exact: true })
+      .getByText(en ? "Version history" : "Historique des versions", { exact: true })
       .click()
     await news.getByText("0.8.0", { exact: true }).waitFor()
     await check()
@@ -148,6 +155,8 @@ module.exports = async function updatesPreview({ p, btn, check, snap }) {
     if (!en) {
       await open()
       await dialog.getByText("Plume " + version, { exact: true }).waitFor()
+      await dialog.getByText("Nouveautés depuis la 0.9.2", { exact: true }).waitFor()
+      assert.deepEqual(await dialog.locator(".releaseNotes > ul li").allTextContents(), lines)
       await close()
     }
     await p.reload()
@@ -156,4 +165,16 @@ module.exports = async function updatesPreview({ p, btn, check, snap }) {
     assert.equal(await p.getByRole("dialog").count(), 0)
     await calls(0)
   }
+  await open()
+  await dialog.getByText("Nouveautés depuis la 0.9.2", { exact: true }).waitFor()
+  await close()
+  await p.evaluate(() => localStorage.setItem("plume.version", "0.12.6"))
+  await p.reload()
+  const short = p.getByRole("dialog", { name: "Mise à jour réussie" })
+  await short.getByText("Plume 0.12.6 → " + version, { exact: true }).waitFor()
+  assert.deepEqual(await short.locator(".releaseNotes > ul li").allTextContents(),
+    require("../src/releases.json")[0].fr)
+  await snap("updates-short")
+  await short.getByRole("button", { name: "Fermer", exact: true }).click()
+  await calls(0)
 }

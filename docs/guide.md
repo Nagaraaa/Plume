@@ -1,6 +1,6 @@
 # Utiliser Plume
 
-Ce guide décrit la préversion **0.12.6**.
+Ce guide décrit la préversion **0.12.7**.
 
 Plume fonctionne sans installation. Utilise une seule instance à la fois sur un compte Windows standard. Les différents exemplaires partagent le même journal et la même quarantaine.
 
@@ -24,13 +24,13 @@ Plume utilise une boîte de dialogue Windows si le contraste élevé est activé
 
 ## Mettre à jour Plume
 
-**Tu utilises la 0.7.0 ou une version antérieure ?** Ferme Plume et [télécharge la 0.12.6 sur GitHub](https://github.com/Nagaraaa/Plume/releases/tag/v0.12.6). Tu peux lancer `Plume.exe` seul ou extraire `Plume-v0.12.6-windows-x64.zip` dans un nouveau dossier pour obtenir aussi les guides. Plume lit lui-même le fichier `plume-update.json` lors des vérifications suivantes.
+**Tu utilises la 0.7.0 ou une version antérieure ?** Ferme Plume et [télécharge la 0.12.7 sur GitHub](https://github.com/Nagaraaa/Plume/releases/tag/v0.12.7). Tu peux lancer `Plume.exe` seul ou extraire `Plume-v0.12.7-windows-x64.zip` dans un nouveau dossier pour obtenir aussi les guides. Plume lit lui-même le fichier `plume-update.json` lors des vérifications suivantes.
 
 À partir de la 0.8.0, utilise **Réglages → Mises à jour**.
 
 1. Clique sur **Vérifier maintenant**. Plume recherche une version plus récente sur GitHub, préversions comprises. L’option **Vérifier au démarrage**, désactivée par défaut, lance une vérification dès son activation puis à chaque démarrage.
 2. Lis le résumé des nouveautés. Termine ou annule tout suivi en cours. Exporte le rapport si tu veux le conserver, car le redémarrage efface le rapport en mémoire.
-3. Choisis **Installer et relancer** puis confirme dans la fenêtre de Plume. L’application vérifie le téléchargement, remplace son exécutable et redémarre. Tu retrouves alors les nouveautés en un à trois points. Les résumés précédents restent disponibles dans l’historique des versions.
+3. Choisis **Installer et relancer** puis confirme dans la fenêtre de Plume. L’application vérifie le téléchargement, remplace son exécutable et redémarre. Plume résume en trois points maximum les nouveautés depuis ta version précédente. Ouvre **Historique des versions** pour lire le détail.
 
 Plume conserve tes réglages, ton journal et ta quarantaine. Il garde aussi l’ancien exécutable dans le même dossier sous le nom `Plume-<ancienne version>-<id>.previous`. Pour actualiser les guides, télécharge le nouveau ZIP.
 
