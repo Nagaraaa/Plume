@@ -611,7 +611,7 @@ fn assignment_label(tag: &str, digit: u16) -> Option<&'static str> {
     }
 }
 
-fn guid(s: &str) -> bool {
+pub(crate) fn guid(s: &str) -> bool {
     s.len() == 38
         && s.bytes().enumerate().all(|(i, c)| match i {
             0 => c == b'{',

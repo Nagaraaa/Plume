@@ -48,7 +48,12 @@ fn product_names(a: &App) -> Vec<String> {
     {
         if let Some(stem) = icon.file_stem().and_then(|s| s.to_str()) {
             let compact = |s: &str| s.replace([' ', '-', '_'], "").to_lowercase();
-            if compact(stem) == compact(base) {
+            if compact(stem) == compact(base)
+                || crate::registry::value::binary(a).is_some_and(|exe| {
+                    exe.file_stem()
+                        .is_some_and(|s| s.eq_ignore_ascii_case(stem))
+                })
+            {
                 add(stem);
             }
         }

@@ -20,8 +20,15 @@ use windows_sys::Win32::{
     },
 };
 use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+#[path = "registry_products.rs"]
+mod products;
+use products::Product;
 #[path = "registry_seven_zip.rs"]
 mod seven_zip;
+
+pub(super) fn seven_zip_executable(app: &App, exe: &Path) -> bool {
+    seven_zip::matches(app, exe)
+}
 
 const PREFIX: &str = "hkcu-tree-v1:";
 const INVALID: &str = "Clé modifiée ou indisponible.";
@@ -54,6 +61,9 @@ pub(super) fn parts(path: &str) -> Option<(&str, &str)> {
 }
 
 fn leaf(path: &str) -> Option<&str> {
+    if let Some(product) = Product::at(path) {
+        return Some(product.name());
+    }
     if path == seven_zip::PATH {
         return Some(seven_zip::NAME);
     }
@@ -61,14 +71,19 @@ fn leaf(path: &str) -> Option<&str> {
 }
 
 pub(super) fn reserved(path: &str) -> bool {
-    path.strip_prefix(r"HKCU\Software\")
-        .and_then(|rel| rel.split('\\').next())
-        .is_some_and(|root| root.eq_ignore_ascii_case(seven_zip::NAME))
+    products::reserved(path)
+        || path
+            .strip_prefix(r"HKCU\Software\")
+            .and_then(|rel| rel.split('\\').next())
+            .is_some_and(|root| root.eq_ignore_ascii_case(seven_zip::NAME))
 }
 
 pub(super) fn parent(path: &str, write: bool) -> Option<RegKey> {
     let root = RegKey::predef(HKEY_CURRENT_USER);
     let rights = if write { KEY_CREATE_SUB_KEY } else { 0 };
+    if let Some(product) = Product::at(path) {
+        return product.parent(&root, rights);
+    }
     if path == seven_zip::PATH {
         return options::open(&root, "Software", rights);
     }
@@ -165,6 +180,16 @@ fn snapshot(key: &RegKey, path: &str, before: Option<&App>) -> Option<State> {
                 return None;
             }
             stamp
+        } else if let Some(product) = Product::at(path) {
+            let root = options::modified(&key.query_info().ok()?);
+            products::validate(product, key)?;
+            // A product with only named values (HeidiSQL) is accepted only
+            // through its specific schema, never by relaxing visit's root rule.
+            let stamp = visit(key, 1, &mut budget, &mut hash)?;
+            if stamp != root {
+                return None;
+            }
+            stamp
         } else {
             visit(key, 0, &mut budget, &mut hash)?
         };
@@ -197,6 +222,11 @@ pub(super) fn product(app: &App) -> Option<(String, PathBuf)> {
         return None;
     }
     let path = format!(r"HKCU\Software\{}\{}", app.publisher, app.name);
+    // Reserve the new families at capture time. Keep parts() compatible
+    // with an older tree or alias receipt beneath one of those parents.
+    if products::reserved(&path) {
+        return None;
+    }
     let (vendor, name) = parts(&path)?;
     let dir = Path::new(&app.location);
     if vendor != app.publisher
@@ -222,6 +252,10 @@ pub(super) fn product(app: &App) -> Option<(String, PathBuf)> {
 fn read_product(path: &str, app: &App, before: bool) -> Option<State> {
     let name = leaf(path)?;
     let key = options::open(&parent(path, false)?, name, 0)?;
+    if let Some(product) = Product::at(path) {
+        product.verify_path(&key, name)?;
+        return snapshot(&key, path, None);
+    }
     if path == seven_zip::PATH {
         return snapshot(&key, path, before.then_some(app));
     }
@@ -240,6 +274,8 @@ fn read_product(path: &str, app: &App, before: bool) -> Option<State> {
 pub(crate) fn capture(app: &App) -> Option<Proof> {
     let (path, exe) = if app.id == seven_zip::ID {
         (seven_zip::PATH.to_owned(), seven_zip::capture(app)?)
+    } else if let Some(product) = Product::registered(&app.id) {
+        (product.path().to_owned(), product.capture(app)?)
     } else {
         product(app)?
     };
@@ -255,6 +291,8 @@ impl Proof {
     fn valid(&self, app: &App, current: &[App]) -> bool {
         let matches = if self.path == seven_zip::PATH {
             seven_zip::matches(app, &self.exe) && seven_zip::absent()
+        } else if let Some(product) = Product::at(&self.path) {
+            product.removed(app, &self.exe, current)
         } else {
             self.path == format!(r"HKCU\Software\{}\{}", app.publisher, app.name)
         };
@@ -274,7 +312,7 @@ impl Proof {
         }
         // A versioned display name does not yield this key on a normal scan.
         // Emit it only after validating the exact, pre-uninstall proof.
-        if self.path == seven_zip::PATH
+        if (self.path == seven_zip::PATH || Product::at(&self.path).is_some())
             && !rows
                 .iter()
                 .any(|row| row.path.eq_ignore_ascii_case(&self.path))
@@ -366,16 +404,28 @@ pub(super) fn retained(it: &Item) -> bool {
 
 pub(super) fn exchange(it: &Item, restore: bool) -> Res<()> {
     let saved = saved_name(it).ok_or("Clé non prise en charge.")?;
-    if it.path == seven_zip::PATH && !seven_zip::absent() {
+    if !restore && products::reserved(&it.path) && Product::at(&it.path).is_none() {
+        return Err("Clé non prise en charge.".into());
+    }
+    if (it.path == seven_zip::PATH && !seven_zip::absent())
+        || Product::at(&it.path).is_some_and(|p| !p.absent())
+    {
         return Err("Une application a changé. Relancez l’analyse.".into());
     }
-    let (from, to) = if restore {
-        (&saved, &it.name)
-    } else {
-        (&it.name, &saved)
-    };
     let base = parent(&it.path, true).ok_or(INVALID)?;
-    let key = options::open(&base, from, KEY_WRITE | DELETE).ok_or(INVALID)?;
+    exchange_in(&base, it, &saved, restore)
+}
+
+fn exchange_in(base: &RegKey, it: &Item, saved: &str, restore: bool) -> Res<()> {
+    let (from, to) = if restore {
+        (saved, it.name.as_str())
+    } else {
+        (it.name.as_str(), saved)
+    };
+    let key = options::open(base, from, KEY_WRITE | DELETE).ok_or(INVALID)?;
+    if let Some(product) = Product::at(&it.path) {
+        product.verify_path(&key, from).ok_or(INVALID)?;
+    }
     if !matches!(
         base.open_subkey_with_options_flags(to, REG_OPTION_OPEN_LINK, KEY_READ | KEY_WOW64_64KEY),
         Err(e) if e.kind() == ErrorKind::NotFound

@@ -1,6 +1,7 @@
 //! Machine-wide application settings. A receipt proves ownership; a name
 //! match, a path from the UI or administrator rights alone never do.
 pub(crate) mod data;
+mod notepad;
 mod permission;
 mod snapshot;
 #[cfg(test)]
@@ -29,6 +30,26 @@ use windows_sys::Win32::{
 };
 use winreg::{enums::HKEY_LOCAL_MACHINE, RegKey};
 
+// Also used for individual history values. No permissions are obtained here.
+pub(crate) fn ordinary_name(key: &RegKey) -> Option<String> {
+    if !ordinary(key) {
+        return None;
+    }
+    let data = permission::name(key.raw_handle())?;
+    // KeyNameInformation begins with NameLength in bytes. Ignore alignment
+    // padding after the counted UTF-16 string, never decode lossily.
+    let (&length, words) = data.split_first()?;
+    if !length.is_multiple_of(2) {
+        return None;
+    }
+    let units = words
+        .iter()
+        .flat_map(|word| [*word as u16, (*word >> 16) as u16])
+        .take(length as usize / 2)
+        .collect::<Vec<_>>();
+    String::from_utf16(&units).ok()
+}
+
 const VERIFIED: &str = "Clé de l’application vérifiée";
 const PERMISSION: &str = "Clé de l’application vérifiée · autorisation Windows";
 const UNPROVEN: &str = "Propriétaire de la clé non confirmé";
@@ -37,6 +58,7 @@ const DENIED: &str = "Windows a refusé la modification. La clé reste en place.
 const OCCUPIED: &str = "La destination existe ou est inaccessible.";
 const PREFIX: &str = r"HKLM\Software\";
 const CATALOG: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
+const CATALOG32: &str = r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall";
 
 pub(crate) struct Proof {
     app_id: String,
@@ -94,6 +116,23 @@ fn label(name: &str) -> bool {
 struct Leaf<'a> {
     vendor: &'a str,
     product: &'a str,
+    namespace: Namespace,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Namespace {
+    Native,
+    X86,
+    NotepadLanguage,
+}
+
+impl Namespace {
+    fn view(self) -> u32 {
+        match self {
+            Self::Native => KEY_WOW64_64KEY,
+            Self::X86 | Self::NotepadLanguage => KEY_WOW64_32KEY,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -104,12 +143,28 @@ enum Layout {
 
 impl<'a> Leaf<'a> {
     fn new(vendor: &'a str, product: &'a str) -> Option<Self> {
-        (label(vendor) && label(product) && !same(vendor, product))
-            .then_some(Self { vendor, product })
+        (label(vendor) && label(product) && !same(vendor, product)).then_some(Self {
+            vendor,
+            product,
+            namespace: Namespace::Native,
+        })
     }
     fn from_item(it: &'a Item) -> Option<Self> {
-        let (vendor, product) = it.path.strip_prefix(PREFIX)?.split_once('\\')?;
-        if it.name != product
+        let leaf = if it.path == notepad::PATH {
+            notepad::leaf()
+        } else {
+            let raw = it.path.strip_prefix(PREFIX)?;
+            let (namespace, pair) = match raw.strip_prefix(r"WOW6432Node\") {
+                Some(pair) => (Namespace::X86, pair),
+                None => (Namespace::Native, raw),
+            };
+            let (vendor, product) = pair.split_once('\\')?;
+            Self {
+                namespace,
+                ..Self::new(vendor, product)?
+            }
+        };
+        if it.name != leaf.product
             || !is_machine(it)
             || !it.movable
             || it.partial
@@ -123,18 +178,42 @@ impl<'a> Leaf<'a> {
         {
             return None;
         }
-        Self::new(vendor, product)
+        Some(leaf)
     }
     fn path(&self) -> String {
-        format!(r"{PREFIX}{}\{}", self.vendor, self.product)
+        match self.namespace {
+            Namespace::Native => format!(r"{PREFIX}{}\{}", self.vendor, self.product),
+            Namespace::X86 => format!(r"{PREFIX}WOW6432Node\{}\{}", self.vendor, self.product),
+            Namespace::NotepadLanguage => notepad::PATH.to_string(),
+        }
     }
     fn parent(&self, writable: bool) -> io::Result<RegKey> {
-        let base = open(&RegKey::predef(HKEY_LOCAL_MACHINE), "Software", 0)?;
-        open(
-            &base,
-            self.vendor,
-            if writable { KEY_CREATE_SUB_KEY } else { 0 },
-        )
+        let create = if writable { KEY_CREATE_SUB_KEY } else { 0 };
+        let view = self.namespace.view();
+        if self.namespace == Namespace::NotepadLanguage {
+            return software(view, create);
+        }
+        self.open(&software(view, 0)?, self.vendor, create)
+    }
+    fn open(&self, parent: &RegKey, name: &str, extra: u32) -> io::Result<RegKey> {
+        open_in(parent, name, self.namespace.view() | extra)
+    }
+    fn missing(&self, parent: &RegKey, name: &str) -> bool {
+        matches!(self.open(parent, name, 0), Err(e) if e.kind() == ErrorKind::NotFound)
+    }
+    fn read(&self, key: &RegKey) -> Option<Snapshot> {
+        if self.namespace == Namespace::NotepadLanguage {
+            return read(key).filter(|s| s.installer_language);
+        }
+        snapshot::machine(key, self.namespace.view())
+    }
+    fn saved(&self, id: &str) -> Option<String> {
+        let native = saved_name(id)?;
+        Some(if self.namespace == Namespace::Native {
+            native
+        } else {
+            format!("Plume-Saved-{id}-Machine32")
+        })
     }
     fn layout(&self, root: &Path, dir: &Path) -> Option<Layout> {
         let product = self.product.to_lowercase();
@@ -146,6 +225,11 @@ impl<'a> Leaf<'a> {
     }
 
     fn fields(&self, snapshot: &Snapshot) -> Option<(PathBuf, Layout)> {
+        if self.namespace == Namespace::NotepadLanguage {
+            return snapshot
+                .installer_language
+                .then_some((notepad::directory()?, Layout::Direct));
+        }
         if snapshot.publisher != self.vendor
             || snapshot.product != self.product
             || snapshot.version.is_empty()
@@ -159,7 +243,8 @@ impl<'a> Leaf<'a> {
         }
         let raw = snapshot.install_dir.trim_end_matches('\\');
         let dir = inventory::reference_path(raw)?;
-        let base = program_files(false)?;
+        let wow = self.namespace == Namespace::X86;
+        let base = program_files(wow)?;
         let root = inventory::reference_path(base.to_str()?)?;
         let layout = self.layout(&root, &dir)?;
         if crate::scope::retained_folder(&dir).is_some() {
@@ -168,10 +253,12 @@ impl<'a> Leaf<'a> {
         if layout == Layout::Direct {
             // A direct install must not be a second copy, even when the
             // alternate installation has lost its catalogue entry.
-            let x86 = inventory::reference_path(program_files(true)?.to_str()?)?;
+            let other = inventory::reference_path(program_files(!wow)?.to_str()?)?;
             let product = self.product.to_lowercase();
             let nested = PathBuf::from(self.vendor.to_lowercase()).join(&product);
-            if !gone(&root.join(&nested)) || !gone(&x86.join(&nested)) || !gone(&x86.join(product))
+            if !gone(&root.join(&nested))
+                || !gone(&other.join(&nested))
+                || !gone(&other.join(product))
             {
                 return None;
             }
@@ -208,10 +295,6 @@ fn open_in(base: &RegKey, name: &str, flags: u32) -> io::Result<RegKey> {
     Ok(key)
 }
 
-fn missing(base: &RegKey, name: &str) -> bool {
-    matches!(open(base,name,0),Err(e) if e.kind()==ErrorKind::NotFound)
-}
-
 // Inaccessible, redirected or still occupied directories are not absence.
 fn gone(dir: &Path) -> bool {
     for parent in dir.ancestors().collect::<Vec<_>>().into_iter().rev() {
@@ -232,41 +315,55 @@ fn text(key: &RegKey, name: &str) -> Option<String> {
     }
 }
 
-fn other_software() -> &'static str {
-    // The two views alias each other in the isolated app hive.
+fn software(view: u32, extra: u32) -> io::Result<RegKey> {
+    let root = RegKey::predef(HKEY_LOCAL_MACHINE);
+    // Both WOW flags alias each other in a private application hive.
     #[cfg(test)]
-    if std::env::var_os("PLUME_HIVE_CASE").is_some() {
-        return "Fixture32";
+    if view == KEY_WOW64_32KEY && std::env::var_os("PLUME_HIVE_CASE").is_some() {
+        return open_in(&open(&root, "Software", 0)?, "WOW6432Node", view | extra);
     }
-    "Software"
+    open_in(&root, "Software", view | extra)
 }
 
 // An existing counterpart makes the product ambiguous, even if its 32-bit
 // registration has disappeared. Never open a registry link along the way.
 fn other_view_absent(leaf: &Leaf) -> bool {
-    let mut key = RegKey::predef(HKEY_LOCAL_MACHINE);
-    for segment in [other_software(), leaf.vendor, leaf.product] {
-        match open_in(&key, segment, KEY_WOW64_32KEY) {
-            Ok(next) => key = next,
-            Err(e) => return e.kind() == ErrorKind::NotFound,
-        }
-    }
-    false
+    let view = if leaf.namespace == Namespace::Native {
+        KEY_WOW64_32KEY
+    } else {
+        KEY_WOW64_64KEY
+    };
+    let probe = || {
+        let base = software(view, 0)?;
+        let parent = if leaf.namespace == Namespace::NotepadLanguage {
+            base
+        } else {
+            open_in(&base, leaf.vendor, view)?
+        };
+        open_in(&parent, leaf.product, view)
+    };
+    matches!(probe(), Err(e) if e.kind() == ErrorKind::NotFound)
 }
 
 // Inspect both machine catalogues and the user's registrations, including
 // hidden products. A failed enumeration cannot prove exclusivity.
 fn exclusive(leaf: &Leaf, dir: &Path, before: Option<&App>) -> Option<()> {
-    if !other_view_absent(leaf) {
+    let installer = leaf.namespace == Namespace::NotepadLanguage;
+    if installer && before.is_some() {
+        notepad::native_installation(dir)?;
+    } else if !other_view_absent(leaf) {
         return None;
     }
     let mut matched = false;
     for (root, view, tag, _) in inventory::roots() {
+        let catalogue = CATALOG;
         #[cfg(test)]
-        if tag == "HKLM32" && std::env::var_os("PLUME_HIVE_CASE").is_some() {
-            continue;
-        }
-        let list = match RegKey::predef(root).open_subkey_with_flags(CATALOG, KEY_READ | view) {
+        let catalogue = if tag == "HKLM32" && std::env::var_os("PLUME_HIVE_CASE").is_some() {
+            CATALOG32
+        } else {
+            catalogue
+        };
+        let list = match RegKey::predef(root).open_subkey_with_flags(catalogue, KEY_READ | view) {
             Ok(k) => k,
             Err(e) if e.kind() == ErrorKind::NotFound && tag != "HKLM" => continue,
             Err(_) => return None,
@@ -284,9 +381,13 @@ fn exclusive(leaf: &Leaf, dir: &Path, before: Option<&App>) -> Option<()> {
             let location = text(&key, "InstallLocation")?;
             if let Some(app) = before.filter(|a| a.id == format!("{tag}:{id}")) {
                 if matched
-                    || display != leaf.product
+                    || display != app.name
                     || publisher != leaf.vendor
-                    || location.trim_end_matches('\\') != app.location.trim_end_matches('\\')
+                    || (if installer {
+                        !notepad::catalogue_matches(&key, app)
+                    } else {
+                        location.trim_end_matches('\\') != app.location.trim_end_matches('\\')
+                    })
                     || text(&key, "DisplayVersion")? != app.version
                 {
                     return None;
@@ -295,6 +396,7 @@ fn exclusive(leaf: &Leaf, dir: &Path, before: Option<&App>) -> Option<()> {
                 continue;
             }
             if same(&publisher, leaf.vendor)
+                || (installer && notepad::conflict(&id, &display))
                 || crate::scope::edition_conflict(&display, |n| same(n, leaf.product))
                 || (!location.is_empty()
                     && inventory::reference_path(location.trim_end_matches('\\'))
@@ -322,13 +424,16 @@ fn exclusive(leaf: &Leaf, dir: &Path, before: Option<&App>) -> Option<()> {
 }
 
 fn registered_leaf(app: &App) -> Option<Leaf<'_>> {
-    let reg_id = app.id.strip_prefix("HKLM:")?;
+    let (tag, reg_id) = app.id.split_once(':')?;
+    let (namespace, catalog) = match (tag, app.scope.as_str()) {
+        ("HKLM", "PC") => (Namespace::Native, CATALOG),
+        ("HKLM32", "PC · 32 bits") => (Namespace::X86, CATALOG32),
+        _ => return None,
+    };
     if reg_id.is_empty()
         || reg_id.contains(['\\', '/', '\0'])
-        || app.key != format!(r"HKLM\{CATALOG}\{reg_id}")
-        || app.scope != "PC"
+        || app.key != format!(r"HKLM\{catalog}\{reg_id}")
         || app.kind != "EXE"
-        || app.inferred_metadata
         || app.protected
         || app.missing
         || !app.shared.is_empty()
@@ -336,15 +441,34 @@ fn registered_leaf(app: &App) -> Option<Leaf<'_>> {
     {
         return None;
     }
-    Leaf::new(&app.publisher, &app.name)
+    if app.id == notepad::ID {
+        // This installer omits InstallLocation. The independent, exact
+        // native path key is mandatory in notepad::native_installation.
+        return notepad::identity(app);
+    }
+    if app.inferred_metadata {
+        return None;
+    }
+    Some(Leaf {
+        namespace,
+        ..Leaf::new(&app.publisher, &app.name)?
+    })
 }
 
 fn inspect(app: &App, before: bool) -> Option<(Leaf<'_>, Snapshot)> {
     let leaf = registered_leaf(app)?;
     let parent = leaf.parent(false).ok()?;
-    let key = open(&parent, leaf.product, 0).ok()?;
-    let state = read(&key)?;
+    let key = leaf.open(&parent, leaf.product, 0).ok()?;
+    let state = leaf.read(&key)?;
     let (dir, layout) = leaf.fields(&state)?;
+    if leaf.namespace == Namespace::NotepadLanguage {
+        if !before && !gone(&dir) {
+            return None;
+        }
+        notepad::targets(app, &dir, before)?;
+        exclusive(&leaf, &dir, before.then_some(app))?;
+        return Some((leaf, state));
+    }
     let icon = inventory::ReferenceTarget::icon_executable(&app.icon)?;
     let uninstaller = inventory::reference_path(&app.plan().ok()?.0)?;
     if state.version != app.version
@@ -441,19 +565,21 @@ fn exclusive_data(leaf: &Leaf, parent: &RegKey, dir: &Path) -> Option<()> {
         0,
         &mut remaining,
     )?;
-    let mut other = RegKey::predef(HKEY_LOCAL_MACHINE);
-    for segment in [other_software(), leaf.vendor] {
-        match open_in(&other, segment, KEY_WOW64_32KEY) {
-            Ok(next) => other = next,
-            Err(e) => return (e.kind() == ErrorKind::NotFound).then_some(()),
-        }
-    }
+    let other = match software(KEY_WOW64_32KEY, 0)
+        .and_then(|base| open_in(&base, leaf.vendor, KEY_WOW64_32KEY))
+    {
+        Ok(other) => other,
+        Err(e) => return (e.kind() == ErrorKind::NotFound).then_some(()),
+    };
     check_claims(&other, KEY_WOW64_32KEY, dir, None, 0, &mut remaining)
 }
 
 // This only attests the declared path. The file policy must still validate the
 // canonical ProgramData root, dedicated directory and exact contents.
 fn declared_data(leaf: &Leaf, state: &Snapshot, before: Option<&App>) -> Option<PathBuf> {
+    if leaf.namespace != Namespace::Native {
+        return None;
+    }
     let raw = state.data_dir.as_deref()?;
     let dir = inventory::reference_path(raw)?;
     if !crate::fingerprint::valid_path(&dir) {
@@ -497,14 +623,11 @@ pub(crate) fn checked_data(item: &Item) -> Option<PathBuf> {
 fn prove(item: &Item, app: &App, proof: &Proof) -> Option<()> {
     let leaf = Leaf::from_item(item)?;
     if item.path != proof.path
+        || app.id != proof.app_id
+        || registered_leaf(app)?.path() != proof.path
         || item.modified != proof.modified
         || item.digest != proof.digest
         || app.publisher != leaf.vendor
-        || app.name != leaf.product
-        || !app.shared.is_empty()
-        || app.protected
-        || app.missing
-        || !app.id.starts_with("HKLM:")
     {
         return None;
     }
@@ -514,7 +637,7 @@ fn prove(item: &Item, app: &App, proof: &Proof) -> Option<()> {
 
 pub(crate) fn offer(rows: &mut [Item], app: &App, proof: Option<&Proof>) {
     for item in rows.iter_mut().filter(|it| is_machine(it)) {
-        if item.path == format!(r"{PREFIX}{}\{}", app.publisher, app.name) {
+        if registered_leaf(app).is_some_and(|leaf| leaf.path() == item.path) {
             item.note = UNPROVEN.into();
         }
         let Some(proof) = proof.filter(|p| p.path == item.path) else {
@@ -560,11 +683,11 @@ pub(crate) fn retained(item: &Item) -> bool {
     let Some(leaf) = Leaf::from_item(item) else {
         return false;
     };
-    let Some(name) = saved_name(&item.id) else {
+    let Some(name) = leaf.saved(&item.id) else {
         return false;
     };
     leaf.parent(false)
-        .is_ok_and(|base| open(&base, &name, 0).is_ok())
+        .is_ok_and(|base| leaf.open(&base, &name, 0).is_ok())
 }
 
 // Discard a failed attempt's receipt only when both sides prove no move.
@@ -572,15 +695,16 @@ pub(crate) fn unchanged(item: &Item) -> bool {
     let Some(leaf) = Leaf::from_item(item) else {
         return false;
     };
-    let Some(name) = saved_name(&item.id) else {
+    let Some(name) = leaf.saved(&item.id) else {
         return false;
     };
     let Ok(parent) = leaf.parent(false) else {
         return false;
     };
-    missing(&parent, &name)
-        && open(&parent, leaf.product, 0).is_ok_and(|key| {
-            read(&key).is_some_and(|s| s.digest == item.digest && s.modified == item.modified)
+    leaf.missing(&parent, &name)
+        && leaf.open(&parent, leaf.product, 0).is_ok_and(|key| {
+            leaf.read(&key)
+                .is_some_and(|s| s.digest == item.digest && s.modified == item.modified)
         })
 }
 
@@ -591,13 +715,13 @@ fn access(item: &Item, restore: bool) -> Res<bool> {
     }
     let leaf = Leaf::from_item(item).ok_or(CHANGED)?;
     let from = if restore {
-        saved_name(&item.id).ok_or(CHANGED)?
+        leaf.saved(&item.id).ok_or(CHANGED)?
     } else {
         item.name.clone()
     };
     match leaf
         .parent(true)
-        .and_then(|base| open(&base, &from, KEY_WRITE | DELETE))
+        .and_then(|base| leaf.open(&base, &from, KEY_WRITE | DELETE))
     {
         Ok(_) => Ok(true),
         Err(e) if e.kind() == ErrorKind::PermissionDenied => Ok(false),
@@ -608,14 +732,15 @@ fn access(item: &Item, restore: bool) -> Res<bool> {
 fn checked(item: &Item, restore: bool, write: bool) -> Res<(RegKey, RegKey)> {
     let leaf = Leaf::from_item(item).ok_or(CHANGED)?;
     let from = if restore {
-        saved_name(&item.id).ok_or(CHANGED)?
+        leaf.saved(&item.id).ok_or(CHANGED)?
     } else {
         item.name.clone()
     };
     let base = leaf.parent(write).map_err(|_| CHANGED)?;
-    let key =
-        open(&base, &from, if write { KEY_WRITE | DELETE } else { 0 }).map_err(|_| CHANGED)?;
-    let state = read(&key).ok_or(CHANGED)?;
+    let key = leaf
+        .open(&base, &from, if write { KEY_WRITE | DELETE } else { 0 })
+        .map_err(|_| CHANGED)?;
+    let state = leaf.read(&key).ok_or(CHANGED)?;
     if item.digest != state.digest || (!restore && item.modified != state.modified) {
         return Err(CHANGED.into());
     }
@@ -625,32 +750,33 @@ fn checked(item: &Item, restore: bool, write: bool) -> Res<(RegKey, RegKey)> {
     {
         return Err(CHANGED.into());
     }
-    if restore && !missing(&base, &item.name) {
+    if restore && !leaf.missing(&base, &item.name) {
         return Err(OCCUPIED.into());
     }
     Ok((base, key))
 }
 
 fn rename(item: &Item, restore: bool) -> Res<()> {
-    let saved = saved_name(&item.id).ok_or(CHANGED)?;
+    let leaf = Leaf::from_item(item).ok_or(CHANGED)?;
+    let saved = leaf.saved(&item.id).ok_or(CHANGED)?;
     let (from, to) = if restore {
         (&saved, &item.name)
     } else {
         (&item.name, &saved)
     };
     let (base, key) = checked(item, restore, true)?;
-    if !missing(&base, to) {
+    if !leaf.missing(&base, to) {
         return Err(OCCUPIED.into());
     }
-    let state = read(&key).ok_or(CHANGED)?;
+    let state = leaf.read(&key).ok_or(CHANGED)?;
     if state.digest != item.digest || (!restore && state.modified != item.modified) {
         return Err(CHANGED.into());
     }
     // The catalog check may take time. Ensure the inspected handle still
     // names the intended source and the destination is still free.
-    let live = open(&base, from, 0).map_err(|_| CHANGED)?;
+    let live = leaf.open(&base, from, 0).map_err(|_| CHANGED)?;
     let expected = permission::name(live.raw_handle()).ok_or(CHANGED)?;
-    if permission::name(key.raw_handle()).as_ref() != Some(&expected) || !missing(&base, to) {
+    if permission::name(key.raw_handle()).as_ref() != Some(&expected) || !leaf.missing(&base, to) {
         return Err(CHANGED.into());
     }
     let change = |name: &str| {
@@ -663,12 +789,14 @@ fn rename(item: &Item, restore: bool) -> Res<()> {
         return Err(DENIED.into());
     }
     let valid = || {
-        read(&key).is_some_and(|s| s.digest == item.digest)
-            && open(&base, to, 0).is_ok_and(|k| read(&k).is_some_and(|s| s.digest == item.digest))
-            && missing(&base, from)
+        leaf.read(&key).is_some_and(|s| s.digest == item.digest)
+            && leaf
+                .open(&base, to, 0)
+                .is_ok_and(|k| leaf.read(&k).is_some_and(|s| s.digest == item.digest))
+            && leaf.missing(&base, from)
     };
     if !valid() {
-        if missing(&base, from) {
+        if leaf.missing(&base, from) {
             change(from);
         }
         return Err(CHANGED.into());
@@ -719,6 +847,28 @@ mod tests {
         candidate.shared.clear();
         candidate.inferred_metadata = true;
         assert!(registered_leaf(&candidate).is_none());
+    }
+
+    #[test]
+    fn wow_registration_must_use_the_correct_catalogue_and_scope() {
+        let mut a = app();
+        a.id = "HKLM32:ExampleAtlas".into();
+        assert!(registered_leaf(&a).is_none());
+        a.scope = "PC · 32 bits".into();
+        assert!(registered_leaf(&a).is_none());
+        a.key = format!(r"HKLM\{CATALOG32}\ExampleAtlas");
+        let leaf = registered_leaf(&a).unwrap();
+        assert_eq!(
+            leaf.path(),
+            r"HKLM\Software\WOW6432Node\Iris Soft\Cobalt Atlas"
+        );
+        assert_eq!(
+            leaf.saved("123456789012-9").as_deref(),
+            Some("Plume-Saved-123456789012-9-Machine32")
+        );
+        assert!(leaf.saved("123456789012-9\\Other").is_none());
+        a.key.push_str(r"\Child");
+        assert!(registered_leaf(&a).is_none());
     }
 
     #[test]

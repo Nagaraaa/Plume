@@ -1,4 +1,4 @@
-//! Read a single machine registry leaf without resolving links or copying it to disk.
+//! Fingerprint ordinary registry keys without following links or exporting data.
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fmt::Write, mem::size_of_val, ptr};
 use windows_sys::{
@@ -29,6 +29,10 @@ pub(super) struct Snapshot {
     pub(super) product: String,
     pub(super) version: String,
     pub(super) data_dir: Option<String>,
+    pub(super) installer_language: bool,
+    children: u32,
+    values: u32,
+    reserved: bool,
 }
 
 /// The caller must open each segment separately with REG_OPTION_OPEN_LINK.
@@ -142,6 +146,20 @@ fn identity(snapshot: &mut Snapshot, name: &[u16], kind: u32, bytes: &[u8]) -> O
     if name.contains('\0') {
         return None;
     }
+    if name == "InstallerLanguage" {
+        snapshot.installer_language = exact_text(kind, bytes).is_some_and(|s| {
+            s.parse::<u16>()
+                .is_ok_and(|n| n >= 1024 && n.to_string() == s)
+        });
+    }
+    let lower = name.to_lowercase();
+    snapshot.reserved |= ["shared", "common", "partagé", "partage", "commun"]
+        .iter()
+        .any(|s| lower.trim_start().starts_with(s))
+        || matches!(
+            lower.as_str(),
+            "datadir" | "installdir" | "uninstallstring" | "displayname" | "cachedir" | "appname"
+        );
     // Optional evidence only. A different type, spelling or truncated value
     // cannot authorize a directory and does not change legacy key eligibility.
     if name == "DataDir" {
@@ -167,6 +185,7 @@ fn values(
     info: &RegKeyMetadata,
     snapshot: &mut Snapshot,
     hash: &mut Sha256,
+    budget: &mut usize,
 ) -> Option<()> {
     if info.values > MAX_VALUES
         || info.max_value_name_len as usize > MAX_NAME
@@ -174,7 +193,6 @@ fn values(
     {
         return None;
     }
-    let mut budget = MAX_TOTAL_BYTES;
     let mut name = [0u16; MAX_NAME + 1];
     let mut data = vec![0u8; info.max_value_len.max(1) as usize];
     let mut rows = BTreeMap::new();
@@ -209,7 +227,7 @@ fn values(
         }
         let units = name.get(..count as usize)?;
         let bytes = data.get(..size as usize)?;
-        budget = budget.checked_sub(size_of_val(units) + bytes.len())?;
+        *budget = budget.checked_sub(size_of_val(units) + bytes.len())?;
         identity(snapshot, units, kind, bytes)?;
         if rows
             .insert(units.to_vec(), (kind, bytes.to_vec()))
@@ -233,15 +251,18 @@ fn values(
     Some(())
 }
 
-pub(super) fn read(key: &RegKey) -> Option<Snapshot> {
+// A single node. Existing leaf receipts keep the original v1 digest.
+fn node(key: &RegKey, budget: &mut usize) -> Option<Snapshot> {
     let before = key.query_info().ok()?;
     let stamp = modified(&before);
-    if stamp == 0 || before.sub_keys != 0 || !ordinary(key) {
+    if stamp == 0 || !ordinary(key) {
         return None;
     }
     let descriptor = security(key)?;
     let mut snapshot = Snapshot {
         modified: stamp,
+        children: before.sub_keys,
+        values: before.values,
         ..Snapshot::default()
     };
     // Key names and timestamps may change on rename. Neither is content.
@@ -251,12 +272,13 @@ pub(super) fn read(key: &RegKey) -> Option<Snapshot> {
     for word in &descriptor {
         hash.update(word.to_le_bytes());
     }
-    values(key, &before, &mut snapshot, &mut hash)?;
+    values(key, &before, &mut snapshot, &mut hash, budget)?;
+    snapshot.installer_language &= before.sub_keys == 0 && before.values == 1;
     if !ordinary(key) || security(key)? != descriptor {
         return None;
     }
     let after = key.query_info().ok()?;
-    if after.sub_keys != 0
+    if after.sub_keys != before.sub_keys
         || modified(&after) != stamp
         || after.values != before.values
         || after.max_value_name_len != before.max_value_name_len
@@ -270,10 +292,168 @@ pub(super) fn read(key: &RegKey) -> Option<Snapshot> {
     Some(snapshot)
 }
 
+pub(super) fn read(key: &RegKey) -> Option<Snapshot> {
+    if key.query_info().ok()?.sub_keys != 0 {
+        return None;
+    }
+    let mut budget = MAX_TOTAL_BYTES;
+    node(key, &mut budget).filter(|s| s.children == 0)
+}
+
+// Only used to derive possible key names from the borrowed handle before the
+// worker independently reopens the exact key and checks the full fingerprint.
+pub(super) fn root_identity(key: &RegKey) -> Option<Snapshot> {
+    let mut budget = MAX_TOTAL_BYTES;
+    node(key, &mut budget)
+}
+
+fn settings_name(s: &str) -> bool {
+    matches!(
+        s,
+        "Settings"
+            | "Preferences"
+            | "Options"
+            | "Appearance"
+            | "Editor"
+            | "Window"
+            | "Layout"
+            | "Colors"
+            | "Display"
+            | "General"
+            | "UI"
+    )
+}
+
+struct Budget {
+    nodes: u32,
+    values: u32,
+    bytes: usize,
+}
+
+// A child does not inherit removal rights merely because it is nested.
+// Only a bounded settings tree is supported. A second identity, any unknown
+// namespace, data declaration, invalid label or unreadable child vetoes it.
+fn visit(key: &RegKey, view: u32, depth: u8, budget: &mut Budget) -> Option<Snapshot> {
+    budget.nodes = budget.nodes.checked_sub(1)?;
+    let mut state = node(key, &mut budget.bytes)?;
+    budget.values = budget.values.checked_sub(state.values)?;
+    if depth == 0 && state.children == 0 {
+        return Some(state);
+    }
+    if state.reserved
+        || (depth > 0
+            && (!state.install_dir.is_empty()
+                || !state.product.is_empty()
+                || !state.publisher.is_empty()
+                || !state.version.is_empty()))
+        || state.children > budget.nodes
+        || (depth == 3 && state.children != 0)
+    {
+        return None;
+    }
+    let mut children = key
+        .enum_keys()
+        .take(state.children as usize + 1)
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
+    if children.len() != state.children as usize || !children.iter().all(|s| settings_name(s)) {
+        return None;
+    }
+    children.sort_unstable();
+    let mut hash = Sha256::new();
+    hash.update(b"Plume/HKLM/settings/v1\0");
+    hash.update(view.to_le_bytes());
+    hash.update(state.digest.as_bytes());
+    hash.update(state.children.to_le_bytes());
+    for name in children {
+        let child = super::open_in(key, &name, view).ok()?;
+        let nested = visit(&child, view, depth + 1, budget)?;
+        hash.update((name.len() as u32).to_le_bytes());
+        hash.update(name.as_bytes());
+        hash.update(nested.digest.as_bytes());
+    }
+    let after = key.query_info().ok()?;
+    if state.modified != modified(&after) || after.sub_keys != state.children {
+        return None;
+    }
+    state.digest.clear();
+    for byte in hash.finalize() {
+        write!(&mut state.digest, "{byte:02x}").ok()?;
+    }
+    Some(state)
+}
+
+pub(super) fn machine(key: &RegKey, view: u32) -> Option<Snapshot> {
+    let measure = || {
+        visit(
+            key,
+            view,
+            0,
+            &mut Budget {
+                nodes: 16,
+                values: MAX_VALUES,
+                bytes: MAX_TOTAL_BYTES,
+            },
+        )
+    };
+    let first = measure()?;
+    if first.children != 0 {
+        // A descendant write need not change its ancestors' timestamps.
+        let next = measure()?;
+        if first.digest != next.digest || first.modified != next.modified {
+            return None;
+        }
+    }
+    Some(first)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use windows_sys::Win32::System::Registry::REG_EXPAND_SZ;
+
+    #[test]
+    fn installer_language_is_a_single_exact_string() {
+        let accepts = |name: &str, kind: u32, text: &str| {
+            let mut state = Snapshot::default();
+            let units: Vec<_> = name.encode_utf16().collect();
+            let bytes: Vec<_> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            identity(&mut state, &units, kind, &bytes).unwrap();
+            state.installer_language
+        };
+        assert!(accepts("InstallerLanguage", REG_SZ, "1033\0"));
+        assert!(!accepts("installerlanguage", REG_SZ, "1033\0"));
+        assert!(!accepts("InstallerLanguage", REG_EXPAND_SZ, "1033\0"));
+        for invalid in [
+            "",
+            "1033",
+            "01033\0",
+            "0\0",
+            " 1033\0",
+            "1033\0\0",
+            "1033\0other\0",
+            "65536\0",
+        ] {
+            assert!(!accepts("InstallerLanguage", REG_SZ, invalid));
+        }
+    }
+
+    #[test]
+    fn nested_settings_are_an_allowlist() {
+        for label in [
+            "Shared",
+            "Common",
+            "Partagé",
+            "Editor Beta",
+            "Settings\\UI",
+            "UI ",
+            "Services",
+            "",
+        ] {
+            assert!(!settings_name(label));
+        }
+        assert!(settings_name("Settings") && settings_name("Appearance"));
+    }
 
     #[test]
     fn only_exact_terminated_data_dir_is_machine_evidence() {

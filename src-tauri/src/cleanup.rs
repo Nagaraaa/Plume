@@ -137,6 +137,10 @@ pub fn plain(p: &Path) -> bool {
         })
 }
 pub fn measure(p: &Path) -> (u64, bool, u64) {
+    measure_with(p, |_, _| {})
+}
+
+fn measure_with(p: &Path, mut visit: impl FnMut(&Path, bool)) -> (u64, bool, u64) {
     use std::hash::{Hash, Hasher};
     let mut stamp = 0u64;
     let mut stack = vec![p.to_owned()];
@@ -166,13 +170,16 @@ pub fn measure(p: &Path) -> (u64, bool, u64) {
                 continue;
             }
             let mut fp = std::hash::DefaultHasher::new();
-            x.path().strip_prefix(p).unwrap_or(&x.path()).hash(&mut fp);
+            let path = x.path();
+            let relative = path.strip_prefix(p).unwrap_or(&path);
+            visit(relative, m.is_dir());
+            relative.hash(&mut fp);
             m.len().hash(&mut fp);
             m.last_write_time().hash(&mut fp);
             m.creation_time().hash(&mut fp);
             stamp = stamp.wrapping_add(fp.finish());
             if m.is_dir() {
-                stack.push(x.path())
+                stack.push(path)
             } else {
                 bytes = bytes.saturating_add(m.len())
             }
@@ -180,6 +187,62 @@ pub fn measure(p: &Path) -> (u64, bool, u64) {
     }
     (bytes, partial, stamp)
 }
+
+const EXACT_PROFILE: &str = "Nom exact · peut contenir des données personnelles";
+
+// Negative evidence only. A matching folder name is not a reason to take a
+// vault, a saved game, a project or a document with it. Check every level
+// during the existing size walk, without opening personal files.
+fn personal_marker(path: &Path, directory: bool) -> bool {
+    const NAMES: &[&str] = &[
+        ".git",
+        ".ssh",
+        "backup",
+        "backups",
+        "bookmarks",
+        "coffre",
+        "coffres",
+        "credentials",
+        "documents",
+        "downloads",
+        "exports",
+        "keyfiles",
+        "keys",
+        "local storage",
+        "login data",
+        "passwords",
+        "photos",
+        "pictures",
+        "private",
+        "projects",
+        "sauvegarde",
+        "sauvegardes",
+        "saved games",
+        "savegames",
+        "saves",
+        "shared",
+        "vault",
+        "vaults",
+        "wallet",
+        "workspaces",
+    ];
+    const TYPES: &[&str] = &[
+        "7z", "asc", "avi", "backup", "bak", "csv", "dbx", "doc", "docm", "docx", "eml", "epub",
+        "flac", "gpg", "gz", "heic", "jpeg", "jpg", "kdb", "kdbp", "kdbx", "kdbx4", "key",
+        "keyfile", "keyx", "m3u", "m3u8", "mbox", "md", "mkv", "mov", "mp3", "mp4", "nfo", "odp",
+        "ods", "odt", "opvault", "ost", "p12", "p7b", "p7c", "pdf", "pem", "pfx", "png", "ppk",
+        "ppt", "pptx", "psafe", "psafe3", "psd", "pst", "pwm", "rar", "rtf", "sav", "save", "sql",
+        "sqlite", "sqlite3", "svg", "svgz", "tar", "tsv", "txt", "wallet", "wav", "webp", "xls",
+        "xlsm", "xlsx", "xspf", "xz", "zip",
+    ];
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return true;
+    };
+    let lower = name.to_lowercase();
+    NAMES.contains(&lower.as_str())
+        || (!directory && lower.split('.').skip(1).any(|ext| TYPES.contains(&ext)))
+}
+
 pub fn inspect(p: PathBuf, category: &str, note: &str, movable: bool) -> Option<Item> {
     if crate::cancelled() || !plain(&p) {
         return None;
@@ -190,11 +253,18 @@ pub fn inspect(p: PathBuf, category: &str, note: &str, movable: bool) -> Option<
     } else {
         None
     };
-    let (bytes, partial, fingerprint) = if m.is_dir() {
-        measure(&p)
-    } else {
-        (m.len(), false, 0)
-    };
+    let mut personal = false;
+    let (bytes, partial, fingerprint) =
+        if m.is_dir() && category == "Dossier" && note == EXACT_PROFILE {
+            measure_with(&p, |relative, directory| {
+                personal = personal || personal_marker(relative, directory);
+            })
+        } else if m.is_dir() {
+            measure(&p)
+        } else {
+            (m.len(), false, 0)
+        };
+    let retained = retained.or(personal.then_some("Données personnelles possibles"));
     let name = p.file_name()?.to_str()?.to_owned();
     let path = p.to_str()?.to_owned();
     Some(Item {
@@ -540,7 +610,7 @@ pub fn leftovers(a: &App, manual: bool, deep: bool) -> Res<Vec<Item>> {
                     p,
                     "Dossier",
                     if movable {
-                        "Nom exact · peut contenir des données personnelles"
+                        EXACT_PROFILE
                     } else {
                         "Nom dérivé ou données partagées · lecture seule"
                     },
@@ -676,6 +746,7 @@ pub fn hold(it: &Item) -> crate::ChangeResult {
         let result = pinned_exchange(&dir, &saved, false);
         if result.is_err()
             && (crate::machine_key::unchanged(&saved)
+                || crate::registry::value::unchanged(&saved)
                 || original
                     .as_ref()
                     .is_some_and(|source| source.still_at_source(&saved)))
@@ -728,6 +799,7 @@ fn pinned_exchange(dir: &Path, item: &Item, restore: bool) -> crate::ChangeResul
         && !crate::machine_key::is_machine(item)
         && !crate::registry::tree::is_tree(item)
         && !crate::registry::alias::is_alias(item)
+        && !crate::registry::value::matches(item)
     {
         return crate::registry::exchange(item, restore);
     }
@@ -854,6 +926,9 @@ fn retire_manifest(dir: &Path, it: &Item) {
     }
 }
 fn move_content(item: &Item, src: &Path, dest: &Path) -> Res<()> {
+    if item.category == "Dossier" && item.note == EXACT_PROFILE && src == Path::new(&item.path) {
+        check_source(item)?;
+    }
     // Recheck after the manifest has been flushed, including on restoration.
     if crate::residue::verified(item) && !crate::residue::validate(item, src) {
         return Err("Le contenu a changé. Relancez l’analyse.".into());
@@ -1011,7 +1086,8 @@ pub fn vault_folder() -> Res<String> {
 /// Exports only keys from the last scan. Never runs the exported file or imports it.
 pub fn export_key(it: &Item) -> Res<String> {
     use std::{os::windows::process::CommandExt, process::Command};
-    if it.category != "Registre"
+    if crate::registry::value::matches(it)
+        || it.category != "Registre"
         || !(it.path.starts_with(r"HKCU\Software\") || it.path.starts_with(r"HKLM\Software\"))
     {
         return Err("Clé indisponible.".into());

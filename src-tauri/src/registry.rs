@@ -11,6 +11,8 @@ use winreg::{enums::*, RegKey};
 pub(crate) mod alias;
 #[path = "registry_options.rs"]
 mod options;
+#[path = "registry_value.rs"]
+pub(crate) mod value;
 pub(crate) use options::open as open_plain;
 #[path = "registry_tree.rs"]
 pub(crate) mod tree;
@@ -149,6 +151,9 @@ pub(crate) fn recheck_shared(chosen: &[&Item], current: &[App]) -> Res<()> {
 }
 
 pub fn retained(it: &Item) -> bool {
+    if value::matches(it) {
+        return value::retained(it);
+    }
     if crate::machine_key::is_machine(it) {
         return crate::machine_key::retained(it);
     }
@@ -177,6 +182,9 @@ pub fn exchange(it: &Item, restore: bool) -> crate::ChangeResult {
 }
 
 fn user_exchange(it: &Item, restore: bool) -> Res<()> {
+    if value::matches(it) {
+        return value::exchange(it, restore);
+    }
     if alias::is_alias(it) {
         return alias::exchange(it, restore);
     }

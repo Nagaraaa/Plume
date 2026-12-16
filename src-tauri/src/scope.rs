@@ -302,6 +302,23 @@ fn similar(candidate: &str, name: &str) -> bool {
             .strip_prefix(&base)
             .is_some_and(|s| s.starts_with([' ', '-', '_', '.']) && s.len() < 64)
 }
+// A suffix can denote an unrelated edition, personal backup or another product.
+// Only report recognizable accessory names or versions as secondary guesses.
+fn related_hint(candidate: &str, name: &str) -> bool {
+    if !similar(candidate, name) {
+        return false;
+    }
+    let folded = candidate.to_lowercase();
+    folded
+        .strip_prefix(&name.to_lowercase())
+        .is_some_and(|tail| {
+            matches!(
+                tail.trim_start_matches([' ', '-', '_', '.']),
+                "cache" | "logs" | "updater" | "crash reports" | "crashdumps"
+            ) || versioned_profile(candidate)
+                .is_some_and(|product| cleanup::same_windows_name(product, name) == Some(true))
+        })
+}
 // Some installers publish "Product version 6.7.3" but install under
 // "Programs\Product 6". Never turn a prefix match into a move permission.
 fn versioned_folder(app: &crate::inventory::App, programs: &Path) -> Option<PathBuf> {
@@ -480,6 +497,7 @@ pub fn extend(out: &mut Vec<Item>, a: &App, mode: &str, current: &[App]) {
             false,
         )
     }
+    crate::residue::profile_hint(out, a, current);
     if mode == "standard" {
         return;
     }
@@ -557,7 +575,7 @@ pub fn extend(out: &mut Vec<Item>, a: &App, mode: &str, current: &[App]) {
                     return;
                 }
                 let exact = name.eq_ignore_ascii_case(&n);
-                if !exact && !similar(&n, name) {
+                if !exact && !related_hint(&n, name) {
                     continue;
                 }
                 let candidate = d.path();
@@ -697,6 +715,22 @@ pub fn protect_shared(items: &mut [Item], other: &[&crate::inventory::App]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn prefix_alone_does_not_report_an_edition_or_backup() {
+        for (candidate, product) in [
+            ("Notepad++ Extra", "Notepad++"),
+            ("Notepad++ Beta", "Notepad++"),
+            ("VLC media player Backup", "VLC media player"),
+            ("Reader Pro", "Reader"),
+            ("Reader Cache Shared", "Reader"),
+            ("Reader 2.3.4 Beta", "Reader"),
+        ] {
+            assert!(!related_hint(candidate, product), "{candidate}");
+        }
+        assert!(related_hint("Example Studio Cache", "Example Studio"));
+        assert!(related_hint("Reader-updater", "Reader"));
+        assert!(related_hint("Reader 2.3.4", "Reader"));
+    }
     #[test]
     fn profile_hints_require_a_distinct_product_and_complete_numeric_suffix() {
         for name in [

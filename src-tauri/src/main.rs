@@ -317,7 +317,7 @@ fn run_uninstaller(fresh: App) -> Res<Value> {
             snapshot
         })
     } else {
-        None
+        trace::Snapshot::for_msi(&fresh)
     };
     REMOVED.lock().unwrap().remove(&fresh.id);
     log(&fresh.name, "Désinstallation demandée");
@@ -624,6 +624,7 @@ async fn scan(
             if let Some(snapshot) = proof {
                 machine_key::data::offer(&mut out, &a, snapshot);
                 if level == "deep" {
+                    registry::value::offer(&mut out, &a, &current, &snapshot.values);
                     if let Some(alias) = &snapshot.user_alias {
                         alias.offer(&mut out, &a, &current);
                     }
@@ -847,13 +848,20 @@ fn held_notice(lang: Lang, chosen: &[&Item], selection: bool) -> String {
             "Orphaned entries will be hidden.",
         ));
     }
-    if chosen
-        .iter()
-        .any(|i| i.category == "Registre" && registry::orphan_leaf(&i.path).is_none())
-    {
+    if chosen.iter().any(|i| {
+        i.category == "Registre"
+            && !registry::value::matches(i)
+            && registry::orphan_leaf(&i.path).is_none()
+    }) {
         notes.push(lang.text(
             "Les clés sélectionnées seront renommées.",
             "The selected registry keys will be renamed.",
+        ));
+    }
+    if chosen.iter().any(|i| registry::value::matches(i)) {
+        notes.push(lang.text(
+            "Seules les valeurs sélectionnées seront retirées des clés partagées.",
+            "Only the selected values will be removed from shared keys.",
         ));
     }
     if has("Réglages")
@@ -997,8 +1005,9 @@ fn validate_selection(chosen: &[&Item]) -> Res<()> {
     let has_residues = chosen.iter().any(|it| residue::verified(it));
     let has_data = chosen.iter().any(|it| machine_key::data::matches(it));
     let has_alias = chosen.iter().any(|it| registry::alias::is_alias(it));
+    let has_values = chosen.iter().any(|it| registry::value::matches(it));
     let requires_receipt =
-        has_links || has_machine || has_tree || has_residues || has_data || has_alias;
+        has_links || has_machine || has_tree || has_residues || has_data || has_alias || has_values;
     if requires_receipt && origin.as_ref().and_then(|s| s.receipt.as_ref()).is_none() {
         return Err("Analyse expirée. Actualisez les applications.".into());
     }
@@ -1035,6 +1044,9 @@ fn validate_selection(chosen: &[&Item]) -> Res<()> {
             }
             if has_alias {
                 registry::alias::recheck(chosen, &source.app, &current, proof.user_alias.as_ref())?;
+            }
+            if has_values {
+                registry::value::recheck(chosen, &source.app, &current, &proof.values)?;
             }
             if has_residues {
                 residue::recheck(chosen, &source.app, &current, proof.residues.as_ref())?;
@@ -1438,6 +1450,16 @@ fn main() {
                 });
             } else if let Some(window) = app.get_webview_window("main") {
                 confirmation::set_owner(window.hwnd()?.0);
+                // Keep the bottom action bar above the taskbar on small
+                // displays. Both measurements use physical pixels.
+                if let (Ok(Some(monitor)), Ok(size)) =
+                    (window.current_monitor(), window.outer_size())
+                {
+                    let area = monitor.work_area().size;
+                    if size.width > area.width || size.height > area.height {
+                        let _ = window.maximize();
+                    }
+                }
                 window.show()?
             }
             Ok(())

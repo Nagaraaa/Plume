@@ -1,6 +1,6 @@
 # Utiliser Plume
 
-Ce guide décrit la préversion **0.12.8**.
+Ce guide décrit la préversion **0.13.0**.
 
 Plume fonctionne sans installation. Utilise une seule instance à la fois sur un compte Windows standard. Les différents exemplaires partagent le même journal et la même quarantaine.
 
@@ -24,7 +24,7 @@ Plume utilise une boîte de dialogue Windows si le contraste élevé est activé
 
 ## Mettre à jour Plume
 
-**Tu utilises la 0.7.0 ou une version antérieure ?** Ferme Plume et [télécharge la 0.12.8 sur GitHub](https://github.com/Nagaraaa/Plume/releases/tag/v0.12.8). Tu peux lancer `Plume.exe` seul ou extraire `Plume-v0.12.8-windows-x64.zip` dans un nouveau dossier pour obtenir aussi les guides. Plume lit lui-même le fichier `plume-update.json` lors des vérifications suivantes.
+**Tu utilises la 0.7.0 ou une version antérieure ?** Ferme Plume et [télécharge la 0.13.0 sur GitHub](https://github.com/Nagaraaa/Plume/releases/tag/v0.13.0). Tu peux lancer `Plume.exe` seul ou extraire `Plume-v0.13.0-windows-x64.zip` dans un nouveau dossier pour obtenir aussi les guides. Plume lit lui-même le fichier `plume-update.json` lors des vérifications suivantes.
 
 À partir de la 0.8.0, utilise **Réglages → Mises à jour**.
 
@@ -133,7 +133,15 @@ Après une désinstallation lancée dans Plume, garde la fenêtre ouverte. Chois
 
 Plume renomme la clé dans la même branche du registre et conserve une fiche dans ton profil. Pour revenir en arrière, ouvre **Récupération** et clique sur **Restaurer**. Plume ne remplace jamais une clé existante. Il bloque aussi le retour si la sauvegarde a changé ou si un autre programme peut utiliser cet emplacement.
 
-Cette sauvegarde dépend de la branche d’origine et de ta fiche de récupération. Garde-les intactes. Les clés partagées, les clés 32 bits et les clés sans preuve vérifiée avant la désinstallation restent en place.
+Cette sauvegarde dépend de la branche d’origine et de ta fiche de récupération. Garde-les intactes. Plume peut sauvegarder certaines clés 32 et 64 bits, y compris leurs sous-clés de réglages reconnues. Les branches partagées et les clés sans preuve vérifiée avant la désinstallation restent en place.
+
+### Choisir les préférences et l’historique
+
+Si tu veux récupérer tes réglages en réinstallant KeePass, VLC ou Notepad++, laisse le profil décoché. Plume vérifie le contenu des dossiers reconnus avant de les proposer. Un coffre KeePass ou un document inattendu empêche le retrait du profil.
+
+Les réglages de WinDirStat, HeidiSQL et KDiff3 se cochent séparément. Plume peut aussi proposer un dossier HeidiSQL vide, la liste de lecture par défaut de MPC-HC ou les préférences et le journal de Greenshot. Laisse la ligne décochée si tu veux retrouver ces données plus tard. Une session enregistrée dans HeidiSQL ou une liste de lecture personnalisée reste en place.
+
+En mode **Avancé**, coche individuellement les entrées **Historique du raccourci** ou **Historique des notifications** qui t’intéressent. Chaque ligne concerne une valeur précise de ton compte. Les autres entrées de la clé restent intactes. Pour revenir en arrière, choisis **Récupération → Restaurer** avant de réinstaller l’application. Si Windows a réutilisé l’emplacement, Plume conserve la sauvegarde et refuse d’écraser la nouvelle valeur.
 
 ### Caches et réglages de l’application
 

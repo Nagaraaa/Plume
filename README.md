@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://nagaraaa.github.io/Plume/?lang=en"><strong>Try the demo</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases/tag/v0.12.8"><strong>Download 0.12.8</strong></a><br>
+  <a href="https://nagaraaa.github.io/Plume/?lang=en"><strong>Try the demo</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases/tag/v0.13.0"><strong>Download 0.13.0</strong></a><br>
   Windows x64 · <strong>Unsigned preview</strong>
 </p>
 
@@ -26,7 +26,7 @@ Plume is an open-source uninstaller for Windows. It runs the app’s own uninsta
 
 Try measuring a folder without uninstalling anything. Plume requires WebView2 and Windows PowerShell 5.1.
 
-1. Extract the portable ZIP (`Plume-v0.12.8-windows-x64.zip`) and run `Plume.exe` with your usual Windows account.
+1. Extract the portable ZIP (`Plume-v0.13.0-windows-x64.zip`) and run `Plume.exe` with your usual Windows account.
    On a new profile, you can **Skip** the four-step tutorial and reopen it from **Settings** or **Recovery**.
 2. In **Apps**, click an app’s name. Choose one that shows a **Location** in its details.
 3. Under **On disk**, select **Measure**. Compare the folder size with **Reported size**. The `≥` symbol means the measurement is incomplete.
@@ -55,7 +55,7 @@ Press <kbd>Ctrl</kbd> + <kbd>F</kbd> to search. Use the magnifying glass to choo
 
 ## Update Plume
 
-Using 0.7.0 or earlier? [Download 0.12.8 manually](https://github.com/Nagaraaa/Plume/releases/tag/v0.12.8). From 0.8.0 onward, open **Settings → Updates** and select **Check now**. **Check at startup** is off by default.
+Using 0.7.0 or earlier? [Download 0.13.0 manually](https://github.com/Nagaraaa/Plume/releases/tag/v0.13.0). From 0.8.0 onward, open **Settings → Updates** and select **Check now**. **Check at startup** is off by default.
 
 Review the changes, then select **Install and restart**. Plume verifies the update and keeps the previous executable in the same folder. Export any tracking report before restarting.
 
@@ -85,7 +85,7 @@ A verified HKLM key affects every Windows account. Select it individually in **R
 
 Plume can also restore certain app caches, settings folders and user registry keys with subkeys. **Select all** skips items that need individual review, including machine keys and personal preferences. Leave the **items kept** alone. **See why** explains each decision.
 
-An empty scan can miss a profile stored under a different name.
+An empty scan can miss a profile stored under a different name. Plume 0.13.0 checks more app profiles, registry settings and individual Windows history entries. Coverage depends on the app version and profile contents.
 
 **Restore** opens **Recovery**. For folders handled by **Remove with Windows**, use the Windows Recycle Bin. If you decline a permission request, you can **Retry** or **Finish**.
 

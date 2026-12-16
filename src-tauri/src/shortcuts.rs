@@ -114,6 +114,44 @@ fn plain(path: &Path) -> bool {
             .all(|p| fs::symlink_metadata(p).is_ok_and(|m| safe(&m)))
 }
 
+pub(crate) fn history_target(path: &Path, expected_args: &str) -> Option<PathBuf> {
+    let bytes = read_bytes(path)?;
+    if !history_arguments(&bytes, expected_args)? {
+        return None;
+    }
+    target(&bytes)
+}
+
+// MS-SHLLINK §2.4: compare the stored argument string, never execute it.
+fn history_arguments(bytes: &[u8], expected_args: &str) -> Option<bool> {
+    let flags = number(bytes, 20)?;
+    if flags & 0x20 == 0 {
+        return Some(expected_args.is_empty());
+    }
+    if expected_args.is_empty() || flags & 0x82 != 0x82 {
+        return Some(false);
+    }
+    let word =
+        |at: usize| Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?) as usize);
+    let mut at = 76;
+    if flags & 1 != 0 {
+        at += 2 + word(at)?;
+    }
+    at += number(bytes, at)?;
+    for field in [4, 8, 16] {
+        if flags & field != 0 {
+            at += 2 + 2 * word(at)?;
+        }
+    }
+    let count = word(at)?;
+    let raw = bytes.get(at + 2..at + 2 + 2 * count)?;
+    Some(
+        raw.iter()
+            .copied()
+            .eq(expected_args.encode_utf16().flat_map(u16::to_le_bytes)),
+    )
+}
+
 fn read_target(path: &Path) -> Option<PathBuf> {
     if !path.extension()?.eq_ignore_ascii_case("lnk") {
         return None;
@@ -256,6 +294,25 @@ mod tests {
         data.extend(block);
         data.extend(b"unrelated arguments");
         data
+    }
+
+    #[test]
+    fn history_needs_the_exact_stored_arguments() {
+        let mut bytes = fixture(r"C:\Demo\Tool.exe", true);
+        bytes.truncate(bytes.len() - b"unrelated arguments".len());
+        bytes[20] = 0x83;
+        assert_eq!(history_arguments(&bytes, ""), Some(true));
+        assert_eq!(history_arguments(&bytes, "-Iskins"), Some(false));
+        bytes[20] |= 0x20 | 0x04;
+        for field in ["Éditeur", "-Iskins"] {
+            bytes.extend((field.encode_utf16().count() as u16).to_le_bytes());
+            bytes.extend(field.encode_utf16().flat_map(u16::to_le_bytes));
+        }
+        assert_eq!(history_arguments(&bytes, "-Iskins"), Some(true));
+        assert_eq!(history_arguments(&bytes, "-Iskin"), Some(false));
+        assert_eq!(history_arguments(&bytes, ""), Some(false));
+        bytes.pop();
+        assert_eq!(history_arguments(&bytes, "-Iskins"), None);
     }
 
     #[test]

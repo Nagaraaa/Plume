@@ -9,6 +9,9 @@ mod machine;
 #[path = "coverage_shared.rs"]
 mod shared_locations;
 
+#[path = "coverage_profiles.rs"]
+mod profiles;
+
 const VENDOR: &str = "Pollen Labs";
 const PRODUCTS: [&str; 2] = ["Aster Reader", "Beryl Notes"];
 const SISTER: &str = "Aster Reader Beta";

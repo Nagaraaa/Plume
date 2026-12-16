@@ -239,9 +239,9 @@ fs.mkdirSync(out, { recursive: true })
             if (window.simulate === "update-signature") throw "signature"
             if (window.simulate !== "update-available") return null
             return {
-              version: "0.12.10",
+              version: "0.13.2",
               previous: [{
-                version: "0.12.9",
+                version: "0.13.1",
                 fr: ["Le scan est plus rapide."],
                 en: ["Scans are faster."],
               }],

@@ -39,6 +39,15 @@ fn absent(parent: &RegKey, name: &str) {
 }
 
 fn fixture(case: &str, existed: bool, exercise: impl FnOnce(&Path, &RegKey, &RegKey, &str)) {
+    configured(case, existed, |_| {}, exercise);
+}
+
+fn configured(
+    case: &str,
+    existed: bool,
+    settings: impl Fn(&RegKey),
+    exercise: impl FnOnce(&Path, &RegKey, &RegKey, &str),
+) {
     super::super::with_hives(
         &format!("coverage::machine::{case}"),
         |root, user, machine| {
@@ -91,6 +100,7 @@ fn fixture(case: &str, existed: bool, exercise: impl FnOnce(&Path, &RegKey, &Reg
                 key.set_value("", &"Réglages privés").unwrap();
                 key.set_value("Choice", &17u32).unwrap();
                 binary(&key, 42);
+                settings(&key);
             };
             if existed {
                 seed();
@@ -423,7 +433,7 @@ fn mirrored_product() {
         let before = values(vendor, PRODUCT);
         let item = verified(receipt, "standard");
         let mirror = RegKey::predef(HKEY_LOCAL_MACHINE)
-            .create_subkey(r"Fixture32\Pollen Labs\Aster Reader")
+            .create_subkey(r"Software\WOW6432Node\Pollen Labs\Aster Reader")
             .unwrap()
             .0;
         mirror.set_value("Keep", &22u32).unwrap();
@@ -452,6 +462,321 @@ fn late_registration_before_restore() {
             absent(vendor, PRODUCT);
             assert_eq!(saved(), held);
             assert_eq!(values(vendor, &marker), before);
+        },
+    );
+}
+
+const NESTED: &str = r"Settings\Appearance";
+
+fn settings(key: &RegKey) {
+    let node = key.create_subkey(NESTED).unwrap().0;
+    node.set_value("Accent", &7u32).unwrap();
+    node.set_value("", &"Été").unwrap();
+    binary(&node, 57);
+}
+
+#[test]
+fn nested_settings_roundtrip() {
+    configured(
+        "nested_settings_roundtrip",
+        true,
+        settings,
+        |_, _, parent, receipt| {
+            let nested = format!(r"{PRODUCT}\{NESTED}");
+            let root = values(parent, PRODUCT);
+            let original = values(parent, &nested);
+            machine_key::TEST_PERMISSION.set(Some(true));
+            let row = scanned(receipt, "deep");
+            assert!(row.movable);
+            apply(&row, false);
+            absent(parent, PRODUCT);
+            let item = saved();
+            let marker = format!("Plume-Saved-{}-Machine64", item.id);
+            assert_eq!(values(parent, &format!(r"{marker}\{NESTED}")), original);
+            assert_eq!(values(parent, &marker), root);
+            apply(&item, true);
+            assert_eq!(values(parent, &nested), original);
+            assert_eq!(values(parent, PRODUCT), root);
+            absent(parent, &marker);
+            machine_key::TEST_PERMISSION.set(None);
+        },
+    );
+}
+
+#[test]
+fn reject_edited_descendant() {
+    configured(
+        "reject_edited_descendant",
+        true,
+        settings,
+        |_, _, parent, receipt| {
+            let row = verified(receipt, "deep");
+            let nested = format!(r"{PRODUCT}\{NESTED}");
+            binary(
+                &parent.open_subkey_with_flags(&nested, KEY_WRITE).unwrap(),
+                99,
+            );
+            let edited = values(parent, &nested);
+            refused(&row, false);
+            locked(&scanned(receipt, "standard"));
+            assert_eq!(values(parent, &nested), edited);
+            assert!(block_on(vault()).unwrap().is_empty());
+        },
+    );
+}
+
+#[test]
+fn reject_edited_backup_descendant() {
+    configured(
+        "reject_edited_backup_descendant",
+        true,
+        settings,
+        |_, _, parent, receipt| {
+            apply(&verified(receipt, "deep"), false);
+            let item = saved();
+            let nested = format!(r"Plume-Saved-{}-Machine64\{NESTED}", item.id);
+            binary(
+                &parent.open_subkey_with_flags(&nested, KEY_WRITE).unwrap(),
+                99,
+            );
+            let edited = values(parent, &nested);
+            refused(&item, true);
+            absent(parent, PRODUCT);
+            assert_eq!(values(parent, &nested), edited);
+            assert_eq!(saved(), item);
+        },
+    );
+}
+
+// The private hive has a single registry view. Put the emulated WOW keys
+// in the corresponding display path and still exercise the real rename.
+const WOW: &str = r"Software\WOW6432Node";
+
+#[test]
+fn wow_settings() {
+    super::super::with_hives("coverage::machine::wow_settings", |root, _, machine| {
+        let dir = root.join("Apps32").join(VENDOR).join(PRODUCT);
+        fs::create_dir_all(&dir).unwrap();
+        let stub = dir.join("unins000.exe");
+        let icon = dir.join("reader.exe");
+        fs::write(&stub, b"fixture only").unwrap();
+        fs::write(&icon, b"reader fixture").unwrap();
+        machine.create_subkey(CATALOG).unwrap();
+        let cat = CATALOG.replacen("Software", WOW, 1);
+        let app = App {
+            id: format!("HKLM32:{ENTRY}"),
+            key: format!(r"HKLM\{cat}\{ENTRY}"),
+            name: PRODUCT.into(),
+            scope: "PC · 32 bits".into(),
+            kind: "EXE".into(),
+            location: dir.display().to_string(),
+            version: VERSION.into(),
+            publisher: VENDOR.into(),
+            icon: icon.display().to_string(),
+            uninstall: format!(r#""{}""#, stub.display()),
+            ..App::default()
+        };
+        let arp = machine.create_subkey(format!(r"{cat}\{ENTRY}")).unwrap().0;
+        let parent = machine.create_subkey(format!(r"{WOW}\{VENDOR}")).unwrap().0;
+        let key = parent.create_subkey(PRODUCT).unwrap().0;
+        for k in [&arp, &key] {
+            k.set_value("Publisher", &VENDOR).unwrap();
+            k.set_value("DisplayVersion", &VERSION).unwrap();
+            k.set_value("InstallLocation", &app.location).unwrap();
+        }
+        arp.set_value("DisplayName", &PRODUCT).unwrap();
+        arp.set_value("DisplayIcon", &app.icon).unwrap();
+        arp.set_value("UninstallString", &app.uninstall).unwrap();
+        key.set_value("ProductName", &PRODUCT).unwrap();
+        settings(&key);
+        let proof = machine_key::capture(&app).unwrap();
+        key.create_subkey(r"Settings\Colors")
+            .unwrap()
+            .0
+            .set_value("Blue", &42u32)
+            .unwrap();
+        let new_proof = machine_key::capture(&app).unwrap();
+        let nested = format!(r"{PRODUCT}\{NESTED}");
+        let before = values(&parent, &nested);
+        drop(key);
+        for value in [
+            "DisplayName",
+            "Publisher",
+            "InstallLocation",
+            "DisplayIcon",
+            "UninstallString",
+        ] {
+            arp.set_value(value, &"").unwrap();
+        }
+        let index = machine
+            .open_subkey_with_flags(&cat, KEY_ALL_ACCESS)
+            .unwrap();
+        index.rename_subkey(ENTRY, "Archived").unwrap();
+        drop(arp);
+        fs::rename(&dir, root.join("inactive")).unwrap();
+        let path = format!(r"HKLM\{WOW}\{VENDOR}\{PRODUCT}");
+        let mut row = Item {
+            id: path.clone(),
+            path,
+            name: PRODUCT.into(),
+            category: "Registre".into(),
+            digest: String::new(),
+            date: String::new(),
+            note: String::new(),
+            modified: 0,
+            bytes: 0,
+            movable: false,
+            reviewed: false,
+            system_bin: false,
+            partial: false,
+        };
+        machine_key::offer(std::slice::from_mut(&mut row), &app, Some(&proof));
+        assert!(!row.movable);
+        machine_key::TEST_PERMISSION.set(Some(true));
+        machine_key::offer(std::slice::from_mut(&mut row), &app, Some(&new_proof));
+        assert!(row.movable);
+        machine_key::recheck(&[&row], &app, Some(&new_proof)).unwrap();
+        assert!(cleanup::hold(&row).is_ok());
+        absent(&parent, PRODUCT);
+        let held = block_on(vault()).unwrap().pop().unwrap().item;
+        let marker = format!("Plume-Saved-{}-Machine32", held.id);
+        assert_eq!(values(&parent, &format!(r"{marker}\{NESTED}")), before);
+        let mut wrong_view = held.clone();
+        wrong_view.path = PATH.into();
+        assert!(registry::exchange(&wrong_view, true).is_err());
+        assert!(cleanup::restore(&held).is_ok());
+        assert_eq!(values(&parent, &nested), before);
+        absent(&parent, &marker);
+        machine_key::TEST_PERMISSION.set(None);
+        // Simulate a later setup where the same product also contains a
+        // shared namespace. The native proof must never be issued for it.
+        fs::rename(root.join("inactive"), &dir).unwrap();
+        index.rename_subkey("Archived", ENTRY).unwrap();
+        let arp = index.open_subkey_with_flags(ENTRY, KEY_WRITE).unwrap();
+        arp.set_value("DisplayName", &PRODUCT).unwrap();
+        arp.set_value("Publisher", &VENDOR).unwrap();
+        arp.set_value("InstallLocation", &app.location).unwrap();
+        arp.set_value("DisplayIcon", &app.icon).unwrap();
+        arp.set_value("UninstallString", &app.uninstall).unwrap();
+        assert!(machine_key::capture(&app).is_some());
+        let shared = parent
+            .create_subkey(format!(r"{PRODUCT}\Settings\Shared"))
+            .unwrap()
+            .0;
+        shared.set_value("Keep", &42u32).unwrap();
+        assert!(machine_key::capture(&app).is_none());
+        assert_eq!(shared.get_value::<u32, _>("Keep").unwrap(), 42);
+    });
+}
+
+#[test]
+fn notepad_language() {
+    super::super::with_hives(
+        "coverage::machine::notepad_language",
+        |root, user, machine| {
+            const NAME: &str = "Notepad++";
+            const EXPECTED: &str = r"HKLM\Software\WOW6432Node\Notepad++";
+            fs::create_dir(root.join(r"Local\FixtureTasks")).unwrap();
+            machine
+                .create_subkey(r"SYSTEM\CurrentControlSet\Services")
+                .unwrap();
+            user.create_subkey(CATALOG).unwrap();
+            let dir = root.join("Apps64").join(NAME);
+            fs::create_dir(&dir).unwrap();
+            let stub = dir.join("uninstall.exe");
+            let icon = dir.join("notepad++.exe");
+            fs::write(&stub, b"installer fixture").unwrap();
+            fs::write(&icon, b"reader fixture").unwrap();
+            let arp = machine
+                .create_subkey(format!(r"{CATALOG}\{NAME}"))
+                .unwrap()
+                .0;
+            let command = format!(r#""{}""#, stub.display());
+            for (name, value) in [
+                ("Publisher", "Notepad++ Team"),
+                ("DisplayName", "Notepad++ (64-bit x64)"),
+                ("DisplayIcon", icon.to_str().unwrap()),
+                ("DisplayVersion", "8.9.9.1"),
+                ("UninstallString", command.as_str()),
+                ("QuietUninstallString", &format!("{command} /S")),
+                ("URLInfoAbout", "https://notepad-plus-plus.org/"),
+            ] {
+                arp.set_value(name, &value).unwrap();
+            }
+            let vendor = machine.create_subkey(WOW).unwrap().0;
+            let note = vendor.create_subkey(NAME).unwrap().0;
+            note.set_value("InstallerLanguage", &"1033").unwrap();
+            drop(note);
+            let before = values(&vendor, NAME);
+            let app = block_on(inventory_list(false))
+                .unwrap()
+                .into_iter()
+                .find(|app| app.id == "HKLM:Notepad++")
+                .unwrap();
+            // A language code with the right name but no matching install path
+            // in the native view is not evidence.
+            assert!(machine_key::capture(&app).is_none());
+            let native = machine
+                .open_subkey_with_flags("Software", KEY_READ | KEY_WRITE)
+                .unwrap();
+            native
+                .create_subkey(NAME)
+                .unwrap()
+                .0
+                .set_value("", &dir.to_str().unwrap())
+                .unwrap();
+            let mut snapshot = trace::Snapshot::capture(&stub).unwrap();
+            snapshot.capture_machine(&app);
+            assert!(snapshot.machine.is_some());
+            let token = pending::remember(&app, Some(snapshot)).unwrap();
+            park_registration(machine, NAME);
+            for field in ["Publisher", "DisplayName", "DisplayIcon", "UninstallString"] {
+                arp.set_value(field, &"").unwrap();
+            }
+            drop(arp);
+            native.rename_subkey(NAME, "ArchivedInstall").unwrap();
+            fs::rename(&dir, root.join("inactive")).unwrap();
+            let result = block_on(recheck_uninstall(app.id.clone(), token)).unwrap();
+            assert_eq!(result["gone"], true);
+            let receipt = result["receipt"].as_str().unwrap();
+            machine_key::TEST_PERMISSION.set(Some(false));
+            let report = block_on(scan(
+                Some(app.id),
+                None,
+                Some("deep".into()),
+                None,
+                None,
+                None,
+                None,
+                Some(receipt.into()),
+                None,
+            ))
+            .unwrap();
+            let item = report
+                .hits
+                .into_iter()
+                .find(|row| row.path == EXPECTED)
+                .unwrap();
+            assert!(item.movable);
+            silent_cancel(&change(std::slice::from_ref(&item.id), false, Some(true)).unwrap());
+            assert_eq!(values(&vendor, NAME), before);
+            assert!(block_on(vault()).unwrap().is_empty());
+            machine_key::TEST_PERMISSION.set(Some(true));
+            apply(&item, false);
+            absent(&vendor, NAME);
+            let held = block_on(vault()).unwrap().pop().unwrap().item;
+            assert_eq!(held.path, EXPECTED);
+            let marker = format!("Plume-Saved-{}-Machine32", held.id);
+            assert_eq!(values(&vendor, &marker), before);
+            machine_key::TEST_PERMISSION.set(Some(false));
+            silent_cancel(&change(std::slice::from_ref(&held.id), true, Some(true)).unwrap());
+            absent(&vendor, NAME);
+            machine_key::TEST_PERMISSION.set(Some(true));
+            apply(&held, true);
+            assert_eq!(values(&vendor, NAME), before);
+            absent(&vendor, &marker);
+            machine_key::TEST_PERMISSION.set(None);
+            assert!(block_on(vault()).unwrap().is_empty());
         },
     );
 }

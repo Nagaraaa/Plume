@@ -1,4 +1,7 @@
 {
+  "Historique du raccourci": "Shortcut history",
+  "Historique des notifications": "Notification history",
+  "Valeur modifiée ou indisponible. Aucune modification.": "Value changed or unavailable. Nothing was changed.",
   "À vérifier": "Review needed",
   "Absent": "Absent",
   "Action incorrecte.": "Invalid action.",
@@ -134,6 +137,9 @@
   "Réglages du cache": "Cache settings",
   "Réglage retiré": "Setting removed",
   "Préférences de l’application": "App preferences",
+  "Journal de l’application": "App log",
+  "Liste de lecture de l’application": "App playlist",
+  "Dossier de profil vide": "Empty profile folder",
   "Réglages": "Settings",
   "Dossier choisi": "Selected folder",
   "Dossier choisi · lecture seule": "Selected folder · read-only",

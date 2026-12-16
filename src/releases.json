@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.13.0",
+    "fr": [
+      "Plume reconnaît davantage de profils, dont ceux de KeePass, VLC et Notepad++.",
+      "Choisissez les références des anciens raccourcis une par une.",
+      "Restaurez aussi certains réglages des applications 32 bits."
+    ],
+    "en": [
+      "Plume recognizes more profiles, including KeePass, VLC and Notepad++.",
+      "Select old shortcut references individually.",
+      "Restore settings for supported 32-bit apps."
+    ]
+  },
+  {
     "version": "0.12.8",
     "fr": [
       "Retirez et restaurez plus de caches et de réglages d’application.",

@@ -11,7 +11,7 @@ import {
 import { Btn, Empty, toggle } from "./components"
 import { KeptSummary } from "./KeptSummary"
 import { lockedReason } from "./findingReason"
-import { directGroups, isMachineItem, isSharedValue } from "./findingSelection"
+import { directGroups, historyValue, isMachineItem, isSharedValue } from "./findingSelection"
 import { useI18n } from "./i18n"
 import { scanWarning } from "./scanWarning"
 import type { Finding } from "./model"
@@ -90,8 +90,11 @@ export function DirectResults({
       ? lockedReason(item, { ignored }, locale)
       : kept
         ? t("Autorisation non accordée", "Permission not granted")
-        : isMachineItem(item) || item.digest?.startsWith("profile-v1:") ||
-            item.digest?.startsWith("hkcu-alias-v1:") || item.note === "Réglages du cache"
+        : historyValue(item)
+          ? [term(item.note), item.name].filter(Boolean).join(" · ")
+          : isMachineItem(item) || item.digest?.startsWith("profile-v1:") ||
+            item.digest?.startsWith("hkcu-alias-v1:") ||
+            item.note === "Réglages du cache"
           ? term(item.note)
           : item.systemBin
             ? t("Autorisation Windows possible", "Windows may ask for permission")

@@ -11,6 +11,7 @@ pub const CATEGORY: &str = "Copie du désinstalleur";
 const MAX: u64 = 128 * 1024 * 1024;
 const MAX_CANDIDATES: usize = 1024;
 
+#[derive(Default)]
 pub struct Snapshot {
     root: PathBuf,
     size: u64,
@@ -21,6 +22,7 @@ pub struct Snapshot {
     pub(crate) machine_data: Option<crate::machine_key::data::Proof>,
     pub(crate) user_tree: Option<crate::registry::tree::Proof>,
     pub(crate) user_alias: Option<crate::registry::alias::Proof>,
+    pub(crate) values: Vec<crate::registry::value::Proof>,
     pub(crate) residues: Option<crate::residue::Proof>,
     pub(crate) companions: Option<[String; 3]>,
 }
@@ -77,6 +79,21 @@ pub(crate) fn hash_file(path: &Path, size: u64) -> Option<String> {
     })
 }
 impl Snapshot {
+    // msiexec.exe belongs to Windows. A Windows Installer receipt can
+    // retain app-specific settings and history, never msiexec itself.
+    pub(crate) fn for_msi(app: &crate::inventory::App) -> Option<Self> {
+        if app.kind != "MSI" {
+            return None;
+        }
+        let values = crate::registry::value::capture(app);
+        let user_tree = crate::registry::tree::capture(app);
+        (!values.is_empty() || user_tree.is_some()).then_some(Self {
+            values,
+            user_tree,
+            ..Self::default()
+        })
+    }
+
     pub fn capture(exe: &Path) -> Option<Self> {
         Self::at(exe, std::env::temp_dir())
     }
@@ -101,13 +118,7 @@ impl Snapshot {
             size,
             hash,
             existing,
-            companions: None,
-            shortcuts: vec![],
-            machine: None,
-            machine_data: None,
-            user_tree: None,
-            user_alias: None,
-            residues: None,
+            ..Self::default()
         })
     }
     pub(crate) fn capture_machine(&mut self, app: &crate::inventory::App) {
@@ -120,6 +131,7 @@ impl Snapshot {
     pub(crate) fn capture_shortcuts(&mut self, app: &crate::inventory::App) {
         self.shortcuts = crate::shortcuts::capture(app);
         self.user_alias = crate::registry::alias::capture(app);
+        self.values = crate::registry::value::capture(app);
     }
     pub(crate) fn capture_options(&mut self, exe: &Path) {
         if let Some(dir) = exe.parent() {
@@ -132,7 +144,7 @@ impl Snapshot {
     }
 
     pub fn extend(&self, out: &mut Vec<Item>) {
-        if !cleanup::plain(&self.root) {
+        if self.size == 0 || !cleanup::plain(&self.root) {
             return;
         }
         let Ok(entries) = fs::read_dir(&self.root) else {

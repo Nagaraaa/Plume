@@ -28,6 +28,20 @@ const machine = row("machine", { reviewed: true, systemBin: true })
 const mixedScan = [files[0], profile, files[1], machine, files[2]]
 
 describe("scan result selection", () => {
+  it("only offers verified individual history values and never their shared key", () => {
+    const root = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\UFH\\SHC"
+    const slot = row("link", { path: root + " [3]", category: "Registre",
+      digest: "hkcu-value-v1:" + "1".repeat(64), note: "Historique du raccourci" })
+    const badge = row("badge", { ...slot, id: "badge", note: "Historique des notifications",
+      path: "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FeatureUsage\\AppBadgeUpdated [{6D809377-6AF0-444B-8957-A3773F02200E}\\Reader\\Reader.exe]" })
+    const locked = [{ ...slot, path: root }, { ...slot, digest: "" }, { ...slot, partial: true },
+      { ...slot, path: root + " [3a]" }, { ...badge, path: root + " [0]" }]
+    const rows = [slot, badge, ...locked]
+    expect(directGroups(rows, [], "Reader")).toEqual({ regular: [], individual: [slot, badge], locked })
+    expect(findingSelection(availableItems(rows, [], false), rows, []).regular).toEqual([])
+    expect(canRecycle([slot])).toBe(false)
+    expect(availableItems(rows, [], false, true)).toEqual([])
+  })
   const product = "Cobalt Atlas"
   const hash = "b".repeat(64)
   const low = row("low", {
@@ -159,6 +173,64 @@ describe("scan result selection", () => {
       regular: [], individual: [root], locked: denied,
     })
     expect(findingSelection([root], [root], []).toggleVisible()).toEqual([])
+  })
+
+  it("keeps recognized roaming profiles out of select all and requires their receipt digest", () => {
+    for (const [label, name] of [
+      ["Notepad++ (64-bit x64)", "Notepad++"],
+      ["KeePass Password Safe 2.62", "KeePass"],
+      ["VLC media player", "vlc"],
+      ["Greenshot 1.3.328", "Greenshot"],
+    ]) {
+      const prefs = row(name, {
+        path: "C:\\Users\\LabUser\\AppData\\Roaming\\" + name,
+        note: "Préférences de l’application", digest: "profile-v1:" + hash,
+      })
+      const rows = [files[0], prefs]
+      const selection = findingSelection(rows, rows, [])
+      expect(selection.toggleVisible()).toEqual([files[0].id])
+      expect(selection.toggleRow(name)).toEqual([name])
+      expect(selection.toggleRow(name, files[0].id)).toEqual([])
+      expect(directGroups([prefs], [], label).individual).toEqual([prefs])
+      expect(canRecycle([prefs])).toBe(false)
+      for (const change of [{ digest: "" }, { digest: "profile-v1:bad" }, { partial: true }]) {
+        const invalid = { ...prefs, ...change }
+        expect(availableItems([invalid], [], false)).toEqual([])
+        expect(directGroups([invalid], [], label).locked).toEqual([invalid])
+      }
+    }
+  })
+
+  it("only offers verified app logs, playlists and empty profiles in their own locations", () => {
+    for (const [name, area, note] of [
+      ["Greenshot", "Local", "Journal de l’application"],
+      ["MPC-HC", "Roaming", "Liste de lecture de l’application"],
+      ["HeidiSQL", "Roaming", "Dossier de profil vide"],
+    ]) {
+      const verified = row(name, { path: "C:\\Users\\LabUser\\AppData\\" + area + "\\" + name,
+        note, digest: "profile-v1:" + hash })
+      const invalid = [
+        { ...verified, digest: "" }, { ...verified, partial: true },
+        { ...verified, path: verified.path.replace(area, "Shared") },
+        { ...verified, path: verified.path + " Beta", name: name + " Beta" },
+      ]
+      expect(directGroups([verified, ...invalid], [], name)).toEqual({
+        regular: [], individual: [verified], locked: invalid,
+      })
+      expect(findingSelection([verified], [verified], []).toggleVisible()).toEqual([])
+      expect(canRecycle([verified])).toBe(false)
+    }
+  })
+
+  it("checks the receipt for HeidiSQL and keeps sibling and shared entries locked", () => {
+    const key = row("HeidiSQL", { category: "Registre", path: "HKCU\\Software\\HeidiSQL",
+      digest: "hkcu-tree-v1:" + hash, bytes: 0 })
+    const denied = [{ ...key, digest: "" }, { ...key, name: "HeidiSQL Beta" },
+      { ...key, name: "Shared", path: key.path + "\\Shared" }]
+    expect(directGroups([key, ...denied], [], "HeidiSQL 12")).toEqual({
+      regular: [], individual: [key], locked: denied,
+    })
+    expect(findingSelection([key], [key], []).toggleVisible()).toEqual([])
   })
 
   it("keeps settings and verified installation folders out of select all and shift ranges", () => {
@@ -386,6 +458,29 @@ describe("machine registry keys", () => {
     note: "Clé de l’application vérifiée · autorisation Windows",
   }
   const keys = [key, elevated]
+
+  it("keeps verified WOW settings and the Notepad++ language key out of select all", () => {
+    const root = "HKLM\\Software\\WOW6432Node\\"
+    const wow = { ...elevated, name: "Boreal Notes", path: root + "Boreal\\Boreal Notes", modified: 42, bytes: 0 }
+    const language = { ...wow, id: "npp", name: "Notepad++", path: root + "Notepad++" }
+    const valid = [wow, language]
+    const locked = [
+      { ...wow, modified: 0 },
+      { ...wow, path: root + "Boreal\\Boreal Notes\\Options" },
+      { ...wow, path: root + wow.name },
+      { ...wow, path: root + "WOW6432Node\\" + wow.name },
+      { ...language, path: "HKLM\\Software\\Notepad++" },
+      { ...language, name: "Notepad++ Beta" },
+      { ...language, digest: "" },
+      { ...language, partial: true },
+      { ...language, movable: false },
+    ].map((item, index) => ({ ...item, id: "kept" + index }))
+    const scan = [...locked, ...valid]
+    expect(availableItems(scan, [], false)).toEqual(valid)
+    expect(directGroups(scan, [], "Notepad++").individual).toEqual(valid)
+    expect(findingSelection(valid, scan, []).toggleVisible()).toEqual([])
+    expect(findingSelection(valid, scan, []).toggleRow(language.id)).toEqual([language.id])
+  })
 
   it("only accepts the two verified forms with a complete native proof", () => {
     const locked = [

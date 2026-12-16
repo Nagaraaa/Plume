@@ -1,5 +1,14 @@
 # Historique
 
+## 0.13.0 · 16 décembre 2026
+
+- Sur les petits écrans, Plume s’ouvre en grand si la barre des tâches risque de masquer les commandes.
+- Profils de KeePass, VLC et Notepad++ vérifiés avant et après désinstallation. Un dossier qui contient des données personnelles reconnues reste en place.
+- En mode Avancé, retrait réversible de certaines entrées d’historique de raccourcis et de notifications. Chaque valeur se coche individuellement. Les clés Windows partagées restent en place.
+- Sauvegarde et restauration de réglages machine 32 et 64 bits, y compris certaines arborescences et le réglage de langue de l’installeur Notepad++.
+- Retrait et restauration des réglages reconnus de WinDirStat, HeidiSQL et KDiff3, du dossier vide de HeidiSQL, des dossiers initiaux de Greenshot et de la liste de lecture par défaut de MPC-HC.
+- Historique des raccourcis de PuTTY, Node.js, KDiff3 et HandBrake vérifié à partir de l’installation et de la cible réelle du raccourci.
+
 ## 0.12.8 · 16 décembre 2026
 
 - Après une désinstallation, Plume peut retirer et restaurer certains caches, dossiers de réglages et clés utilisateur avec leurs sous-clés. Les éléments qui nécessitent un choix individuel restent exclus de **Tout sélectionner**.

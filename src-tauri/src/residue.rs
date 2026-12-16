@@ -1,7 +1,10 @@
 //! User-scoped residues. Keep the pre-uninstall evidence in the receipt, never
 //! infer ownership from a display name, a directory extension or the UI.
 mod low;
+mod profiles;
 mod temporary;
+
+pub(crate) use profiles::hint as profile_hint;
 
 use crate::{
     cleanup::{self, envpath, Item},
@@ -37,6 +40,7 @@ enum Kind {
     Low,
     Temporary,
     Roaming,
+    Profile(profiles::Product),
     Thumbnails,
     Settings,
 }
@@ -48,6 +52,7 @@ impl Kind {
             Self::Local => "Cache de l’application",
             Self::Low => "Cache local vérifié",
             Self::Temporary => "Cache temporaire vérifié",
+            Self::Profile(product) => product.label(),
             Self::Roaming => "Préférences de l’application",
             Self::Thumbnails => "Cache de miniatures",
             Self::Settings => "Préférences de l’application",
@@ -69,6 +74,7 @@ impl Kind {
             Self::Low => envpath("USERPROFILE").join(r"AppData\LocalLow").join(name),
             Self::Temporary => local.join("Temp").join(name),
             Self::Roaming => envpath("APPDATA").join(name),
+            Self::Profile(product) => product.path(),
             Self::Thumbnails => local.join("SumatraPDF").join(CACHE),
             Self::Settings => local.join("SumatraPDF").join(SETTINGS),
         }
@@ -178,7 +184,7 @@ fn content_hash(kind: Kind, path: &Path, primary: Option<&str>) -> Option<String
         let name = relative.to_str()?;
         let include = match kind {
             Kind::Install => install_entry(name, primary)?,
-            Kind::Local | Kind::Low | Kind::Temporary => return None,
+            Kind::Local | Kind::Low | Kind::Temporary | Kind::Profile(_) => return None,
             Kind::Roaming => {
                 matches!(name, "prefs.ini" | "preferences.ini" | "settings.ini").then_some(true)?
             }
@@ -197,10 +203,10 @@ fn content_hash(kind: Kind, path: &Path, primary: Option<&str>) -> Option<String
 }
 
 fn digest(kind: Kind, origin: &Path, content: &Path, primary: Option<&str>) -> Option<String> {
-    let tree = if kind == Kind::Temporary {
-        temporary::hash(content, origin.file_name()?.to_str()?)?
-    } else {
-        content_hash(kind, content, primary)?
+    let tree = match kind {
+        Kind::Temporary => temporary::hash(content, origin.file_name()?.to_str()?)?,
+        Kind::Profile(product) => product.hash(content, None)?,
+        _ => content_hash(kind, content, primary)?,
     };
     bind(origin, &tree)
 }
@@ -244,14 +250,18 @@ fn kind_of(item: &Item) -> Option<Kind> {
 
 pub(crate) fn validate(item: &Item, content: &Path) -> bool {
     let origin = Path::new(&item.path);
+    let unchanged = |kind| digest(kind, origin, content, None).as_ref() == Some(&item.digest);
     item.movable
         && !item.partial
         && !item.system_bin
         && !item.reviewed
         && verified(item)
         && origin.file_name().and_then(|n| n.to_str()) == Some(&item.name)
-        && kind_of(item)
-            .is_some_and(|kind| digest(kind, origin, content, None).as_ref() == Some(&item.digest))
+        // Keep the older generic settings digest restorable on a name collision.
+        && (profiles::Product::at(origin).is_some_and(|product| {
+            let kind = Kind::Profile(product);
+            item.category == kind.category() && item.note == kind.label() && unchanged(kind)
+        }) || kind_of(item).is_some_and(unchanged))
 }
 
 struct Record {
@@ -283,6 +293,9 @@ fn pdf_peer(app: &App, current: &[App]) -> bool {
 }
 
 pub(crate) fn capture(app: &App) -> Option<Proof> {
+    if let Some(product) = profiles::Product::identify(app) {
+        return product.capture(app);
+    }
     if app.kind != "EXE"
         || app.inferred_metadata
         || app.protected
@@ -340,7 +353,9 @@ pub(crate) fn capture(app: &App) -> Option<Proof> {
                 remember(Kind::Install, Some(exe.file_name()?.to_str()?));
             }
             remember(Kind::Local, None);
-            remember(Kind::Roaming, None);
+            if !profiles::reserved(&Kind::Roaming.path(&app.name)) {
+                remember(Kind::Roaming, None);
+            }
         }
         records.extend(low::capture(app, &uninstall));
     }
@@ -372,6 +387,11 @@ impl Proof {
 
 impl Record {
     fn exclusive(&self, app: &App, current: &[App]) -> bool {
+        if let Kind::Profile(product) = self.kind {
+            if !product.belongs_to(app) || product.peer(app, current) {
+                return false;
+            }
+        }
         if matches!(self.kind, Kind::Low | Kind::Temporary)
             && !low::exclusive(app, &self.path, current)
         {
@@ -436,7 +456,8 @@ pub(crate) fn restrict(rows: &mut [Item]) {
         let local_profile = root.parent() == Some(local.as_path())
             && (row.name.eq_ignore_ascii_case("SumatraPDF")
                 || root.join("Cache").try_exists().unwrap_or(true));
-        if local_profile
+        if profiles::reserved(root)
+            || local_profile
             || (root.parent() == Some(roaming.as_path())
                 && ["prefs.ini", "preferences.ini", "settings.ini"]
                     .iter()
@@ -463,7 +484,12 @@ pub(crate) fn offer(rows: &mut Vec<Item>, app: &App, current: &[App], proof: Opt
             continue;
         };
         match record.kind {
-            Kind::Install | Kind::Local | Kind::Roaming | Kind::Low | Kind::Temporary => {
+            Kind::Install
+            | Kind::Local
+            | Kind::Roaming
+            | Kind::Low
+            | Kind::Temporary
+            | Kind::Profile(_) => {
                 if let Some(existing) = rows.iter_mut().find(|row| {
                     (if record.kind == Kind::Install {
                         row.category == "Installation"
@@ -545,6 +571,15 @@ pub(crate) fn recheck(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn capture_profile_fixture(
+    app: &App,
+    programs: &Path,
+    current: &[App],
+) -> Option<Proof> {
+    profiles::Product::identify(app)?.capture_at(app, programs, current)
 }
 
 #[cfg(test)]

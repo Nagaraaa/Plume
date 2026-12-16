@@ -19,6 +19,11 @@ const isUserTree = (f: Finding) =>
 
 const profilePrefix = "profile-v1:"
 const profileItem = (f: Finding) => !!f.digest?.startsWith(profilePrefix)
+const profileLocations = new Map([
+  ["Journal de l’application", ["Local", "Greenshot"]],
+  ["Liste de lecture de l’application", ["Roaming", "MPC-HC"]],
+  ["Dossier de profil vide", ["Roaming", "HeidiSQL"]],
+])
 const cacheNote = "Cache de miniatures"
 const appCache = "Cache de l’application"
 const lowCache = "Cache local vérifié"
@@ -26,8 +31,20 @@ const copy = "Copie des préférences"
 const temporary = "Cache temporaire vérifié"
 const installReference = "Ancien chemin d’installation"
 const aliasPrefix = "hkcu-alias-v1:"
+const valuePrefix = "hkcu-value-v1:"
+export const historyValue = (f: Finding) => !!f.digest?.startsWith(valuePrefix)
+const historyRoot = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\"
+function supportedHistory(f: Finding) {
+  if (f.category !== "Registre" || needsReview(f) || !sha256.test(f.digest!.slice(valuePrefix.length)) ||
+      !f.path.startsWith(historyRoot)) return false
+  const suffix = f.path.slice(historyRoot.length)
+  return (f.note === "Historique du raccourci" && /^UFH\\SHC \[(?:0|[1-9]\d{0,9})\]$/.test(suffix)) ||
+    (f.note === "Historique des notifications" &&
+      /^Explorer\\FeatureUsage\\AppBadgeUpdated \[\{6D809377-6AF0-444B-8957-A3773F02200E\}\\[^\[\]]+\.exe\]$/i.test(suffix))
+}
 const cacheKey = "Réglages du cache"
 export const individualItem = (f: Finding) =>
+  historyValue(f) ||
   isMachineItem(f) || isUserTree(f) || f.note === cacheKey || f.note === installReference ||
   (profileItem(f) && f.note !== cacheNote && f.note !== appCache)
 
@@ -66,7 +83,17 @@ function supportedMachineData(f: Finding) {
 }
 
 function supportedProfile(f: Finding) {
-  if (!profileItem(f)) return f.category !== "Réglages" && ![lowCache,copy,temporary].includes(f.note)
+  const expected = profileLocations.get(f.note)
+  if (expected) {
+    const [scope, folder] = expected
+    return profileItem(f) && f.category === "Dossier" && !needsReview(f) &&
+      sha256.test(f.digest!.slice(profilePrefix.length)) && f.name === folder &&
+      /^[a-z]:\\/i.test(f.path) && f.path.endsWith("\\AppData\\" + scope + "\\" + folder) &&
+      f.path.split("\\").slice(1).every((s) => s.trim() === s && s !== "" && s !== "." && s !== "..")
+  }
+  if (!profileItem(f)) return f.category !== "Réglages" &&
+    !(f.category === "Dossier" && f.note === "Préférences de l’application") &&
+    ![lowCache,copy,temporary].includes(f.note)
   if (needsReview(f) || !sha256.test(f.digest!.slice(profilePrefix.length))) return false
   if (f.path.split("\\").at(-1) !== f.name) return false
   if ([lowCache,copy,temporary].includes(f.note) || /\\AppData\\(?:LocalLow|Local\\Temp)\\/i.test(f.path))
@@ -86,8 +113,12 @@ function supportedProfile(f: Finding) {
 }
 
 // Ownership and the ability to back up the key are established by the native scan.
-// The machine-key backup and restore workflow only supports the native 64-bit view.
+// The WOW path names a registry view, never a publisher. Only a fixed
+// installer-language schema is supported directly below that view.
 function supportedRegistryPath(item: Finding) {
+  if (historyValue(item)) return supportedHistory(item)
+  if (item.note === "Historique du raccourci" || item.note === "Historique des notifications" ||
+      item.path.toLowerCase().startsWith(historyRoot.toLowerCase())) return false
   if (item.note === installReference || item.digest?.startsWith(aliasPrefix)) {
     const parts = item.path.split("\\")
     return item.category === "Registre" && item.note === installReference && !needsReview(item) &&
@@ -96,10 +127,10 @@ function supportedRegistryPath(item: Finding) {
       parts[3] === item.name && /^hkcu-alias-v1:[a-f0-9]{64}:[a-f0-9]{64}$/.test(item.digest || "")
   }
   if (item.category !== "Registre") return !/^HKLM\\/i.test(item.path)
-  if (/^HKCU\\Software\\7-Zip(?:\\|$)/i.test(item.path)) {
+  if (/^HKCU\\Software\\(?:7-Zip|HeidiSQL)(?:\\|$)/i.test(item.path)) {
     return (
-      item.path === "HKCU\\Software\\7-Zip" &&
-      item.name === "7-Zip" &&
+      (item.name === "7-Zip" || item.name === "HeidiSQL") &&
+      item.path === "HKCU\\Software\\" + item.name &&
       !needsReview(item) &&
       isUserTree(item) &&
       sha256.test(item.digest!.slice(userTreePrefix.length))
@@ -117,12 +148,16 @@ function supportedRegistryPath(item: Finding) {
   }
   if (item.path.startsWith("HKCU\\Software\\")) return true
   if (!isMachineKey(item) || needsReview(item) || !sha256.test(item.digest || "")) return false
-  const [, root, ...parts] = item.path.split("\\")
+  const [, root, ...segments] = item.path.split("\\")
+  const wow = segments[0] === "WOW6432Node"
+  const parts = wow ? segments.slice(1) : segments
+  const vendorProduct =
+    parts.length === 2 && parts.every((name) => plainName(name) && name.toLowerCase() !== "wow6432node")
+  const installerLanguage = wow && parts.length === 1 && parts[0] === "Notepad++"
   return (
     root === "Software" &&
-    parts.length === 2 &&
-    parts[0].toLowerCase() !== "wow6432node" &&
-    parts.every((part) => part.trim() && part !== "." && part !== "..") &&
+    (vendorProduct || installerLanguage) &&
+    (!wow || (item.name === parts.at(-1) && item.modified > 0 && item.bytes === 0)) &&
     (item.note === "Clé de l’application vérifiée" ||
       item.note === "Clé de l’application vérifiée · autorisation Windows")
   )

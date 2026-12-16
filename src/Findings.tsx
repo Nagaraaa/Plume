@@ -29,6 +29,7 @@ import {
   canRecycle,
   findingSelection,
   individualItem,
+  historyValue,
   isSharedValue,
   isSystem,
   isReference,
@@ -313,7 +314,7 @@ export function Findings({
               action={off && !exact ? manage : () => ignore(f)}
             />
           )}
-          {!saved && !sharedValue && (
+          {!saved && !sharedValue && !historyValue(f) && (
             <Btn
               title={
                 reg

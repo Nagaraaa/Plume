@@ -2,7 +2,7 @@
 //! profile, registry path or value is accepted by the elevated entry point.
 //! The parent keeps the inspected read-only key open until the worker exits.
 use super::{
-    checked, read, rename, saved_name, Item, Leaf, RegKey, Res, CHANGED, DENIED, PERMISSION,
+    checked, rename, saved_name, Item, Leaf, Namespace, RegKey, Res, CHANGED, DENIED, PERMISSION,
 };
 use crate::{i18n::Lang, ChangeError, ChangeResult};
 use std::{
@@ -254,12 +254,45 @@ fn source(owner: &OwnedHandle, handle: usize) -> Option<RegKey> {
     }
 }
 
+// The requester does not supply a view or a path. Derive a candidate only
+// from machine metadata, then require kernel identity in exactly one view.
+fn resolve<'a>(snap: &'a super::Snapshot, req: &Request, expected: &[u32]) -> Option<Leaf<'a>> {
+    if snap.installer_language {
+        // The worker still reopens this one fixed path and checks both
+        // handles before prompting. No other direct Software child qualifies.
+        return req.folder_hash.is_none().then(super::notepad::leaf);
+    }
+    let mut matched = None;
+    for namespace in [Namespace::Native, Namespace::X86] {
+        let leaf = Leaf {
+            namespace,
+            ..Leaf::new(&snap.publisher, &snap.product)?
+        };
+        let from = if req.restore && req.folder_hash.is_none() {
+            leaf.saved(&req.id)?
+        } else {
+            leaf.product.to_owned()
+        };
+        if leaf
+            .parent(false)
+            .and_then(|base| leaf.open(&base, &from, 0))
+            .is_ok_and(|key| name(key.raw_handle()).as_deref() == Some(expected))
+        {
+            if matched.is_some() {
+                return None;
+            }
+            matched = Some(leaf);
+        }
+    }
+    matched
+}
+
 fn worker(req: Request, confirm: impl FnOnce(Lang, &str, bool) -> Option<bool>) -> ChangeResult {
     let owner = requester(req.owner).ok_or(DENIED)?;
     let source = source(&owner, req.handle).ok_or(DENIED)?;
     let expected = name(source.raw_handle()).ok_or(CHANGED)?;
-    let snap = read(&source).ok_or(CHANGED)?;
-    let leaf = Leaf::new(&snap.publisher, &snap.product).ok_or(CHANGED)?;
+    let snap = super::snapshot::root_identity(&source).ok_or(CHANGED)?;
+    let leaf = resolve(&snap, &req, &expected).ok_or(CHANGED)?;
     let item = Item {
         path: leaf.path(),
         name: leaf.product.to_string(),
@@ -401,15 +434,16 @@ pub(super) fn request(item: &Item, restore: bool) -> ChangeResult {
     }
     let leaf = Leaf::from_item(item).ok_or(CHANGED)?;
     let base = leaf.parent(false).map_err(|_| CHANGED)?;
-    let saved = saved_name(&item.id).ok_or(CHANGED)?;
+    let saved = leaf.saved(&item.id).ok_or(CHANGED)?;
     let (from, to) = if restore {
         (&saved, &item.name)
     } else {
         (&item.name, &saved)
     };
-    if !super::missing(&base, from)
-        || !super::open(&base, to, 0)
-            .is_ok_and(|k| read(&k).is_some_and(|s| s.digest == item.digest))
+    if !leaf.missing(&base, from)
+        || !leaf
+            .open(&base, to, 0)
+            .is_ok_and(|k| leaf.read(&k).is_some_and(|s| s.digest == item.digest))
     {
         return Err(CHANGED.into());
     }
