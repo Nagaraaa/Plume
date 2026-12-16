@@ -24,3 +24,21 @@ Desktop.ini
 /work/
 /outputs/
 /Plume-Data/
+/local/
+*.tsv
+*.csv
+
+# Public documentation and GitHub Pages assets
+/docs/**
+!/docs/.nojekyll
+!/docs/index.html
+!/docs/guide.md
+!/docs/demo/
+!/docs/demo/app.js
+!/docs/demo/style.css
+!/docs/demo/*.svg
+!/docs/demo/preview.png
+!/docs/images/
+!/docs/images/*.png
+!/docs/images/en/
+!/docs/images/en/*.png
