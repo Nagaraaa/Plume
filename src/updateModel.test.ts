@@ -59,6 +59,11 @@ it("summarizes the actual upgrade interval without superseded instructions", () 
     ])
     expect(highlights(releases, "0.12.5", "0.12.6", language)).toEqual(note("0.12.6")[language])
     expect(highlights(releases, "0.12.6", "0.12.7", language)).toEqual(note("0.12.7")[language])
+    expect(highlights(releases, "0.12.7", "0.12.8", language)).toEqual(note("0.12.8")[language])
+    expect(highlights(releases, "0.9.2", "0.12.8", language)).toEqual([
+      note("0.12.8")[language][0],
+      ...expected.slice(0, 2),
+    ])
   }
 })
 

@@ -4,7 +4,7 @@ const { version } = require("../package.json")
 module.exports = async function updatesPreview({ p, btn, check, snap }) {
   const calls = async (checks, installRequested = false) => {
     const expected = Array(checks).fill(["check_update", {}])
-    if (installRequested) expected.push(["install_update", { version: "0.12.9" }])
+    if (installRequested) expected.push(["install_update", { version: "0.12.10" }])
     const actual = await p.evaluate(() =>
       window.calls
         .filter(({ cmd }) => cmd === "check_update" || cmd === "install_update")
@@ -132,7 +132,7 @@ module.exports = async function updatesPreview({ p, btn, check, snap }) {
     assert.equal(lines.length, 3)
     assert.match(lines.join(" "), en ? /registry keys/ : /clés de registre/)
     assert.match(lines.join(" "), en ? /shortcuts/ : /raccourcis/)
-    assert.match(lines.join(" "), en ? /Normal or Advanced/ : /Normal ou Avancé/)
+    assert.match(lines.join(" "), /caches/)
     assert.doesNotMatch(lines.join(" "), /automati/)
     assert.doesNotMatch(await news.innerText(), /GitHub ·|Windows x64/)
     const startup = news.getByRole("switch", {
@@ -168,10 +168,10 @@ module.exports = async function updatesPreview({ p, btn, check, snap }) {
   await open()
   await dialog.getByText("Nouveautés depuis la 0.9.2", { exact: true }).waitFor()
   await close()
-  await p.evaluate(() => localStorage.setItem("plume.version", "0.12.6"))
+  await p.evaluate(() => localStorage.setItem("plume.version", "0.12.7"))
   await p.reload()
   const short = p.getByRole("dialog", { name: "Mise à jour réussie" })
-  await short.getByText("Plume 0.12.6 → " + version, { exact: true }).waitFor()
+  await short.getByText("Plume 0.12.7 → " + version, { exact: true }).waitFor()
   assert.deepEqual(await short.locator(".releaseNotes > ul li").allTextContents(),
     require("../src/releases.json")[0].fr)
   await snap("updates-short")

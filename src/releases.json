@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.12.8",
+    "fr": [
+      "Retirez et restaurez plus de caches et de réglages d’application.",
+      "Plume attend plus longtemps si Windows tarde à lister les tâches.",
+      "Si une vérification reste incomplète, Plume indique laquelle."
+    ],
+    "en": [
+      "Remove and restore more app caches and settings.",
+      "Plume gives Windows more time to list scheduled tasks.",
+      "If a check can’t finish, Plume tells you which one."
+    ]
+  },
+  {
     "version": "0.12.7",
     "priority": 0,
     "fr": ["Le résumé inclut les nouveautés des versions intermédiaires."],

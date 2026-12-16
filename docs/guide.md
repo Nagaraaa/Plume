@@ -1,6 +1,6 @@
 # Utiliser Plume
 
-Ce guide décrit la préversion **0.12.7**.
+Ce guide décrit la préversion **0.12.8**.
 
 Plume fonctionne sans installation. Utilise une seule instance à la fois sur un compte Windows standard. Les différents exemplaires partagent le même journal et la même quarantaine.
 
@@ -24,7 +24,7 @@ Plume utilise une boîte de dialogue Windows si le contraste élevé est activé
 
 ## Mettre à jour Plume
 
-**Tu utilises la 0.7.0 ou une version antérieure ?** Ferme Plume et [télécharge la 0.12.7 sur GitHub](https://github.com/Nagaraaa/Plume/releases/tag/v0.12.7). Tu peux lancer `Plume.exe` seul ou extraire `Plume-v0.12.7-windows-x64.zip` dans un nouveau dossier pour obtenir aussi les guides. Plume lit lui-même le fichier `plume-update.json` lors des vérifications suivantes.
+**Tu utilises la 0.7.0 ou une version antérieure ?** Ferme Plume et [télécharge la 0.12.8 sur GitHub](https://github.com/Nagaraaa/Plume/releases/tag/v0.12.8). Tu peux lancer `Plume.exe` seul ou extraire `Plume-v0.12.8-windows-x64.zip` dans un nouveau dossier pour obtenir aussi les guides. Plume lit lui-même le fichier `plume-update.json` lors des vérifications suivantes.
 
 À partir de la 0.8.0, utilise **Réglages → Mises à jour**.
 
@@ -117,7 +117,7 @@ Si le nom d’une application comporte un numéro de version, Plume peut repére
 
 ## Lire les références système
 
-Lors d’une **Recherche approfondie**, le filtre **Système** regroupe les références à l’application par source. Plume compte les services, pilotes et tâches planifiées dont la cible correspond au programme. Un contrôle incomplet est signalé séparément.
+Lors d’une **Recherche approfondie**, le filtre **Système** regroupe les références à l’application par source. Plume compte les services, pilotes et tâches planifiées dont la cible correspond au programme. Si un contrôle reste incomplet, les résultats indiquent la source concernée. Pour réessayer, appuie sur **F5**.
 
 Une référence peut subsister après un retrait réussi. Elle ne suffit pas à savoir si le composant est actif ou encore nécessaire. Plume ne le lance pas, ne le désactive pas et ne le supprime pas.
 
@@ -134,6 +134,12 @@ Après une désinstallation lancée dans Plume, garde la fenêtre ouverte. Chois
 Plume renomme la clé dans la même branche du registre et conserve une fiche dans ton profil. Pour revenir en arrière, ouvre **Récupération** et clique sur **Restaurer**. Plume ne remplace jamais une clé existante. Il bloque aussi le retour si la sauvegarde a changé ou si un autre programme peut utiliser cet emplacement.
 
 Cette sauvegarde dépend de la branche d’origine et de ta fiche de récupération. Garde-les intactes. Les clés partagées, les clés 32 bits et les clés sans preuve vérifiée avant la désinstallation restent en place.
+
+### Caches et réglages de l’application
+
+Le scan **Avancé** peut proposer certains caches temporaires et copies de préférences. Plume peut aussi restaurer une clé utilisateur avec ses sous-clés lorsqu’il a vérifié toute la branche. Coche ces éléments un par un. Si tu comptes réinstaller l’application, garde les réglages que tu veux réutiliser.
+
+Certains dossiers vérifiés de ProgramData concernent tous les comptes. Plume peut demander une autorisation Windows pour les retirer ou les restaurer. Si le contenu change pendant la confirmation, le retrait est bloqué. Les éléments sauvegardés occupent toujours de l’espace sur le disque.
 
 ### Retirer et restaurer un raccourci
 

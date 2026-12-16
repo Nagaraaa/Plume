@@ -239,9 +239,9 @@ fs.mkdirSync(out, { recursive: true })
             if (window.simulate === "update-signature") throw "signature"
             if (window.simulate !== "update-available") return null
             return {
-              version: "0.12.9",
+              version: "0.12.10",
               previous: [{
-                version: "0.12.8",
+                version: "0.12.9",
                 fr: ["Le scan est plus rapide."],
                 en: ["Scans are faster."],
               }],
@@ -1794,7 +1794,7 @@ fs.mkdirSync(out, { recursive: true })
     await btn("Options de recherche").click()
     await btn("Recherche approfondie").click()
     await btn("Système").waitFor()
-    await p.getByText("Vérification partielle · Tâches planifiées").waitFor()
+    await p.getByText("Plume n’a pas pu vérifier toutes les tâches planifiées.", { exact: true }).waitFor()
     await p.setViewportSize({ width: 930, height: 620 })
     await check()
     await snap("references-systeme")

@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://nagaraaa.github.io/Plume/?lang=fr"><strong>Essayer la démo</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases/tag/v0.12.7"><strong>Télécharger 0.12.7</strong></a><br>
+  <a href="https://nagaraaa.github.io/Plume/?lang=fr"><strong>Essayer la démo</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases/tag/v0.12.8"><strong>Télécharger 0.12.8</strong></a><br>
   Windows x64 · <strong>Préversion non signée</strong>
 </p>
 
@@ -26,7 +26,7 @@ Quand tu retires une application, ses réglages et ses caches peuvent rester sur
 
 Mesure un dossier sans rien désinstaller. Plume nécessite WebView2 et Windows PowerShell 5.1.
 
-1. Extrais le ZIP portable (`Plume-v0.12.7-windows-x64.zip`) puis lance `Plume.exe` avec ton compte habituel.
+1. Extrais le ZIP portable (`Plume-v0.12.8-windows-x64.zip`) puis lance `Plume.exe` avec ton compte habituel.
    Sur un nouveau profil, tu peux choisir **Passer** et revoir les quatre étapes du tutoriel dans **Réglages** ou **Récupération**.
 2. Dans **Applications**, clique sur le nom d’une application dont la fiche indique un **Emplacement**.
 3. Sous **Sur le disque**, clique sur **Mesurer**. Compare le résultat à la **Taille déclarée**. Le signe `≥` indique une mesure partielle.
@@ -55,7 +55,7 @@ Appuie sur <kbd>Ctrl</kbd> + <kbd>F</kbd> pour rechercher une application. La lo
 
 ## Mettre à jour Plume
 
-Si tu utilises la 0.7.0 ou une version antérieure, [télécharge la 0.12.7 manuellement](https://github.com/Nagaraaa/Plume/releases/tag/v0.12.7). Dès la 0.8.0, ouvre **Réglages → Mises à jour** et choisis **Vérifier maintenant**. L’option **Vérifier au démarrage** est désactivée par défaut.
+Si tu utilises la 0.7.0 ou une version antérieure, [télécharge la 0.12.8 manuellement](https://github.com/Nagaraaa/Plume/releases/tag/v0.12.8). Dès la 0.8.0, ouvre **Réglages → Mises à jour** et choisis **Vérifier maintenant**. L’option **Vérifier au démarrage** est désactivée par défaut.
 
 Lis les nouveautés, puis choisis **Installer et relancer**. Plume vérifie la mise à jour et garde l’ancien exécutable dans le même dossier. Exporte ton rapport de suivi avant le redémarrage.
 
@@ -83,7 +83,9 @@ Les deux modes proposent les raccourcis vérifiés de ton Bureau et de ton menu 
 
 Une clé HKLM vérifiée concerne tous les comptes Windows. Coche-la dans **Registre**, vérifie le chemin et confirme. Si Windows demande une autorisation, vérifie à nouveau le chemin dans Plume. Une annulation laisse la clé et la sélection intactes. **Restaurer** lui rend son nom d’origine. La sauvegarde reste dans la même branche du registre.
 
-**Tout sélectionner** exclut les clés HKLM, les profils personnels et les dossiers nécessitant Windows. Ne supprime pas les **éléments conservés** à la main. **Voir pourquoi** indique la raison pour chacun.
+Plume peut également restaurer certains caches, dossiers de réglages et clés utilisateur avec leurs sous-clés. **Tout sélectionner** exclut les éléments à vérifier un par un, dont les clés machine et les préférences personnelles. Ne supprime pas les **éléments conservés** à la main. **Voir pourquoi** indique la raison pour chacun.
+
+Un scan vide peut manquer un profil enregistré sous un autre nom.
 
 Le lien **Restaurer** ouvre **Récupération**. Pour un dossier traité par **Retirer avec Windows**, utilise la Corbeille Windows. Si tu refuses l’autorisation, tu peux **Réessayer** ou **Terminer**.
 

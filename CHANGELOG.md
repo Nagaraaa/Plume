@@ -1,5 +1,11 @@
 # Historique
 
+## 0.12.8 · 16 décembre 2026
+
+- Après une désinstallation, Plume peut retirer et restaurer certains caches, dossiers de réglages et clés utilisateur avec leurs sous-clés. Les éléments qui nécessitent un choix individuel restent exclus de **Tout sélectionner**.
+- Le scan Avancé laisse plus de temps à Windows pour lister les tâches planifiées tant que la lecture progresse. Les résultats indiquent quelle vérification a été interrompue.
+- Si un document apparaît dans un dossier ProgramData pendant la confirmation, Plume refuse le retrait et vérifie que la fiche de récupération provisoire peut être effacée sans risque.
+
 ## 0.12.7 · 15 décembre 2026
 
 - Après une mise à jour, Plume résume en trois points maximum les changements depuis ta version précédente. Tu peux relire ce résumé dans Réglages, puis ouvrir l’historique pour les détails.
