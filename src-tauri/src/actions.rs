@@ -1,15 +1,31 @@
 use crate::{cleanup, data, i18n::Lang, native::*, Res};
 use std::path::Path;
 
-// Only fixed support articles. Neither the registry nor the WebView supplies a URL.
-fn support_page(id: &str) -> Option<&'static str> {
+// Only fixed vendor pages. Neither the registry nor the WebView supplies a URL.
+fn support_page(id: &str, lang: Lang) -> Option<&'static str> {
     Some(match id {
-        "riot-vanguard" => {
-            "https://support.riotgames.com/fr-fr/riot/performance/uninstall-and-disable-vanguard"
-        }
-        "adobe-creative-cloud" => {
-            "https://helpx.adobe.com/fr/creative-cloud/apps/manage-apps/creative-cloud-desktop-app/uninstall-creative-cloud-desktop-app.html"
-        }
+        "battle-net-fr" => "https://download.battle.net/fr-fr/desktop",
+        "battle-net-en" => "https://download.battle.net/en-us/desktop",
+        "riot-vanguard" => lang.text(
+            "https://support.riotgames.com/fr-fr/riot/performance/uninstall-and-disable-vanguard",
+            "https://support.riotgames.com/en-us/riot/performance/uninstall-and-disable-vanguard",
+        ),
+        "adobe-creative-cloud" => lang.text(
+            "https://helpx.adobe.com/fr/creative-cloud/apps/manage-apps/creative-cloud-desktop-app/uninstall-creative-cloud-desktop-app.html",
+            "https://helpx.adobe.com/creative-cloud/apps/manage-apps/creative-cloud-desktop-app/uninstall-creative-cloud-desktop-app.html",
+        ),
+        "adobe-apps" => lang.text(
+            "https://helpx.adobe.com/fr/creative-cloud/apps/manage-apps/creative-cloud-apps/uninstall-or-remove-apps.html",
+            "https://helpx.adobe.com/creative-cloud/apps/manage-apps/creative-cloud-apps/uninstall-or-remove-apps.html",
+        ),
+        "ea-app" => lang.text(
+            "https://help.ea.com/fr/articles/platforms/how-to-uninstall-ea-app-and-games/",
+            "https://help.ea.com/en/articles/platforms/how-to-uninstall-ea-app-and-games/",
+        ),
+        "ubisoft-connect" => lang.text(
+            "https://www.ubisoft.com/fr-fr/help/connectivity-and-performance/article/creating-a-backup-copy-of-ubisoft-connect-save-files-on-pc/000063179",
+            "https://www.ubisoft.com/en-gb/help/connectivity-and-performance/article/manually-backing-up-ubisoft-connect-pc-save-files/000063179",
+        ),
         "mcafee-uninstall" => "https://www.mcafee.com/support/s/article/000001616?language=fr",
         "norton-uninstall" => "https://support.norton.com/sp/fr/fr/home/current/solutions/v15972972",
         "autodesk-uninstall" => {
@@ -23,7 +39,7 @@ pub fn tools(id: &str) -> Res<()> {
     if id == "plume-releases" {
         return shell("https://github.com/Nagaraaa/Plume/releases", "", false).map(|_| ());
     }
-    if let Some(page) = support_page(id) {
+    if let Some(page) = support_page(id, Lang::current()) {
         return shell(page, "", false).map(|_| ());
     }
     let sys = system();
@@ -35,7 +51,15 @@ pub fn tools(id: &str) -> Res<()> {
         "temp" => "ms-settings:storagesense".to_string(),
         "restore" => local("SystemPropertiesProtection.exe"),
         "manager" => local("Taskmgr.exe"),
-        "programs" => local("appwiz.cpl"),
+        // The .cpl file association may be unavailable on Windows Server.
+        "programs" => {
+            return shell(
+                &local("control.exe"),
+                "/name Microsoft.ProgramsAndFeatures",
+                false,
+            )
+            .map(|_| ())
+        }
         "services" => local("services.msc"),
         "monitor" => local("resmon.exe"),
         "disk" => local("cleanmgr.exe"),
@@ -123,17 +147,33 @@ fn only_the_explicit_second_button_confirms() {
 #[test]
 fn support_pages_are_fixed_and_reject_arbitrary_urls() {
     for (id, origin) in [
+        ("battle-net-fr", "https://download.battle.net/fr-fr/desktop"),
+        ("battle-net-en", "https://download.battle.net/en-us/desktop"),
         ("riot-vanguard", "https://support.riotgames.com/"),
         ("adobe-creative-cloud", "https://helpx.adobe.com/"),
+        ("adobe-apps", "https://helpx.adobe.com/"),
+        ("ea-app", "https://help.ea.com/"),
+        ("ubisoft-connect", "https://www.ubisoft.com/"),
         ("mcafee-uninstall", "https://www.mcafee.com/"),
         ("norton-uninstall", "https://support.norton.com/"),
         ("autodesk-uninstall", "https://www.autodesk.com/"),
     ] {
-        assert!(support_page(id).unwrap().starts_with(origin));
-        assert!(support_page(&format!("{id}?redirect=example.org")).is_none());
+        for lang in [Lang::Fr, Lang::En] {
+            assert!(support_page(id, lang).unwrap().starts_with(origin));
+            assert!(support_page(&format!("{id}?redirect=example.org"), lang).is_none());
+        }
     }
     for other in ["", "https://helpx.adobe.com/", "file:///test", "norton"] {
-        assert!(support_page(other).is_none());
+        assert!(support_page(other, Lang::Fr).is_none());
+    }
+    for id in [
+        "adobe-creative-cloud",
+        "adobe-apps",
+        "ea-app",
+        "ubisoft-connect",
+        "riot-vanguard",
+    ] {
+        assert_ne!(support_page(id, Lang::Fr), support_page(id, Lang::En));
     }
 }
 

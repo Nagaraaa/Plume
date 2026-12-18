@@ -25,7 +25,7 @@ const SETTINGS: &str = "SumatraPDF-settings.txt";
 const CACHE: &str = "sumatrapdfcache";
 const INVALID: &str = "Une application a changé. Relancez l’analyse.";
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     let mut result = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
         write!(&mut result, "{byte:02x}").expect("write string");
@@ -248,6 +248,20 @@ fn kind_of(item: &Item) -> Option<Kind> {
     })
 }
 
+// No owner was persisted in v1. The original catalogue IDs for these
+// three products were fixed. Use them only as vetoes on older restores.
+pub(crate) fn older_product(item: &Item) -> Option<(&'static str, &'static str)> {
+    if item.safety.is_some() || !verified(item) {
+        return None;
+    }
+    match profiles::Product::at(Path::new(&item.path))? {
+        profiles::Product::Notepad => Some(("HKLM:Notepad++", "Notepad++")),
+        profiles::Product::KeePass => Some(("HKLM32:KeePassPasswordSafe2_is1", "KeePass")),
+        profiles::Product::Vlc => Some(("HKLM:VLC media player", "VLC media player")),
+        _ => None,
+    }
+}
+
 pub(crate) fn validate(item: &Item, content: &Path) -> bool {
     let origin = Path::new(&item.path);
     let unchanged = |kind| digest(kind, origin, content, None).as_ref() == Some(&item.digest);
@@ -260,11 +274,19 @@ pub(crate) fn validate(item: &Item, content: &Path) -> bool {
         // Keep the older generic settings digest restorable on a name collision.
         && (profiles::Product::at(origin).is_some_and(|product| {
             let kind = Kind::Profile(product);
-            item.category == kind.category() && item.note == kind.label() && unchanged(kind)
+            if item.category != kind.category() || item.note != kind.label() { return false; }
+            if origin != content && older_product(item).is_some()
+                && cleanup::vault().is_ok_and(|base| base.join(&item.id).join("contenu") == content)
+            {
+                return product.recovery_hash(content)
+                    .and_then(|tree| bind(origin, &tree)).as_ref() == Some(&item.digest)
+            }
+            unchanged(kind)
         }) || kind_of(item).is_some_and(unchanged))
 }
 
 struct Record {
+    object: [u32; 3],
     kind: Kind,
     path: PathBuf,
     hash: String,
@@ -335,8 +357,12 @@ pub(crate) fn capture(app: &App) -> Option<Proof> {
     let mut records = vec![];
     let mut remember = |kind: Kind, skip| {
         let path = kind.path(&app.name);
-        if let Some(hash) = digest(kind, &path, &path, skip) {
+        if let (Some(object), Some(hash)) = (
+            fingerprint::object_id(&path),
+            digest(kind, &path, &path, skip),
+        ) {
             records.push(Record {
+                object,
                 kind,
                 path,
                 hash,
@@ -425,7 +451,10 @@ impl Record {
 
     fn item(&self, app: &App, current: &[App], records: &[Record]) -> Option<Item> {
         let kind = self.kind;
-        if self.path != kind.path(&app.name) || !self.exclusive(app, current) {
+        if self.path != kind.path(&app.name)
+            || !self.exclusive(app, current)
+            || fingerprint::object_id(&self.path)? != self.object
+        {
             return None;
         }
         if kind == Kind::Low && !self.declaration.as_ref()?.valid(app, &self.path) {
@@ -566,6 +595,7 @@ pub(crate) fn recheck(
             .ok_or(INVALID)?;
         let mut expected = item.clone();
         expected.id = fresh.id.clone();
+        expected.safety = None;
         if expected != fresh {
             return Err(INVALID.into());
         }

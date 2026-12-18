@@ -396,6 +396,7 @@ impl Proof {
             partial: false,
             reviewed: false,
             system_bin: false,
+            safety: None,
             digest: self.state.digest.clone(),
             modified: self.state.stamp,
             date: String::new(),
@@ -597,6 +598,7 @@ mod tests {
             reviewed: false,
             partial: false,
             system_bin: false,
+            safety: None,
         };
         assert_eq!(
             receipt(&item).unwrap().0,

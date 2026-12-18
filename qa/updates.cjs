@@ -4,7 +4,7 @@ const { version } = require("../package.json")
 module.exports = async function updatesPreview({ p, btn, check, snap }) {
   const calls = async (checks, installRequested = false) => {
     const expected = Array(checks).fill(["check_update", {}])
-    if (installRequested) expected.push(["install_update", { version: "0.13.2" }])
+    if (installRequested) expected.push(["install_update", { version: module.exports.patch(2) }])
     const actual = await p.evaluate(() =>
       window.calls
         .filter(({ cmd }) => cmd === "check_update" || cmd === "install_update")
@@ -130,9 +130,9 @@ module.exports = async function updatesPreview({ p, btn, check, snap }) {
     await news.getByText(en ? "What’s new" : "Nouveautés", { exact: true }).waitFor()
     const lines = await news.locator(".releaseNotes > ul li").allTextContents()
     assert.equal(lines.length, 3)
-    assert.match(lines.join(" "), en ? /registry keys/ : /clés de registre/)
+    assert.match(lines.join(" "), en ? /verified caches/ : /caches vérifiés/)
     assert.match(lines.join(" "), /KeePass, VLC/)
-    assert.match(lines.join(" "), /caches/)
+    assert.match(lines.join(" "), en ? /app caches and settings/ : /caches et de réglages/)
     assert.doesNotMatch(lines.join(" "), /automati/)
     assert.doesNotMatch(await news.innerText(), /GitHub ·|Windows x64/)
     const startup = news.getByRole("switch", {
@@ -168,13 +168,19 @@ module.exports = async function updatesPreview({ p, btn, check, snap }) {
   await open()
   await dialog.getByText("Nouveautés depuis la 0.9.2", { exact: true }).waitFor()
   await close()
-  await p.evaluate(() => localStorage.setItem("plume.version", "0.12.8"))
+  const last = require("../src/releases.json")[1].version
+  await p.evaluate(v => localStorage.setItem("plume.version", v), last)
   await p.reload()
   const short = p.getByRole("dialog", { name: "Mise à jour réussie" })
-  await short.getByText("Plume 0.12.8 → " + version, { exact: true }).waitFor()
+  await short.getByText("Plume " + last + " → " + version, { exact: true }).waitFor()
   assert.deepEqual(await short.locator(".releaseNotes > ul li").allTextContents(),
     require("../src/releases.json")[0].fr)
   await snap("updates-short")
   await short.getByRole("button", { name: "Fermer", exact: true }).click()
   await calls(0)
+}
+
+module.exports.patch = (steps) => {
+  const [major, minor, patch] = version.split(".").map(Number)
+  return [major, minor, patch + steps].join(".")
 }

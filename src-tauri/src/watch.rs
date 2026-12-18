@@ -738,7 +738,7 @@ mod tests {
 
     #[test]
     fn isolated_installation_metadata_only() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let root = crate::isolated::fixture_dir()
             .join("target")
             .join("qa")
             .join(crate::stamp());

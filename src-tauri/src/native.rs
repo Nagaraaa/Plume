@@ -1,9 +1,10 @@
 //! Small, bounded Win32 adapters. Registry strings never go through a command shell.
 #[path = "logi.rs"]
 pub(crate) mod logi;
+#[path = "signature.rs"]
+mod signature;
 
 use crate::Res;
-use base64::{engine::general_purpose::STANDARD, Engine};
 use std::{
     ffi::OsStr,
     mem::size_of,
@@ -16,7 +17,6 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::CloseHandle,
-    Graphics::Gdi::*,
     System::{
         Environment::ExpandEnvironmentStringsW, SystemInformation::GetSystemDirectoryW,
         Threading::*,
@@ -57,6 +57,119 @@ pub fn local(p: &Path) -> bool {
     let root = [b[0] as u16, 58, 92, 0];
     unsafe { windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(root.as_ptr()) == 3 }
 }
+
+fn unelevated_process() -> bool {
+    use windows_sys::Win32::Security::{
+        GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
+    };
+    let mut raw = null_mut();
+    let mut elevation = TOKEN_ELEVATION::default();
+    let mut used = 0;
+    // SAFETY: query the primary token inherited by a child. Own the handle for
+    // this call only and require a complete reply, even for a non-admin caller.
+    unsafe {
+        if IsUserAnAdmin() != 0 || OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut raw) == 0
+        {
+            return false;
+        }
+        let token = OwnedHandle::from_raw_handle(raw);
+        GetTokenInformation(
+            token.as_raw_handle(),
+            TokenElevation,
+            std::ptr::from_mut(&mut elevation).cast(),
+            size_of::<TOKEN_ELEVATION>() as u32,
+            &mut used,
+        ) != 0
+            && used == size_of::<TOKEN_ELEVATION>() as u32
+            && elevation.TokenIsElevated == 0
+    }
+}
+
+fn battle_net_executable(
+    folder: &Path,
+    unelevated: bool,
+    known_folder: impl Fn(u32) -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    if !unelevated {
+        return None;
+    }
+    let declared = folder.to_str()?;
+    let declared = declared.strip_suffix('\\').unwrap_or(declared);
+    // Compare the original spelling, not normalized components. Build the actual
+    // command solely from a Windows known folder, never from the registered path.
+    [CSIDL_PROGRAM_FILESX86, CSIDL_PROGRAM_FILES]
+        .into_iter()
+        .filter_map(known_folder)
+        .map(|root| root.join("Battle.net"))
+        .find(|dir| {
+            dir.to_str()
+                .is_some_and(|s| declared.eq_ignore_ascii_case(s))
+        })
+        .map(|dir| dir.join("Battle.net.exe"))
+}
+
+pub(crate) fn open_battle_net(folder: &Path) -> Res<()> {
+    const ERROR: &str = "Impossible d’ouvrir Battle.net en toute sécurité.";
+    let path = battle_net_executable(folder, unelevated_process(), crate::reviewed::known_folder)
+        .ok_or(ERROR)?;
+    crate::fingerprint::with_pinned_file(&path, |file| {
+        if !signature::Vendor::Blizzard.verified(&path, file) {
+            return Err(ERROR.into());
+        }
+        // CreateProcess with an absolute executable and no parameters. Never
+        // delegate to the shell or retry with elevation if Windows refuses.
+        std::process::Command::new(&path)
+            .current_dir(system())
+            .spawn()
+            .map(|_| ())
+            .map_err(|_| ERROR.to_owned())
+    })
+    .map_err(|_| ERROR.to_owned())
+}
+
+#[test]
+fn battle_net_requires_an_unelevated_process_and_an_exact_program_files_folder() {
+    let known = |id| match id {
+        CSIDL_PROGRAM_FILESX86 => Some(PathBuf::from(r"D:\Apps (x86)")),
+        CSIDL_PROGRAM_FILES => Some(PathBuf::from(r"D:\Apps")),
+        _ => None,
+    };
+    for (folder, exe) in [
+        (r"D:\Apps\Battle.net", r"D:\Apps\Battle.net\Battle.net.exe"),
+        (
+            r"d:\apps (x86)\battle.NET\",
+            r"D:\Apps (x86)\Battle.net\Battle.net.exe",
+        ),
+    ] {
+        let p = Path::new(folder);
+        assert_eq!(
+            battle_net_executable(p, true, known),
+            Some(PathBuf::from(exe))
+        );
+        assert!(battle_net_executable(p, false, known).is_none());
+        assert!(battle_net_executable(p, true, |_| None).is_none());
+    }
+    for bad in [
+        r"C:\Program Files\Battle.net",
+        r"D:\Apps\Battle.net.exe",
+        r"D:\Apps\Battle.net\Agent",
+        r"D:\Apps\World of Warcraft",
+        r"D:\Apps\Battle.net Beta",
+        r"D:\Apps\.\Battle.net",
+        r"D:\Apps\Other\..\Battle.net",
+        r"D:\Apps\\Battle.net",
+        r"D:\Apps\Battle.net.",
+        r"D:\Apps\Battle.net:stream",
+        r"\\server\Apps\Battle.net",
+        "D:\\Apps\\Battle.net\0other",
+    ] {
+        assert!(
+            battle_net_executable(Path::new(bad), true, known).is_none(),
+            "{bad:?}"
+        );
+    }
+}
+
 pub fn shell(target: &str, args: &str, wait: bool) -> Res<u32> {
     execute(target, args, wait, "open")
 }
@@ -203,162 +316,6 @@ pub fn foreground(pointer: bool) -> Option<String> {
         }
         Some(String::from_utf16_lossy(&buf[..len as usize]))
     }
-}
-
-pub fn store_icon(root: &str, relative: &str) -> Option<String> {
-    let folder = Path::new(root);
-    if relative.is_empty()
-        || !local(folder)
-        || Path::new(relative)
-            .components()
-            .any(|c| !matches!(c, std::path::Component::Normal(_)))
-    {
-        return None;
-    }
-    let base = folder.join(relative);
-    let stem = base.file_stem()?.to_str()?.to_lowercase();
-    let files = std::fs::read_dir(base.parent()?).ok()?;
-    let mut list = files
-        .take(1800)
-        .flatten()
-        .filter_map(|f| {
-            let name = f.file_name().to_str()?.to_lowercase();
-            if !name.starts_with(&stem)
-                || !name.ends_with(".png")
-                || f.metadata().ok()?.len() > 300_000
-            {
-                return None;
-            }
-            let score = [
-                "targetsize-32_altform-unplated",
-                "targetsize-32.",
-                "targetsize-48",
-                "scale-100.",
-                "scale-125.",
-                "targetsize-24",
-                "scale-200.",
-            ]
-            .iter()
-            .position(|k| name.contains(k))
-            .unwrap_or(10);
-            Some((score, f.path()))
-        })
-        .collect::<Vec<_>>();
-    list.sort();
-    let path = &list.first()?.1;
-    if !crate::cleanup::plain(path) {
-        return None;
-    }
-    let bytes = std::fs::read(path).ok()?;
-    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        return None;
-    }
-    Some(format!("data:image/png;base64,{}", STANDARD.encode(bytes)))
-}
-pub fn app_icon(a: &crate::inventory::App) -> Option<String> {
-    if a.kind == "Store" {
-        return store_icon(&a.location, &a.icon);
-    }
-    icon(&a.icon).or_else(|| {
-        let folder = a.folder()?;
-        if folder.components().count() < 3 {
-            return None;
-        }
-        let mut files = std::fs::read_dir(folder)
-            .ok()?
-            .take(300)
-            .flatten()
-            .filter_map(|f| {
-                let file = f.file_name().to_string_lossy().to_lowercase();
-                if !file.ends_with(".exe")
-                    || file.contains("unins")
-                    || file.contains("setup")
-                    || file.contains("update")
-                {
-                    return None;
-                }
-                let stem = file.trim_end_matches(".exe");
-                let name = a.name.to_lowercase().replace(' ', "");
-                if stem.len() < 3 || !name.contains(&stem.replace(' ', "")) {
-                    return None;
-                }
-                Some(f.path())
-            });
-        icon(files.next()?.to_str()?)
-    })
-}
-pub fn icon(source: &str) -> Option<String> {
-    let (path, index) = source
-        .rsplit_once(',')
-        .and_then(|(p, i)| i.trim().parse::<i32>().ok().map(|n| (p, n)))
-        .unwrap_or((source, 0));
-    let path = Path::new(path.trim().trim_matches('"'));
-    if !local(path)
-        || !matches!(
-            path.extension()?.to_str()?.to_ascii_lowercase().as_str(),
-            "exe" | "dll" | "ico"
-        )
-        || !path.is_file()
-    {
-        return None;
-    }
-    let file = wide(path.as_os_str());
-    let mut handle = null_mut();
-    // Draw the PE icon resource into a top-down DIB. Never load the program as code.
-    let mut data = unsafe {
-        let n = ExtractIconExW(file.as_ptr(), index, &mut handle, null_mut(), 1);
-        if n != 1 || handle.is_null() {
-            return None;
-        }
-        let dc = CreateCompatibleDC(null_mut());
-        if dc.is_null() {
-            DestroyIcon(handle);
-            return None;
-        }
-        let mut bi: BITMAPINFO = std::mem::zeroed();
-        bi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
-        bi.bmiHeader.biWidth = 32;
-        bi.bmiHeader.biHeight = -32;
-        bi.bmiHeader.biPlanes = 1;
-        bi.bmiHeader.biBitCount = 32;
-        let mut addr = null_mut();
-        let dib = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &mut addr, null_mut(), 0);
-        if dib.is_null() {
-            DeleteDC(dc);
-            DestroyIcon(handle);
-            return None;
-        }
-        let old = SelectObject(dc, dib);
-        std::ptr::write_bytes(addr.cast::<u8>(), 0, 4096);
-        DrawIconEx(dc, 0, 0, handle, 32, 32, 0, null_mut(), DI_NORMAL);
-        GdiFlush();
-        let data = std::slice::from_raw_parts(addr.cast::<u8>(), 4096).to_vec();
-        SelectObject(dc, old);
-        DeleteObject(dib);
-        DeleteDC(dc);
-        DestroyIcon(handle);
-        data
-    };
-    if data.as_chunks::<4>().0.iter().all(|p| p[3] == 0) {
-        return None;
-    }
-    for p in data.as_chunks_mut::<4>().0 {
-        p.swap(0, 2);
-        let a = p[3] as u32;
-        if a != 0 && a != 255 {
-            for c in &mut p[..3] {
-                *c = ((*c as u32 * 255 / a).min(255)) as u8
-            }
-        }
-    }
-    let mut out = vec![];
-    {
-        let mut enc = png::Encoder::new(&mut out, 32, 32);
-        enc.set_color(png::ColorType::Rgba);
-        enc.set_depth(png::BitDepth::Eight);
-        enc.write_header().ok()?.write_image_data(&data).ok()?;
-    }
-    Some(format!("data:image/png;base64,{}", STANDARD.encode(out)))
 }
 
 /// Elevate this fixed restore-point request without accepting user expressions.

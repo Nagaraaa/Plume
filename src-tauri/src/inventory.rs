@@ -24,6 +24,8 @@ pub struct App {
     pub location: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub shared: String,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub(crate) blizzard: Option<crate::battlenet::Product>,
     #[serde(skip)]
     pub inferred_metadata: bool,
     pub family: String,

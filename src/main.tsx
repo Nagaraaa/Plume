@@ -64,20 +64,27 @@ import {
   defaults,
   Language,
   labels,
+  battleNetGames,
+  isWow,
   manualReview,
   refine,
   sameInstallation,
   scanMatchesInventory,
   uninstallNotes,
+  uninstallOrder,
+  vendorGuide,
   selectRange,
   statusLabels,
   normalize,
 } from "./model"
 import { Btn, Empty, CheckBox, Switch, toggle, Logo, Dialog, SearchBox } from "./components"
+import { AppIcons, IconContext } from "./appIcons"
 import mark from "./mark.svg"
 import "./style.css"
 import "./polish.css"
 import { Inspector } from "./Inspector"
+import { BattleNetGuide, BattleNetNote } from "./BattleNet"
+import { VendorNotice } from "./VendorNotice"
 import { Updates, useUpdates, version } from "./Updates"
 import { Tutorial } from "./Tutorial"
 import { Cleaner } from "./Cleaner"
@@ -144,6 +151,49 @@ type UninstallResult = {
   receipt?: string | null
   pending?: string | null
 }
+type ScanTarget = SearchTarget & { failure?: string }
+const blizzardGameRedirect = "Le désinstalleur a renvoyé le code 8."
+function failedPreview(
+  app: AppInfo,
+  current: AppInfo[] | undefined,
+  error: string,
+  t: Translator,
+): ScanTarget | null {
+  const code = /^Le désinstalleur a renvoyé le code (-?\d+)\.$/.exec(error)?.[1]
+  const missing = error === "Désinstalleur introuvable. Essayez la recherche de résidus."
+  if ((!code && !missing) || !current || app.protected || app.missing) return null
+  const matches = current.filter((item) => item.id === app.id)
+  // Some vendor uninstallers drop their registration before returning an
+  // error. The updated catalog can suggest a name, never a successful removal.
+  if (!matches.length && code && Number(code) !== 0) {
+    const guide = vendorGuide(app)
+    if (
+      guide &&
+      scanMatchesInventory(app, current, true) &&
+      !current.some((item) => vendorGuide(item) === guide)
+    ) {
+      return {
+        name: app.name,
+        external: "app",
+        failure: t(error, `The uninstaller returned code ${code}.`),
+      }
+    }
+  }
+  if (matches.length !== 1) return null
+  const fresh = matches[0]
+  // A vanished EXE changes these derived flags, never the registered command or UID.
+  const expected = missing && fresh.missing && fresh.protected
+    ? { ...app, missing: true, protected: true, canHide: fresh.canHide }
+    : app
+  if (fresh.scope !== app.scope || !sameInstallation(expected, fresh)) return null
+  return {
+    name: fresh.name,
+    preview: fresh,
+    failure: missing
+      ? t("Désinstalleur introuvable.", "Uninstaller not found.")
+      : t(`Échec de la désinstallation (code ${code}).`, `Uninstall failed (code ${code}).`),
+  }
+}
 type ScanRequest = {
   direct?: boolean
   title: string
@@ -151,7 +201,7 @@ type ScanRequest = {
   removed?: boolean
   allowManual?: boolean
   from?: number
-  review?: SearchTarget
+  review?: ScanTarget
   app?: AppInfo
   fields: {
     id?: string
@@ -224,13 +274,16 @@ function firstVisit() {
 
 function App({ initial, diagnostic }: { initial: Prefs; diagnostic: boolean }) {
   const [pref, setPref] = useState(initial)
+  const [icons] = useState(() => new AppIcons((ids) => invoke("app_icons", { ids })))
   return (
     <I18n.Provider value={locales[pref.language]}>
-      <Workspace
-        pref={pref}
-        diagnostic={diagnostic}
-        settings={(change) => setPref((previous) => ({ ...previous, ...change }))}
-      />
+      <IconContext.Provider value={icons}>
+        <Workspace
+          pref={pref}
+          diagnostic={diagnostic}
+          settings={(change) => setPref((previous) => ({ ...previous, ...change }))}
+        />
+      </IconContext.Provider>
     </I18n.Provider>
   )
 }
@@ -261,8 +314,8 @@ function Workspace({
     [storeLoading, setStoreLoading] = useState(true),
     [storeError, setStoreError] = useState(false)
   const [watch, setWatch] = useState<WatchState | null>(null)
-  const [logos, setLogos] = useState<Record<string, string>>({}),
-    [term, search] = useState(""),
+  const icons = React.useContext(IconContext)
+  const [term, search] = useState(""),
     [group, setGroup] = useState(0)
   const [exclusionInput, setExclusionInput] = useState("")
   const nextPath = exclusionPath(exclusionInput)
@@ -315,7 +368,8 @@ function Workspace({
   }
   const stopAfterCurrent = useRef(false)
   const [canStop, setCanStop] = useState(false)
-  const [scanChoice, setScanChoice] = useState<SearchTarget | null>(null)
+  const [scanChoice, setScanChoice] = useState<ScanTarget | null>(null)
+  const [guided, setGuided] = useState<{ game: AppInfo; failed: boolean } | null>(null)
   const [pending, setPending] = useState<SearchTarget | null>(null)
   const checking = useRef(false)
   const [probing, setProbing] = useState(false)
@@ -339,6 +393,14 @@ function Workspace({
   const page = view === postPage && !scan ? 0 : view
   const currentScan = page === 2 || page === postPage ? scan?.request : undefined
   const notes = modal === "uninstall" ? uninstallNotes(queue, catalog) : []
+  const games = modal === "uninstall" ? battleNetGames(queue, catalog) : []
+  const externalApp =
+    modal === "postScan" && scanChoice?.preview && vendorGuide(scanChoice.preview)
+      ? scanChoice.preview
+      : undefined
+  const launcherOnly = games.length > 0 && queue.length === 1 && queue[0].blizzard === "launcher"
+  const singleGame = queue.length === 1 && isWow(queue[0])
+  const eaOnly = queue.length === 1 && vendorGuide(queue[0]) === "ea-app"
   const inTools = page === 1 || page === watchPage || (page === 2 && filesTab)
   const toolPages: [number, string, LucideIcon][] = [
     [watchPage, t("Suivre une installation", "Track an installation"), ScanLine],
@@ -438,18 +500,6 @@ function Workspace({
     const update = invoke<AppInfo[]>("inventory_list", { store })
       .then((data) => {
         inventories.current.set(store, data)
-        const ids = refine(data, "", 0, "name", false)
-          .filter((a) => a.icon || a.location)
-          .map((a) => a.id)
-        void (async () => {
-          while (ids.length && inventories.current.get(store) === data) {
-            const images = await invoke<Record<string, string>>("icons", {
-              ids: ids.splice(0, 20),
-            }).catch(() => ({}))
-            if (inventories.current.get(store) === data)
-              setLogos((old) => ({ ...old, ...images }))
-          }
-        })()
       })
       .catch((e) => {
         inventories.current.delete(store)
@@ -476,7 +526,9 @@ function Workspace({
             ? old
             : null
         })
-        setCatalog(Array.from(inventories.current.values()).flat())
+        const catalog = Array.from(inventories.current.values()).flat()
+        icons?.replaceCatalog(catalog)
+        setCatalog(catalog)
         refreshing.current.delete(store)
         setReading(false)
       })
@@ -486,7 +538,6 @@ function Workspace({
   function refresh() {
     pop("")
     setContext(null)
-    setLogos({})
     void refreshKind(false)
     void refreshKind(true)
   }
@@ -560,6 +611,12 @@ function Workspace({
   }
   useEffect(() => {
     refresh()
+    void invoke<Finding[]>("vault").then(rows => {
+      if (rows.some(f => f.category === "Récupération")) {
+        setVault(rows)
+        notify(t("Sauvegarde incomplète dans Récupération.", "Incomplete backup in Recovery."))
+      }
+    }).catch(e => notify(String(e)))
     void loadWatch()
     const mq = matchMedia("(prefers-color-scheme: dark)")
     mq.onchange = () => setSystemDark(mq.matches)
@@ -841,7 +898,7 @@ function Workspace({
       fields: removed ? { id: a.id, receipt: a.receipt } : { id: a.id },
     })
   }
-  function chooseScan(target: SearchTarget) {
+  function chooseScan(target: ScanTarget) {
     setResultError("")
     setStillListed(false)
     setScanChoice(target)
@@ -892,6 +949,10 @@ function Workspace({
       notify(t("Point de restauration vérifié.", "Restore point verified."))
     })
   }
+  function guideGame(game: AppInfo, failed = false) {
+    setGuided({ game, failed })
+    show("battleNet")
+  }
   function ask(items: AppInfo[], options = false) {
     if (!items.length || busy) return
     setContext(null)
@@ -902,22 +963,56 @@ function Workspace({
     setPoint(pref.checkpoint)
     setBatchMode(pref.mode === "deep" ? "deep" : "standard")
     setResultError("")
-    setQueue(items)
+    setQueue(uninstallOrder(items))
     setStatus([])
+    const games = battleNetGames(items, catalog)
+    if (items.length === 1 && isWow(items[0]) && !options && !pref.checkpoint)
+      return guideGame(items[0])
     // The Rust command revalidates the target and shows the trusted native
     // confirmation. Reserve the extra sheet for choices and special warnings.
-    if (items.length > 1 || options || pref.checkpoint || uninstallNotes(items, catalog).length)
+    if (
+      items.length > 1 ||
+      options ||
+      pref.checkpoint ||
+      games.length ||
+      uninstallNotes(items, catalog).length
+    )
       show("uninstall")
     else void remove(items, false)
   }
   async function recheckUninstall(automatic = false) {
-    if (busy || checking.current || !scanChoice?.preview || !scanChoice.pending) return
+    if (busy || checking.current || !scanChoice?.preview) return
+    if (!scanChoice.pending && (automatic || !externalApp)) return
     checking.current = true
     const { preview: app, pending: token } = scanChoice
     setProbing(true)
     setResultError("")
-    setStillListed(false)
+    if (!automatic) setStillListed(false)
     try {
+      if (!token) {
+        const absent = await invoke<boolean>("check_external_removal", { id: app.id })
+        await refreshKind(false)
+        const current = inventories.current.get(false)
+        if (!current) throw t("Inventaire indisponible.", "App list unavailable.")
+        if (absent && scanMatchesInventory(app, current, true)) {
+          chooseScan({ name: app.name, external: "app" })
+        } else if (
+          !absent &&
+          current.filter((a) => a.id === app.id).length === 1 &&
+          scanMatchesInventory(app, current, false)
+        ) {
+          setStillListed(true)
+          setScanChoice({ name: app.name, preview: app })
+        } else {
+          setResultError(
+            t(
+              "La liste a changé. Sélectionnez à nouveau l’application.",
+              "The list changed. Select the app again.",
+            ),
+          )
+        }
+        return
+      }
       const { gone, restart, receipt } = await invoke<UninstallResult>("recheck_uninstall", {
         id: app.id,
         pending: token,
@@ -972,7 +1067,8 @@ function Workspace({
       }
     }
     const removed: QueueItem[] = []
-    let unconfirmed: SearchTarget | null = null
+    let unconfirmed: ScanTarget | null = null
+    let nativeFailure = ""
     const attempted = new Set<boolean>()
     const report: string[] = []
     let interrupted = false
@@ -1040,7 +1136,13 @@ function Workspace({
           await refreshKind(a.kind === "Store")
           return
         }
-        report.push(a.name + " — " + localize(String(e)))
+        if (items.length === 1 && attempted.has(false) && typeof e === "string")
+          nativeFailure = e
+        const explanation =
+          isWow(a) && e === blizzardGameRedirect
+            ? t("Désinstallez ce jeu dans Battle.net.", "Uninstall this game in Battle.net.")
+            : localize(String(e))
+        report.push(a.name + " — " + explanation)
         interrupted = true
       }
       if (interrupted) {
@@ -1057,19 +1159,27 @@ function Workspace({
     setCanStop(false)
     setBusy(t("Vérification du retrait", "Checking removal"))
     await Promise.all(Array.from(attempted, refreshKind))
+    if (nativeFailure)
+      unconfirmed = failedPreview(items[0], inventories.current.get(false), nativeFailure, t)
     setBatch([])
     select("")
     setStatus(report)
     setBusy("")
     setQueue(removed)
-    if (unconfirmed) setPending(unconfirmed)
+    if (unconfirmed && !unconfirmed.failure) setPending(unconfirmed)
     if (removed.length || unconfirmed) {
       setScan(null)
       markFiles([])
       setFilesTab(false)
     }
     void returnFromUninstaller()
-    if (unconfirmed && items.length === 1) {
+    if (
+      unconfirmed?.preview &&
+      isWow(unconfirmed.preview) &&
+      (nativeFailure === blizzardGameRedirect || (unconfirmed.failure && unconfirmed.preview.missing))
+    ) {
+      guideGame(unconfirmed.preview, true)
+    } else if (unconfirmed && items.length === 1) {
       chooseScan(unconfirmed)
     } else if (!interrupted && removed.length === 1 && items.length === 1) {
       setMatch(null)
@@ -1205,6 +1315,12 @@ function Workspace({
     setGroup(0)
     setBatch([])
     select("")
+  }
+  function showRelated(title: string, apps: AppInfo[]) {
+    show("")
+    go(0)
+    resetTerms()
+    setMatch({ path: title, ids: apps.map((app) => app.id) })
   }
   const available = shown.filter((a) => !a.protected)
   const chosen = available.filter((a) => batch.includes(a.id))
@@ -1707,7 +1823,7 @@ function Workspace({
                         {columns.map((k) =>
                           k === "name" ? (
                             <div className="name" key={k}>
-                              <Logo item={a} src={logos[a.id]} />
+                              <Logo item={a} />
                               <div className="ntext">
                                 <button
                                   className="entryHit ellipsis"
@@ -1824,9 +1940,9 @@ function Workspace({
                 <Inspector
                   key={active.id}
                   item={active}
-                  logo={logos[active.id]}
                   close={() => select("")}
                   remove={() => ask([active])}
+                  help={() => chooseScan({ name: active.name, preview: active })}
                   openSettings={() => tool("settings")}
                   analyze={(m) => analyze(active, m)}
                   mode={pref.mode}
@@ -2267,6 +2383,31 @@ function Workspace({
         </div>
       )}
       {modal === "tutorial" && <Tutorial close={() => show("")} />}
+      {modal === "battleNet" && guided && (
+        <BattleNetGuide
+          game={guided.game}
+          launcher={catalog.filter((a) => a.blizzard === "launcher" && !a.protected).length === 1}
+          checkpoint={
+            withPoint && !guided.failed
+              ? async () => {
+                  await invoke("checkpoint")
+                  setPoint(false)
+                }
+              : undefined
+          }
+          windows={guided.failed ? undefined : () => remove([guided.game], withPoint)}
+          refresh={async () => {
+            await refreshKind(false)
+            return inventories.current.get(false)
+          }}
+          scan={() => chooseScan({ name: guided.game.name, external: "game" })}
+          preview={() => {
+            chooseScan({ name: guided.game.name, preview: guided.game, external: "game" })
+            setStillListed(true)
+          }}
+          close={() => show("")}
+        />
+      )}
       {modal === "postScan" && scanChoice && (
         <ScanChoice
           key={scanChoice.completed ? "completed" : "review"}
@@ -2274,9 +2415,23 @@ function Workspace({
           start={startScan}
           recheck={recheckUninstall}
           checking={probing}
-          stillListed={stillListed}
+          stillListed={stillListed || !!(scanChoice.preview && scanChoice.failure)}
+          assistance={externalApp && (!scanChoice.pending || stillListed) && (
+            <VendorNotice
+              note={uninstallNotes([externalApp], catalog)[0]}
+              app={externalApp}
+              catalog={catalog}
+              showApps={showRelated}
+              blocked
+            />
+          )}
+          backToGuide={
+            scanChoice.external && scanChoice.preview && scanChoice.preview === guided?.game
+              ? () => show("battleNet")
+              : undefined
+          }
           close={() => show("")}
-          error={resultError}
+          error={resultError || scanChoice.failure || ""}
         />
       )}
       {modal === "updates" && (
@@ -2316,7 +2471,7 @@ function Workspace({
           >
             {queue.map((a) => (
               <div key={a.id} className="item">
-                <Logo item={a} src={logos[a.id]} />
+                <Logo item={a} />
                 <div className="flex">
                   <b className="ellipsis">{a.name}</b>
                   <small className="ellipsis">
@@ -2326,15 +2481,26 @@ function Workspace({
               </div>
             ))}
           </div>
-          {notes.map(({ id, text, label }) => (
-            <div key={id} className="uninstallNote" role="note">
-              <span>{localize(text)}</span>{" "}
-              <button className="link" onClick={() => tool(id)}>
-                {localize(label)}
-                <ArrowUpRight aria-hidden="true" />
-              </button>
+          {!singleGame && (
+            <BattleNetNote
+              games={games}
+              launcherOnly={queue.some((a) => a.blizzard === "launcher") && !queue.some(isWow)}
+              guide={guideGame}
+            />
+          )}
+          {notes.length > 0 && (
+            <div className={notes.length > 3 ? "manyGuides" : undefined}>
+              {notes.map((note) => (
+                <VendorNotice
+                  key={note.id}
+                  note={note}
+                  app={queue.length === 1 ? queue[0] : undefined}
+                  catalog={catalog}
+                  showApps={showRelated}
+                />
+              ))}
             </div>
-          ))}
+          )}
           <p>
             {queue.length > 1 &&
               t(
@@ -2363,9 +2529,17 @@ function Workspace({
             <i />
             <Btn label={t("Annuler", "Cancel")} action={() => show("")} />
             <Btn
-              label={t("Continuer", "Continue")}
-              style="danger"
-              action={() => remove(queue, withPoint)}
+              label={
+                launcherOnly
+                  ? t("Retirer Battle.net seul", "Remove Battle.net only")
+                  : singleGame
+                    ? t("Continuer avec Battle.net", "Continue with Battle.net")
+                    : eaOnly
+                      ? t("Désinstaller EA app", "Uninstall the EA app")
+                      : t("Continuer", "Continue")
+              }
+              style={singleGame ? "primary" : "danger"}
+              action={() => (singleGame ? guideGame(queue[0]) : remove(queue, withPoint))}
             />
           </div>
         </Dialog>

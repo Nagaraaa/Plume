@@ -217,7 +217,7 @@ mod tests {
     use super::*;
     use std::fs;
     fn fixture() -> PathBuf {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let dir = crate::isolated::fixture_dir()
             .join("target")
             .join("qa")
             .join(stamp());
@@ -294,9 +294,7 @@ mod tests {
     #[test]
     fn running_copy_can_move_and_restart() {
         const TEST: &str = "updates::install::tests::running_copy_can_move_and_restart";
-        let parent = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("target")
-            .join("qa");
+        let parent = crate::isolated::fixture_dir().join("target").join("qa");
         if let Ok(id) = std::env::var("PLUME_SWAP_CASE") {
             assert!(id.len() > 12 && id.bytes().all(|b| b.is_ascii_digit() || b == b'-'));
             let dir = parent.join(id);

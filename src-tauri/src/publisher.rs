@@ -122,6 +122,7 @@ fn collect(
             digest: String::new(),
             reviewed: false,
             system_bin: false,
+            safety: None,
         });
     };
     for base in folders {

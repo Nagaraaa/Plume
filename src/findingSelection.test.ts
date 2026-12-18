@@ -20,7 +20,8 @@ function row(id: string, extra: Partial<Finding> = {}): Finding {
   }
 }
 
-const files = [row("A"), row("B"), row("C")]
+const files = ["A","B","C"].map(id => row(id, { category: "Temporaire" }))
+const bulk = { bulk: true, hash: "9".repeat(64) }
 const registry = row("R", { category: "Registre", path: "HKCU\\Software\\Demo" })
 const items = [...files, registry]
 const profile = row("profile", { reviewed: true })
@@ -35,6 +36,8 @@ describe("scan result selection", () => {
     const badge = row("badge", { ...slot, id: "badge", note: "Historique des notifications",
       path: "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FeatureUsage\\AppBadgeUpdated [{6D809377-6AF0-444B-8957-A3773F02200E}\\Reader\\Reader.exe]" })
     const locked = [{ ...slot, path: root }, { ...slot, digest: "" }, { ...slot, partial: true },
+      { ...slot, path: root + " [4294967296]" },
+      { ...badge, path: badge.path.replace("Reader\\", "Reader\\..\\") },
       { ...slot, path: root + " [3a]" }, { ...badge, path: root + " [0]" }]
     const rows = [slot, badge, ...locked]
     expect(directGroups(rows, [], "Reader")).toEqual({ regular: [], individual: [slot, badge], locked })
@@ -237,7 +240,7 @@ describe("scan result selection", () => {
     const digest = "profile-v1:" + "a".repeat(64)
     const profile = "C:\\Local\\SumatraPDF\\"
     const cache = row("cache", { name: "sumatrapdfcache", path: profile + "sumatrapdfcache",
-      note: "Cache de miniatures", digest })
+      note: "Cache de miniatures", safety: bulk, digest })
     const settings = row("prefs", { name: "SumatraPDF-settings.txt",
       path: profile + "SumatraPDF-settings.txt", category: "Réglages",
       note: "Préférences de l’application", digest })
@@ -311,7 +314,7 @@ describe("scan result selection", () => {
     ])
     expect(stale.chosen).toEqual([files[1]])
     expect(stale.mixed).toBe(true)
-    expect(stale.toggleVisible()).toEqual(["B", "C", "R"])
+    expect(stale.toggleVisible()).toEqual(["B", "C"])
     expect(availableItems(rows, [], false, true)).toEqual([])
   })
 
@@ -320,12 +323,13 @@ describe("scan result selection", () => {
     expect(filtered.hidden).toBe(1)
     expect(filtered.canAct).toBe(false)
     expect(filtered.mixed).toBe(false)
-    const both = filtered.toggleVisible()
+    expect(filtered.toggleVisible()).toEqual(["A"])
+    const both = filtered.toggleRow(registry.id)
     expect(both).toEqual(["A", "R"])
     const after = findingSelection(items, [registry], both)
-    expect(after.all).toBe(true)
+    expect(after.all).toBe(false)
     expect(after.canAct).toBe(false)
-    expect(after.toggleVisible()).toEqual(["A"])
+    expect(after.toggleRow(registry.id)).toEqual(["A"])
     const reset = findingSelection(items, items, both)
     expect(reset.canAct).toBe(true)
     expect(reset.hidden).toBe(0)
@@ -344,9 +348,11 @@ describe("scan result selection", () => {
   it("applies shift selection only inside the visible range, in either direction", () => {
     const visible = [files[0], files[2], registry]
     const range = findingSelection(items, visible, ["R"])
-    expect(range.toggleRow("A", "R")).toEqual(["R", "A", "C"])
+    expect(range.toggleRow("A", "R")).toEqual(["R", "A"])
+    expect(findingSelection(items, visible, ["C"]).toggleRow("A", "C")).toEqual(["C","A"])
     const clear = findingSelection(items, visible, ["B", "C", "R"])
-    expect(clear.toggleRow("R", "A")).toEqual(["B"])
+    expect(clear.toggleRow("R", "A")).toEqual(["B","C","R"])
+    expect(clear.toggleRow("C","A")).toEqual(["B","R"])
     expect(clear.toggleRow("C", "missing")).toEqual(["B", "R"])
     expect(clear.toggleRow("missing")).toEqual(["B", "C", "R"])
   })
@@ -366,25 +372,25 @@ describe("scan result selection", () => {
     expect(checked.toggleRow("profile", "C")).toEqual(["A", "profile", "B", "C"])
   })
 
-  it("requires an explicit choice for each review row or its visible group", () => {
+  it("requires an explicit choice for each review row", () => {
     const empty = findingSelection(mixedScan, mixedScan, [])
     const one = findingSelection(mixedScan, mixedScan, empty.toggleRow("machine"))
     expect(one.chosen).toEqual([machine])
     expect(one.mixed).toBe(false)
     expect(one.canAct).toBe(true)
     expect(one.toggleRow("machine")).toEqual([])
-    const both = findingSelection(mixedScan, mixedScan, one.toggleReviewed())
+    const both = findingSelection(mixedScan, mixedScan, one.toggleRow(profile.id))
     expect(both.chosen).toEqual([profile, machine])
     expect(both.allReviewed).toBe(true)
-    expect(both.toggleReviewed()).toEqual([])
+    expect(both.toggleRow(profile.id)).toEqual(["machine"])
     const filtered = findingSelection(mixedScan, [profile], ["A", "machine"])
     expect(filtered.toggleVisible()).toEqual(["A", "machine"])
-    expect(filtered.toggleReviewed()).toEqual(["A", "machine", "profile"])
+    expect(filtered.toggleRow(profile.id)).toEqual(["A", "machine", "profile"])
     expect(filtered.hidden).toBe(2)
     expect(filtered.canAct).toBe(false)
-    const profileOnly = findingSelection(mixedScan, [profile], filtered.toggleReviewed())
+    const profileOnly = findingSelection(mixedScan, [profile], filtered.toggleRow(profile.id))
     expect(profileOnly.allReviewed).toBe(true)
-    expect(profileOnly.toggleReviewed()).toEqual(["A", "machine"])
+    expect(profileOnly.toggleRow(profile.id)).toEqual(["A", "machine"])
     expect(profileOnly.canAct).toBe(false)
   })
 
@@ -405,7 +411,7 @@ describe("scan result selection", () => {
     )
     expect(selection.canAct).toBe(false)
     expect(selection.toggleRow("locked")).toEqual([])
-    expect(selection.toggleReviewed()).toEqual(["profile"])
+    expect(selection.toggleRow("profile")).toEqual(["profile"])
     expect(availableItems(rows, [], false, true)).toEqual([])
   })
 
@@ -415,7 +421,7 @@ describe("scan result selection", () => {
     expect(scan.regular).toEqual([])
     expect(scan.toggleVisible()).toEqual([])
     expect(scan.toggleRow("bin", null)).toEqual([])
-    expect(scan.toggleReviewed()).toEqual(["bin"])
+    expect(scan.toggleRow("bin")).toEqual(["bin"])
   })
 
   it("blocks partial results, unsupported keys and inconsistent Windows actions even on a single row", () => {
@@ -520,7 +526,7 @@ describe("machine registry keys", () => {
     const selection = findingSelection(scan, scan, ["A"])
     expect(selection.individual).toEqual(keys)
     expect(selection.toggleVisible()).toEqual(["A", "B"])
-    expect(selection.toggleReviewed()).toEqual(["A", "profile"])
+    expect(selection.toggleRow("profile")).toEqual(["A", "profile"])
     expect(selection.toggleRow("B", "A")).toEqual(["A", "B"])
     expect(selection.toggleRow(key.id, "A")).toEqual(["A"])
     expect(selection.toggleRow(elevated.id, null)).toEqual(["A"])
@@ -582,11 +588,11 @@ describe("application shortcuts", () => {
     const eligible = availableItems(scan, [], false)
     expect(eligible).toEqual([link])
     expect(directGroups(scan, [], "Aster Reader")).toEqual({
-      regular: [link],
-      individual: [],
+      regular: [],
+      individual: [link],
       locked,
     })
-    expect(findingSelection(eligible, scan, ["target"]).toggleVisible()).toEqual([link.id])
+    expect(findingSelection(eligible, scan, ["target"]).toggleVisible()).toEqual([])
     expect(availableItems(scan, ["c:\\profile"], false)).toEqual([])
     expect(availableItems(scan, [], false, true)).toEqual([])
   })
@@ -616,6 +622,17 @@ describe("application shortcuts", () => {
 
 describe("read-only rows", () => {
   const options = { ignored: [] }
+  it("explains the shared Blizzard agent and helper even in a failed preview", () => {
+    for (const [note, en] of [
+      ["Désinstalleur partagé avec un autre programme Blizzard", "Uninstaller shared with another Blizzard program"],
+      ["Service de mise à jour de Battle.net", "Battle.net update service"],
+    ]) {
+      const item = row("Battle.net", { note, movable: false })
+      expect(lockedReason(item, { ...options, preview: true }, locales.fr)).toBe(note)
+      expect(lockedReason(item, { ...options, nameOnly: true }, locales.en)).toBe(en)
+      expect(availableItems([item], [], false)).toEqual([])
+    }
+  })
   it("counts kept rows, not their size, keys or sub-values", () => {
     expect(keptLabel(1, locales.fr)).toBe("1 élément conservé")
     expect(keptLabel(7, locales.fr)).toBe("7 éléments conservés")
@@ -662,7 +679,7 @@ describe("read-only rows", () => {
 describe("one confirmed uninstall", () => {
   it("only groups the verified local cache and protects settings and personal data", () => {
     const digest = "profile-v1:" + "f".repeat(64)
-    const cache = row("Aster Reader", { digest, note: "Cache de l’application" })
+    const cache = row("Aster Reader", { digest, safety: bulk, note: "Cache de l’application" })
     const prefs = { ...cache, id: "prefs", note: "Préférences de l’application" }
     const mixed = { ...cache, id: "other", movable: false, note: "Données personnelles possibles" }
     expect(directGroups([cache, prefs, mixed], [], "Aster Reader", [cache.id])).toEqual({
@@ -682,7 +699,7 @@ describe("one confirmed uninstall", () => {
     path: "HKCU\\Software\\Logitech\\LogiOptionsPlus",
   })
 
-  it("only groups eligible exact results and verified copies, never the Windows action", () => {
+  it("requires explicit choices for exact names, keys, verified copies and Windows actions", () => {
     const locked = [
       { ...key, id: "shared", movable: false },
       { ...local, id: "partial", partial: true },
@@ -704,8 +721,8 @@ describe("one confirmed uninstall", () => {
     ]
     const items = [...locked, machine, key, local, copy]
     expect(directGroups(items, [], name, [local.id])).toEqual({
-      regular: [key, local, copy],
-      individual: [machine],
+      regular: [],
+      individual: [machine, key, local, copy],
       locked,
     })
   })
@@ -713,8 +730,8 @@ describe("one confirmed uninstall", () => {
   it("keeps exact profile matches out of the group without a verified Local root", () => {
     const roaming = row("user", { path: "D:\\Roaming\\" + name })
     expect(directGroups([roaming, local], [], name, [local.id])).toEqual({
-      regular: [local],
-      individual: [roaming],
+      regular: [],
+      individual: [roaming, local],
       locked: [],
     })
     expect(directGroups([local], [], name).regular).toEqual([])
@@ -729,5 +746,38 @@ describe("one confirmed uninstall", () => {
       individual: [],
       locked: items,
     })
+  })
+})
+
+describe("scan and recovery boundaries", () => {
+  it("uses the same cache evidence in both views, including shift ranges", () => {
+    const cache = row("Atlas", { note: "Cache de l’application", safety: bulk, digest: "profile-v1:" + "3".repeat(64) })
+    const generic = row("roaming", { name: "Atlas", path: "C:\\Roaming\\Atlas" })
+    const unverified = { ...cache, id: "incomplete", safety: undefined }
+    const rows = [cache, generic, unverified]
+    const direct = directGroups(rows, [], "Atlas", rows.map(f => f.id))
+    const selection = findingSelection(availableItems(rows, [], false), rows, [])
+    expect(direct.regular).toEqual([cache])
+    expect(selection.regular).toEqual(direct.regular)
+    expect(selection.toggleRow(generic.id,cache.id)).toEqual([])
+    expect(selection.toggleRow(generic.id)).toEqual([generic.id])
+    expect(canRecycle([generic])).toBe(false)
+  })
+  it("requires the product schema even when the path looks generic", () => {
+    for (const [vendor,name] of [["KDE e.V.", "KDiff3"], ["WinDirStat", "WinDirStat"]]) {
+      const key = row(name, { category:"Registre", path:"HKCU\\Software\\"+vendor+"\\"+name })
+      expect(availableItems([key],[],false)).toEqual([])
+      const verified = {...key, digest:"hkcu-tree-v1:"+"e".repeat(64)}
+      expect(availableItems([verified],[],false)).toEqual([verified])
+    }
+  })
+  it("keeps orphans visible but inert and separates unverified restores", () => {
+    const orphan = row("orphan",{category:"Récupération",movable:false,partial:true})
+    const old = row("legacy",{unverified:true})
+    const rows = [orphan,old,registry]
+    const available = availableItems(rows,[],true)
+    expect(available).toEqual([old,registry])
+    expect(findingSelection(available,rows,[],true).toggleVisible()).toEqual([registry.id])
+    expect(findingSelection(available,rows,[registry.id,old.id],true).canAct).toBe(false)
   })
 })

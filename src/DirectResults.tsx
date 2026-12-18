@@ -98,7 +98,7 @@ export function DirectResults({
           ? term(item.note)
           : item.systemBin
             ? t("Autorisation Windows possible", "Windows may ask for permission")
-            : kind === "individual"
+            : kind === "individual" && ["Dossier", "Registre", "Réglages"].includes(item.category)
               ? t("Peut contenir des réglages personnels", "May contain personal settings")
               : ""
     const content = (
@@ -178,7 +178,7 @@ export function DirectResults({
               <span className="check" aria-hidden="true">
                 {all ? <Check /> : checked ? <Minus /> : null}
               </span>
-              {t("Tout sélectionner", "Select all")}
+              {t("Sélectionner les caches", "Select caches")}
               <span aria-hidden="true">({number(regular.length)})</span>
             </button>
           )}

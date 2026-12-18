@@ -32,6 +32,13 @@ export function lockedReason(
   { preview, nameOnly, ignored }: { preview?: boolean; nameOnly?: boolean; ignored: string[] },
   { t, term }: { t: Translator; term: (text: string) => string },
 ) {
+  if (
+    (item.note === "Désinstalleur partagé avec un autre programme Blizzard" ||
+      item.note === "Service de mise à jour de Battle.net") &&
+    !item.partial &&
+    !overlapsExclusion(item.path, ignored)
+  )
+    return term(item.note)
   if (preview) return t("Désinstallation non confirmée", "Removal not confirmed")
   if (isSystem(item))
     return t(
@@ -45,6 +52,8 @@ export function lockedReason(
       "Plume could not check this entire item.",
     )
   const caption = findingCaption(item)
+  if (caption === "Contenu impossible à vérifier")
+    return t("Plume n’a pas pu vérifier le contenu.", "Plume could not verify the contents.")
   if (caption === "Référence retirée")
     return t("Plume n’a plus les éléments nécessaires pour vérifier ce cache.", "Plume no longer has the information needed to verify this cache.")
   if (caption === "Réglage retiré")

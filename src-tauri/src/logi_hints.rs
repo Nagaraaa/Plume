@@ -118,7 +118,7 @@ mod tests {
 
     #[test]
     fn exact_setup_cache_is_discovered_without_descending() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let dir = crate::isolated::fixture_dir()
             .join("target")
             .join("qa")
             .join(crate::stamp());

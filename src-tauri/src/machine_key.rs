@@ -729,6 +729,11 @@ fn access(item: &Item, restore: bool) -> Res<bool> {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn eligible_snapshot_for_test(key: &RegKey, view: u32) -> bool {
+    snapshot::machine(key, view).is_some()
+}
+
 fn checked(item: &Item, restore: bool, write: bool) -> Res<(RegKey, RegKey)> {
     let leaf = Leaf::from_item(item).ok_or(CHANGED)?;
     let from = if restore {
@@ -744,10 +749,8 @@ fn checked(item: &Item, restore: bool, write: bool) -> Res<(RegKey, RegKey)> {
     if item.digest != state.digest || (!restore && item.modified != state.modified) {
         return Err(CHANGED.into());
     }
-    let (dir, layout) = leaf.fields(&state).ok_or(CHANGED)?;
-    if ((!restore || layout == Layout::Direct) && !gone(&dir))
-        || exclusive(&leaf, &dir, None).is_none()
-    {
+    let (dir, _) = leaf.fields(&state).ok_or(CHANGED)?;
+    if !gone(&dir) || exclusive(&leaf, &dir, None).is_none() {
         return Err(CHANGED.into());
     }
     if restore && !leaf.missing(&base, &item.name) {

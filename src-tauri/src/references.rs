@@ -197,6 +197,7 @@ fn report(out: &mut Vec<Item>, path: String, kind: &str, count: usize) {
         digest: String::new(),
         reviewed: false,
         system_bin: false,
+        safety: None,
         date: String::new(),
         note: format!("{kind} · {count} référence{suffix} · lecture seule"),
     });

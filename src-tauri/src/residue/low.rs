@@ -442,6 +442,7 @@ pub(super) fn capture(app: &App, uninstaller: &Path) -> Option<Record> {
         duplicate(app, &path)?
     };
     Some(Record {
+        object: crate::fingerprint::object_id(&path)?,
         kind,
         path,
         hash,

@@ -1,6 +1,9 @@
 import { it, expect } from "vitest"
 import {
   AppInfo,
+  battleNetGames,
+  uninstallOrder,
+  vendorGuide,
   refine,
   formatSize,
   displayDate,
@@ -58,6 +61,43 @@ const vendorApp = (name: string, publisher: string) => ({
   kind: "MSI" as const,
 })
 const creativeCloud = vendorApp("Adobe Creative Cloud", "Adobe Inc.")
+const ea = vendorApp("EA app", "Electronic Arts")
+const connect = vendorApp("Ubisoft Connect", "Ubisoft")
+const photoshop = vendorApp("Adobe Photoshop 2025", "Adobe Inc.")
+
+it("réserve les conseils aux versions de bureau et aux éditeurs attendus", () => {
+  for (const [app, id] of [
+    [ea, "ea-app"],
+    [vendorApp(" EA   app ", "Electronic Arts, Inc."), "ea-app"],
+    [connect, "ubisoft-connect"],
+    [vendorApp("Ubisoft Connect PC", "Ubisoft Entertainment"), "ubisoft-connect"],
+    [photoshop, "adobe-apps"],
+    [vendorApp("Adobe Premiere Pro 2024", "Adobe Inc."), "adobe-apps"],
+    [vg, "riot-vanguard"],
+  ] as const) {
+    expect(vendorGuide(app)).toBe(id)
+    expect(uninstallNotes([app, app], [app]).map((n) => n.id)).toEqual([id])
+    for (const changed of [
+      { ...app, kind: "Store" as const },
+      { ...app, name: app.name + " Helper" },
+      { ...app, publisher: "Autre" },
+    ]) expect(vendorGuide(changed)).toBeUndefined()
+  }
+  for (const name of ["Adobe Acrobat Reader", "Adobe Photoshop Elements 2025", "Adobe Photoshop 2025 Plugin", "Adobe Illustrator CS6"]) {
+    expect(vendorGuide(vendorApp(name, "Adobe Inc."))).toBeUndefined()
+  }
+  expect(vendorGuide(vendorApp("EA SPORTS FC", "Electronic Arts"))).toBeUndefined()
+  expect(vendorGuide(vendorApp("Ubisoft Game Launcher", "Ubisoft"))).toBeUndefined()
+})
+
+it("place Creative Cloud et Vanguard après les dépendances choisies sans élargir le lot", () => {
+  const selected = [creativeCloud, vg, connect, photoshop, league, ea] as AppInfo[]
+  expect(uninstallOrder(selected)).toEqual([connect, photoshop, league, ea, creativeCloud, vg])
+  expect(uninstallOrder([selected[0], selected[1]])).toEqual([creativeCloud, vg])
+  expect(uninstallNotes(selected, selected).map((n) => n.id)).toEqual([
+    "riot-vanguard", "adobe-creative-cloud", "ea-app", "ubisoft-connect",
+  ])
+})
 const mcafee = vendorApp("McAfee® Total Protection", "McAfee, LLC")
 const norton = vendorApp("Norton 360 Deluxe", "Gen Digital Inc.")
 const autocad = vendorApp("Autodesk AutoCAD 2025 - Français (French)", "Autodesk, Inc.")
@@ -145,6 +185,22 @@ const apps = [
   { name: "Éditeur 2", publisher: "Alpha", kind: "MSI", version: "3", bytes: 9 },
   { name: "Beta", publisher: "Nord", kind: "EXE", version: "10", bytes: 0 },
 ] as AppInfo[]
+it("réserve les guides Blizzard aux jeux identifiés sans ajouter de cible", () => {
+  const launcher: AppInfo = { ...apps[2], id: "l", blizzard: "launcher" }
+  const retail: AppInfo = { ...apps[2], id: "r", blizzard: "wow" }
+  const classic: AppInfo = { ...apps[2], id: "c", blizzard: "classicEra" }
+  const other = { ...apps[2], id: "o", name: "World of Warcraft" }
+  const all = [launcher, retail, other, classic]
+  expect(battleNetGames([launcher], all)).toEqual([retail, classic])
+  expect(battleNetGames([other], all)).toEqual([])
+  expect(battleNetGames([retail], all)).toEqual([retail])
+  expect(battleNetGames([launcher], [...all, { ...retail, id: "r2" }])).toEqual([classic])
+  expect(battleNetGames([launcher], [launcher, { ...classic, protected: true }])).toEqual([])
+  expect(uninstallOrder([launcher])).toEqual([launcher])
+  expect(uninstallOrder([launcher, other])).toEqual([launcher, other])
+  expect(uninstallOrder(all)).toEqual([retail, other, classic, launcher])
+  expect(all[0]).toBe(launcher)
+})
 it("ne reporte pas la sélection sur une autre installation après actualisation", () => {
   const before = { ...apps[2], id: "desktop:1", protected: false }
   expect(sameInstallation(before, { ...before, bytes: 42, comments: "Note" })).toBe(true)

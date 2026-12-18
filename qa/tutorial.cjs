@@ -3,10 +3,12 @@ const { version } = require("../package.json")
 
 const tour = (p, en = false) =>
   p.getByRole("dialog", { name: en ? "Tutorial" : "Tutoriel", exact: true })
-const commands = (p) => p.evaluate(() => window.calls.map(({ cmd }) => cmd))
+// Viewport changes can cause additional, asynchronous icon batches.
+const commands = (p) =>
+  p.evaluate(() => window.calls.map(({ cmd }) => cmd).filter((cmd) => cmd !== "app_icons"))
 const ready = (p) =>
   p.waitForFunction(
-    () => !!document.querySelector(".entry") && window.calls.some((c) => c.cmd === "icons"),
+    () => !!document.querySelector(".entry .logo img"),
   )
 
 // Keep the original application journey on its default, French profile.

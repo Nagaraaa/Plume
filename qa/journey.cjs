@@ -166,7 +166,7 @@ function mock({ scenario, delays, name, locked, before }) {
           return { active: null, report: null }
         case "history":
           return []
-        case "icons":
+        case "app_icons":
           return {}
         case "recent_removals":
           return gone ? [{ app, receipt }] : []

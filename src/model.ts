@@ -7,6 +7,7 @@ export type AppInfo = {
   version: string
   location: string
   shared?: string
+  blizzard?: "launcher" | "wow" | "classicEra"
   family: string
   protected: boolean
   missing?: boolean
@@ -19,6 +20,37 @@ export type AppInfo = {
   key: string
   uninstall: string
   icon: string
+}
+
+export function isWow(app: AppInfo) {
+  return app.blizzard === "wow" || app.blizzard === "classicEra"
+}
+
+// Only offer shortcuts to individual game registrations. An ambiguous entry
+// must not silently become the target of an action on another product.
+export function battleNetGames(queue: AppInfo[], catalog: AppInfo[]) {
+  const launcher = queue.some((a) => a.blizzard === "launcher")
+  return (launcher ? catalog : queue).filter(
+    (a) =>
+      isWow(a) &&
+      (!a.protected || a.missing) &&
+      catalog.filter((other) => other.blizzard === a.blizzard).length === 1,
+  )
+}
+
+export function uninstallOrder(items: AppInfo[]) {
+  if (items.length < 2) return items
+  const games = items.some(isWow)
+  const suite = items.some(isCreativeApp)
+  const riot = items.some(isRiotGame)
+  // Only delay a shared component when one of its dependents is also selected.
+  // No dependent is ever added to the user's selection.
+  const last = (a: AppInfo) => Number(
+    (games && a.blizzard === "launcher") ||
+    (suite && isCreativeCloud(a)) ||
+    (riot && riotProduct(a) === "Vanguard"),
+  )
+  return [...items].sort((a, b) => last(a) - last(b))
 }
 
 // An inventory ID can be reused by an upgrade or a different installation.
@@ -69,7 +101,7 @@ function productText(value: string) {
   return value.trim().replace(/\s+/g, " ").toLowerCase()
 }
 
-function riotProduct(app: UninstallTarget) {
+export function riotProduct(app: UninstallTarget) {
   if (app.kind === "Store") return
   const name = productText(app.name)
   const publisher = productText(app.publisher)
@@ -79,6 +111,40 @@ function riotProduct(app: UninstallTarget) {
   if (name === "riot vanguard" || name === "vanguard") return "Vanguard"
   if (name === "valorant") return "VALORANT"
   if (name === "league of legends") return "League of Legends"
+}
+
+export function isRiotGame(app: UninstallTarget) {
+  const product = riotProduct(app)
+  return product === "VALORANT" || product === "League of Legends"
+}
+
+function adobeDesktop(a: UninstallTarget) {
+  return a.kind !== "Store" &&
+    /^adobe(?:,? inc\.?| systems(?: incorporated)?)?$/.test(productText(a.publisher))
+}
+
+function isCreativeCloud(a: UninstallTarget) {
+  return adobeDesktop(a) &&
+    /^(?:adobe )?creative cloud(?: desktop(?: app)?)?$/.test(productText(a.name))
+}
+
+export function isCreativeApp(a: UninstallTarget) {
+  return adobeDesktop(a) &&
+    /^adobe (?:photoshop|illustrator|premiere pro|after effects|indesign|lightroom classic|audition|media encoder)(?: cc)?(?: 20(?:1[4-9]|2\d))?$/.test(productText(a.name))
+}
+
+// Hints only. Neither display names nor publisher labels authorize a file
+// operation or a launch. Windows registers the games and the client separately.
+export function vendorGuide(a: UninstallTarget) {
+  if (a.kind === "Store") return
+  if (riotProduct(a) === "Vanguard") return "riot-vanguard"
+  if (isCreativeCloud(a)) return "adobe-creative-cloud"
+  if (isCreativeApp(a)) return "adobe-apps"
+  const name = productText(a.name)
+  const publisher = productText(a.publisher)
+  if (name === "ea app" && /^electronic arts(?:,? inc\.?)?$/.test(publisher)) return "ea-app"
+  if (/^ubisoft connect(?: pc)?$/.test(name) && /^ubisoft(?: entertainment)?$/.test(publisher))
+    return "ubisoft-connect"
 }
 
 export function vanguardNote(queue: UninstallTarget[], catalog: UninstallTarget[]) {
@@ -106,13 +172,6 @@ export function vanguardNote(queue: UninstallTarget[], catalog: UninstallTarget[
 // Exact desktop product and publisher pairs. A vendor alone says nothing about
 // the removal procedure for unrelated tools, browser extensions or plug-ins.
 const removalGuides = [
-  {
-    id: "adobe-creative-cloud",
-    label: "Guide Adobe",
-    publisher: /^adobe(?:,? inc\.?| systems(?: incorporated)?)?$/,
-    product: /^(?:adobe )?creative cloud(?: desktop(?: app)?)?$/,
-    text: "Vérifiez la synchronisation des fichiers. Désinstallez les applications de la suite avant Creative Cloud.",
-  },
   {
     id: "mcafee-uninstall",
     label: "Guide McAfee",
@@ -143,6 +202,31 @@ export function uninstallNotes(queue: UninstallTarget[], catalog: UninstallTarge
   const notes: { id: string; label: string; text: string }[] = []
   const riot = vanguardNote(queue, catalog)
   if (riot) notes.push({ id: "riot-vanguard", label: "Guide Riot", text: riot })
+  const guides = new Set(queue.map(vendorGuide))
+  if (guides.has("adobe-creative-cloud"))
+    notes.push({
+      id: "adobe-creative-cloud",
+      label: "Guide Adobe",
+      text: "Vérifiez la synchronisation des fichiers. Désinstallez les applications de la suite avant Creative Cloud.",
+    })
+  else if (guides.has("adobe-apps"))
+    notes.push({
+      id: "adobe-apps",
+      label: "Guide Adobe",
+      text: "Pour garder vos préférences, choisissez « Conserver » dans le désinstalleur Adobe.",
+    })
+  if (guides.has("ea-app"))
+    notes.push({
+      id: "ea-app",
+      label: "Guide EA",
+      text: "Les jeux qui dépendent d’EA app ne se lanceront plus sans elle.",
+    })
+  if (guides.has("ubisoft-connect"))
+    notes.push({
+      id: "ubisoft-connect",
+      label: "Guide Ubisoft",
+      text: "Fermez Ubisoft Connect. Dans le désinstalleur, choisissez si vous gardez vos jeux et vos sauvegardes locales.",
+    })
   const desktop = queue
     .filter((a) => a.kind !== "Store")
     .map((a) => ({ name: productText(a.name), publisher: productText(a.publisher) }))
@@ -157,6 +241,8 @@ export type Finding = {
   reviewed?: boolean
   systemBin?: boolean
   restoreOnly?: boolean
+  unverified?: boolean
+  safety?: { bulk: boolean; hash: string }
   digest?: string
   id: string
   name: string

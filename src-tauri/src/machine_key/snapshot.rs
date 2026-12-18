@@ -153,13 +153,29 @@ fn identity(snapshot: &mut Snapshot, name: &[u16], kind: u32, bytes: &[u8]) -> O
         });
     }
     let lower = name.to_lowercase();
-    snapshot.reserved |= ["shared", "common", "partagé", "partage", "commun"]
-        .iter()
-        .any(|s| lower.trim_start().starts_with(s))
-        || matches!(
-            lower.as_str(),
-            "datadir" | "installdir" | "uninstallstring" | "displayname" | "cachedir" | "appname"
-        );
+    // A data declaration is allowed at a product leaf. A possible shared
+    // value is a veto everywhere, including leaves with no child keys.
+    if [
+        "shared",
+        "common",
+        "partagé",
+        "partage",
+        "commun",
+        "password",
+        "secret",
+        "token",
+        "credential",
+        "motdepasse",
+    ]
+    .iter()
+    .any(|s| lower.contains(s))
+    {
+        return None;
+    }
+    snapshot.reserved |= matches!(
+        lower.as_str(),
+        "datadir" | "installdir" | "uninstallstring" | "displayname" | "cachedir" | "appname"
+    );
     // Optional evidence only. A different type, spelling or truncated value
     // cannot authorize a directory and does not change legacy key eligibility.
     if name == "DataDir" {
@@ -411,6 +427,22 @@ pub(super) fn machine(key: &RegKey, view: u32) -> Option<Snapshot> {
 mod tests {
     use super::*;
     use windows_sys::Win32::System::Registry::REG_EXPAND_SZ;
+
+    #[test]
+    fn shared_or_sensitive_values_never_identify_a_private_leaf() {
+        for name in [
+            "SharedLicense",
+            " CommonData",
+            "Password",
+            "Token",
+            "Secret",
+            "Partagé",
+        ] {
+            let mut snapshot = Snapshot::default();
+            let units = name.encode_utf16().collect::<Vec<_>>();
+            assert!(identity(&mut snapshot, &units, REG_SZ, &[0, 0]).is_none());
+        }
+    }
 
     #[test]
     fn installer_language_is_a_single_exact_string() {

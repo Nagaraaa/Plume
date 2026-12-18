@@ -3,14 +3,14 @@ const assert = require("node:assert/strict")
 module.exports = async function unconfirmedPreview({ p, btn, check, snap }) {
   const calls = (cmd) =>
     p.evaluate((cmd) => window.calls.filter((c) => c.cmd === cmd).map((c) => c.opt), cmd)
-  const reset = async (after = "prompt") => {
+  const reset = async (after = "prompt", language = "fr") => {
     await p.evaluate(
-      (after) =>
-        localStorage.setItem("prefs", JSON.stringify({ language: "fr", theme: "dark", after })),
-      after,
+      ([after, language]) =>
+        localStorage.setItem("prefs", JSON.stringify({ language, theme: "dark", after })),
+      [after, language],
     )
     await p.reload()
-    await btn("Détails de Boreal Notes").waitFor()
+    await btn(language === "fr" ? "Détails de Boreal Notes" : "Details for Boreal Notes").waitFor()
     assert.equal(await p.evaluate(() => "after" in JSON.parse(localStorage.getItem("prefs"))), false)
   }
   const start = async (scenario, after) => {
@@ -225,4 +225,113 @@ module.exports = async function unconfirmedPreview({ p, btn, check, snap }) {
   assert.equal(await btn("Remove selected").count(), 0)
   assert.deepEqual((await calls("scan")).map((s) => [s.mode, s.preview]), [["deep", true]])
   assert.deepEqual(await calls("change_files"), [])
+
+  // Only an unchanged registration in a fresh inventory can offer a preview after failure.
+  const fail = async (scenario, language = "fr") => {
+    await reset("prompt", language)
+    await p.evaluate((scenario) => {
+      const app = window.apps[1]
+      Object.assign(app, {
+        id: "HKLM32:Battle.net",
+        key: String.raw`HKLM\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Battle.net`,
+        name: "Battle.net",
+        blizzard: "launcher",
+        publisher: "Blizzard Entertainment",
+        location: String.raw`C:\Program Files (x86)\Battle.net`,
+        uninstall: String.raw`"C:\ProgramData\Battle.net\Agent\Blizzard Uninstaller.exe" --lang=frFR --uid=battle.net --displayname="Battle.net"`,
+      })
+      const invoke = window.__TAURI_INTERNALS__.invoke
+      window.__TAURI_INTERNALS__.invoke = async (cmd, opt) => {
+        if (cmd === "scan" && opt.preview && opt.id === app.id) {
+          window.calls.push({ cmd, opt })
+          const hit = (id, name, suffix, note) => ({
+            id, name, category: "Emplacement", path: "C:\\ProgramData\\" + suffix, note,
+            bytes: 1048576, movable: false, partial: false, date: "", modified: 0,
+          })
+          return {
+            hits: [
+              hit("agent", "Battle.net", "Battle.net", "Désinstalleur partagé avec un autre programme Blizzard"),
+              hit("helper", "battlenet_helpersvc", "Battle.net_components\\battlenet_helpersvc", "Service de mise à jour de Battle.net"),
+            ],
+            incomplete: [],
+          }
+        }
+        if (cmd !== "uninstall") return invoke(cmd, opt)
+        window.calls.push({ cmd, opt })
+        if (scenario === "generic") throw "Accès refusé."
+        if (scenario === "missing") {
+          Object.assign(app, { protected: true, missing: true })
+          throw "Désinstalleur introuvable. Essayez la recherche de résidus."
+        }
+        if (scenario === "delayed") window.holdRefresh = true
+        if (scenario === "unavailable") window.failInventory = true
+        if (scenario === "gone") window.apps.splice(1, 1)
+        if (scenario === "changed") {
+          app.uninstall = app.uninstall.replace("uid=battle.net", "uid=wow")
+          delete app.blizzard
+        }
+        throw "Le désinstalleur a renvoyé le code 1."
+      }
+    }, scenario)
+    await p.keyboard.press("F5")
+    if (scenario === "batch") {
+      for (const name of ["Atlas Studio", "Battle.net"])
+        await p.getByRole("checkbox", { name: "Sélectionner " + name, exact: true }).click()
+      await btn("Désinstaller").click()
+      await btn("Continuer").click()
+    } else {
+      await btn(language === "fr" ? "Détails de Battle.net" : "Details for Battle.net").click()
+      await btn(language === "fr" ? "Désinstaller" : "Uninstall").click()
+    }
+  }
+  await fail("delayed")
+  await p.waitForFunction(() => !!window.releaseRefresh)
+  assert.equal(await waiting.count(), 0)
+  await p.evaluate(() => window.releaseRefresh())
+  await waiting.waitFor()
+  assert.equal(await waiting.getByRole("alert").innerText(), "Échec de la désinstallation (code 1).")
+  await waiting.getByText(/Aucun élément ne pourra être supprimé/).waitFor()
+  await btn("Obtenir Battle.net").waitFor()
+  assert.deepEqual(await calls("tool"), [])
+  assert.equal(await recheck.count(), 0)
+  assert.deepEqual(await calls("scan"), [])
+  await check()
+  await snap("battle-net-echec")
+  await choose(waiting, "Avancé")
+  await preview.waitFor()
+  await p.getByText("Désinstalleur partagé avec un autre programme Blizzard", { exact: true }).waitFor()
+  await p.getByText("Service de mise à jour de Battle.net", { exact: true }).waitFor()
+  await check()
+  await snap("battle-net-apercu")
+  const [failed] = await calls("scan")
+  assert(failed.id === "HKLM32:Battle.net" && failed.mode === "deep" && failed.preview)
+  assert(!failed.receipt && !failed.query && !failed.target)
+  assert.equal(await p.getByRole("checkbox").count(), 0)
+  await btn("Retour").click()
+  await waiting.getByRole("alert").filter({ hasText: /code 1/ }).waitFor()
+  assert.deepEqual(await calls("recheck_uninstall"), [])
+  assert.deepEqual(await calls("change_files"), [])
+
+  await fail("missing", "en")
+  await en.getByRole("alert").filter({ hasText: "Uninstaller not found." }).waitFor()
+  await en.getByText(/Removal is unavailable/).waitFor()
+  await btn("Get Battle.net").click()
+  assert.deepEqual(await calls("tool"), [{ id: "battle-net-en" }])
+  assert.equal(await btn("Check again").count(), 0)
+  await choose(en, "Normal", "Scan")
+  await p.getByRole("status").filter({ hasText: "Still listed · removal unavailable" }).waitFor()
+  const [missing] = await calls("scan")
+  await p.getByText("Battle.net update service", { exact: true }).waitFor()
+  assert(missing.id === "HKLM32:Battle.net" && missing.preview && !missing.receipt)
+  assert.deepEqual(await calls("recheck_uninstall"), [])
+  assert.deepEqual(await calls("change_files"), [])
+
+  for (const scenario of ["unavailable", "gone", "changed", "generic", "batch"]) {
+    await fail(scenario)
+    await p.getByRole("dialog", { name: "Résultat" }).waitFor()
+    assert.equal(await waiting.count(), 0)
+    assert.deepEqual(await calls("scan"), [])
+    assert.deepEqual(await calls("recheck_uninstall"), [])
+    assert.deepEqual(await calls("change_files"), [])
+  }
 }

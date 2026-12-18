@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.14.0",
+    "fr": [
+      "Sélectionnez les caches vérifiés en un clic et les réglages un par un.",
+      "Le nettoyage s’arrête si l’application réapparaît ou si un élément a changé.",
+      "Récupération signale les sauvegardes incomplètes ou non vérifiables."
+    ],
+    "en": [
+      "Select verified caches in one click and choose settings individually.",
+      "Cleanup stops if the app returns or an item changes.",
+      "Recovery flags incomplete or unverifiable backups."
+    ]
+  },
+  {
     "version": "0.13.0",
     "fr": [
       "Plume reconnaît davantage de profils, dont ceux de KeePass, VLC et Notepad++.",

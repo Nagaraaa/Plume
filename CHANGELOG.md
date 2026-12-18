@@ -1,4 +1,12 @@
-# Versions publiées
+# Versions
+
+## 0.14.0 · 18 décembre 2026
+
+- Sélection groupée limitée aux caches vérifiés après désinstallation.
+- Vérification du propriétaire avant chaque retrait et arrêt du lot au premier échec.
+- Contrôle des fichiers et des clés utilisateur au retour, signalement des sauvegardes incomplètes.
+- Protection des préférences personnalisées et des valeurs partagées du registre machine.
+- Affichage des icônes des applications et conseils de désinstallation pour Battle.net, EA app, Ubisoft Connect, Adobe et Riot.
 
 ## 0.13.0 · 16 décembre 2026
 

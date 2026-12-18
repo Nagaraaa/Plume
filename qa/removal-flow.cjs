@@ -114,7 +114,7 @@ function simulate({ fixture, windows, scenario, english, detailed, single }) {
           return { active: null, report: null }
         case "history":
           return []
-        case "icons":
+        case "app_icons":
           return {}
         case "inspect_install":
           return { bytes: app.bytes, partial: false }
@@ -487,7 +487,7 @@ async function replay(browser, scenario) {
       await button("Détails de Aster Reader Beta").waitFor()
     } else if (!detailed && !english && !single) {
       assert.deepEqual(await selected(), [false, false])
-      const all = direct.getByRole("checkbox", { name: /^Tout sélectionner/ })
+      if (!before) assert.equal(await direct.locator(".selectVisible").count(), 0)
       const remove = direct.getByRole("button", { name: /^Supprimer la sélection/ })
       await shot("05-results")
       await direct.getByRole("heading", { name: /Fichiers et dossiers/ }).waitFor()
@@ -513,7 +513,7 @@ async function replay(browser, scenario) {
         scenario === "denied" ? 3 : 2,
       )
       if (scenario === "denied") {
-        await press(all, "Tout sélectionner")
+        for (const f of eligible) await press(check(f), f.category)
         assert.deepEqual(await selected(), [true, true])
         assert.equal(await check(windows).isChecked(), false)
         const row = rows.filter({ hasText: windows.path })
@@ -529,9 +529,8 @@ async function replay(browser, scenario) {
         await press(button("Terminer"), "Terminer")
         await button("Détails de Aster Reader Beta").waitFor()
       } else {
-        if (scenario === "cancel") {
-          for (const f of eligible) await press(check(f), f.category)
-        } else await press(all, "Tout sélectionner")
+        if (before) await press(direct.getByRole("checkbox", { name: /^Tout sélectionner/ }), "Tout sélectionner")
+        else for (const f of eligible) await press(check(f), f.category)
         assert.deepEqual(await selected(), [true, true])
         assert.equal(await rows.getByRole("checkbox", { checked: true }).count(), 2)
         await shot("07-selected")

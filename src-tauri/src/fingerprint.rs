@@ -141,6 +141,9 @@ struct Guard {
 }
 impl Guard {
     fn open(path: &Path) -> Res<Self> {
+        Self::open_mode(path, false)
+    }
+    fn open_mode(path: &Path, rename: bool) -> Res<Self> {
         let meta = fs::symlink_metadata(path).map_err(|_| UNREADABLE)?;
         if meta.file_attributes() & FORBIDDEN != 0 {
             return Err(UNSAFE.into());
@@ -159,6 +162,11 @@ impl Guard {
         } else {
             flags
         });
+        if rename {
+            options
+                .access_mode(FILE_GENERIC_READ | DELETE)
+                .share_mode(FILE_SHARE_READ);
+        }
         let file = options.open(path).map_err(|_| UNREADABLE)?;
         let before = State::read(&file)?;
         if before.directory() != meta.is_dir()
@@ -227,9 +235,17 @@ pub fn program(root: &Path) -> Res<String> {
 pub(crate) fn checked_tree(
     root: &Path,
     budget: u64,
-    mut include: impl FnMut(&Path, bool) -> Option<bool>,
+    include: impl FnMut(&Path, bool) -> Option<bool>,
 ) -> Res<String> {
     let (_ancestors, base) = pin_path(root, true)?;
+    walk(root, base, budget, include)
+}
+fn walk(
+    root: &Path,
+    base: Guard,
+    budget: u64,
+    mut include: impl FnMut(&Path, bool) -> Option<bool>,
+) -> Res<String> {
     let volume = base.before.volume;
     let mut entries = vec![(String::new(), base)];
     let mut remaining = budget.min(MAX_BYTES);
@@ -326,6 +342,145 @@ pub(crate) fn checked_tree(
         write!(&mut digest, "{byte:02x}").expect("write string");
     }
     Ok(digest)
+}
+
+fn identity(file: &File) -> Res<[u32; 3]> {
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // The borrowed handle and output buffer live for the duration of this call.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0
+        || (info.nFileIndexHigh == 0 && info.nFileIndexLow == 0)
+    {
+        return Err(UNREADABLE.into());
+    }
+    Ok([
+        info.dwVolumeSerialNumber,
+        info.nFileIndexHigh,
+        info.nFileIndexLow,
+    ])
+}
+
+pub(crate) fn object_id(path: &Path) -> Option<[u32; 3]> {
+    let file = Guard::open(path).ok()?;
+    identity(&file.file).ok()
+}
+
+// The receipt binds the original path, the filesystem object, and the complete
+// contents. Never hash an unnamed stream while silently ignoring extra streams.
+fn seal_open(origin: &Path, path: &Path, file: &File) -> Res<String> {
+    use std::io::Seek;
+    let before = State::read(file)?;
+    let mut hash = Sha256::new();
+    hash.update(b"Plume/receipt/1\0");
+    hash.update(origin.to_str().ok_or(UNSAFE)?.as_bytes());
+    hash.update([0, u8::from(before.directory())]);
+    for part in identity(file)? {
+        hash.update(part.to_le_bytes());
+    }
+    if before.directory() {
+        if !crate::empty_install::no_streams(path) {
+            return Err(UNSAFE.into());
+        }
+        let base = Guard {
+            file: file.try_clone().map_err(|_| UNREADABLE)?,
+            before,
+        };
+        hash.update(walk(path, base, MAX_BYTES, |relative, dir| {
+            let p = path.join(relative);
+            (if dir {
+                crate::empty_install::no_streams(&p)
+            } else {
+                unnamed_only(&p)
+            })
+            .then_some(true)
+        })?);
+    } else {
+        if before.size > MAX_BYTES || !unnamed_only(path) {
+            return Err(UNSAFE.into());
+        }
+        let mut reader = file;
+        reader.rewind().map_err(|_| UNREADABLE)?;
+        let mut stream = reader.take(before.size + 1);
+        let mut buf = [0u8; 65536];
+        let mut total = 0;
+        loop {
+            let n = stream.read(&mut buf).map_err(|_| UNREADABLE)?;
+            if n == 0 {
+                break;
+            }
+            hash.update(&buf[..n]);
+            total += n as u64;
+        }
+        if total != before.size || State::read(file)? != before {
+            return Err(CHANGED.into());
+        }
+    }
+    Ok(crate::residue::hex(&hash.finalize()))
+}
+
+pub(crate) fn seal(origin: &Path, path: &Path) -> Res<String> {
+    if !valid_path(origin) || !valid_path(path) {
+        return Err(UNSAFE.into());
+    }
+    let (_parents, guard) = pin_path(path, path.is_dir())?;
+    let hash = seal_open(origin, path, &guard.file)?;
+    guard.verify()?;
+    Ok(hash)
+}
+
+pub(crate) fn move_checked(
+    origin: &Path,
+    from: &Path,
+    to: &Path,
+    expected: &str,
+    final_check: impl FnOnce() -> Res<()>,
+) -> Res<()> {
+    if !valid_path(from)
+        || !valid_path(to)
+        || !valid_path(origin)
+        || from.components().next() != to.components().next()
+    {
+        return Err(UNSAFE.into());
+    }
+    let mut parents = Vec::new();
+    for root in [from, to] {
+        for p in root
+            .ancestors()
+            .skip(1)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+        {
+            let guard = Guard::open(p)?;
+            if !guard.before.directory() {
+                return Err(UNSAFE.into());
+            }
+            parents.push(guard);
+        }
+    }
+    let object = Guard::open_mode(from, true)?;
+    if parents
+        .iter()
+        .any(|g| g.before.volume != object.before.volume)
+        || seal_open(origin, from, &object.file)? != expected
+    {
+        return Err(CHANGED.into());
+    }
+    final_check()?;
+    #[cfg(test)]
+    crate::safety::checkpoint("rename");
+    object.verify()?;
+    crate::shortcuts::rename_handle(&object.file, to)?;
+    // A directory can acquire new children. Check the same open object at
+    // its destination. On failure roll back only via the non-replacing rename.
+    #[cfg(test)]
+    crate::safety::checkpoint("moved");
+    if !seal_open(origin, to, &object.file).is_ok_and(|hash| hash == expected) {
+        if crate::shortcuts::rename_handle(&object.file, from).is_err() {
+            return Err("Contenu modifié. Les deux emplacements ont été conservés.".into());
+        }
+        return Err(CHANGED.into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

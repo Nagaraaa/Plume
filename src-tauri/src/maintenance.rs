@@ -95,6 +95,7 @@ pub async fn export_application(id: String) -> Res<String> {
         digest: String::new(),
         reviewed: false,
         system_bin: false,
+        safety: None,
     })
 }
 

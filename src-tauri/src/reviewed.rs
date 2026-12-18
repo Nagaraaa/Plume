@@ -639,7 +639,7 @@ mod tests {
     }
 
     fn fixture() -> PathBuf {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        let path = crate::isolated::fixture_dir()
             .join("target")
             .join("qa")
             .join(crate::stamp());

@@ -1,6 +1,6 @@
 # Plume pour Windows
 
-Télécharge [Plume 0.13.0](https://github.com/Nagaraaa/Plume/releases/tag/v0.13.0). Lance `Plume.exe` directement ou extrais le ZIP portable. Utilise un seul exemplaire à la fois, avec ton compte habituel. Dans **Réglages → Langue**, choisis le français ou l’anglais.
+Télécharge [Plume 0.14.0](https://github.com/Nagaraaa/Plume/releases/tag/v0.14.0). Lance `Plume.exe` directement ou extrais le ZIP portable. Utilise un seul exemplaire à la fois, avec ton compte habituel. Dans **Réglages → Langue**, choisis le français ou l’anglais.
 
 ## Désinstaller une application
 
@@ -10,11 +10,11 @@ Télécharge [Plume 0.13.0](https://github.com/Nagaraaa/Plume/releases/tag/v0.13
 
 Si Windows répertorie encore l’application, clique sur **Vérifier à nouveau**. Tu peux reprendre les retraits récents dans **Résidus**. Une recherche par nom seul permet uniquement de consulter les résultats.
 
-**Tout sélectionner** exclut les éléments à vérifier un par un. Les réglages communs à tous les comptes peuvent nécessiter une autorisation Windows. Pour les éléments conservés, ouvre **Voir pourquoi**. Ne les supprime pas manuellement.
+**Sélectionner les caches** coche uniquement les caches vérifiés. Choisis les autres éléments un par un. Les réglages communs à tous les comptes peuvent nécessiter une autorisation Windows. Pour les éléments conservés, ouvre **Voir pourquoi**. Ne les supprime pas manuellement.
 
 ## Restaurer
 
-Dans **Récupération**, sélectionne les éléments à récupérer et clique sur **Restaurer**. Le dossier parent doit exister et l’emplacement d’origine doit être libre. Si tu as utilisé **Retirer avec Windows**, utilise la Corbeille Windows. Annule si Windows propose une suppression définitive.
+Dans **Récupération**, sélectionne les éléments à récupérer et clique sur **Restaurer**. Restaure les historiques avant de réinstaller l’application. Une ancienne sauvegarde sans empreinte doit être restaurée séparément. Le dossier parent doit exister et l’emplacement d’origine doit être libre. Si tu as utilisé **Retirer avec Windows**, utilise la Corbeille Windows. Annule si Windows propose une suppression définitive.
 
 Les fichiers mis de côté occupent toujours de l’espace. Conserve les données de récupération dans `%LOCALAPPDATA%\Plume-Data`. Plume ne réinstalle pas l’application et ne peut pas annuler les changements du désinstalleur de l’éditeur.
 

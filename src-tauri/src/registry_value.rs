@@ -323,6 +323,31 @@ fn digest(path: &str, v: &RegValue) -> String {
     }
     s
 }
+#[cfg(test)]
+pub(crate) fn history_fixture(
+    base: &str,
+    slot: &str,
+    v: &RegValue,
+    exe: &Path,
+    link: Option<&Path>,
+) -> Item {
+    let mut row = item(base, slot, "Amber Test", v);
+    row.safety = Some(crate::safety::Proof {
+        owned: Some(exe.into()),
+        link: link.map(PathBuf::from),
+        ..Default::default()
+    });
+    crate::safety::prepare(
+        &mut row,
+        Some(&App {
+            id: "HKCU:AmberTest".into(),
+            name: "Amber Test".into(),
+            ..Default::default()
+        }),
+    );
+    row
+}
+
 fn item(base: &str, slot: &str, name: &str, v: &RegValue) -> Item {
     let path = format!(r"HKCU\{base} [{slot}]");
     Item {
@@ -338,6 +363,7 @@ fn item(base: &str, slot: &str, name: &str, v: &RegValue) -> Item {
         movable: true,
         reviewed: false,
         system_bin: false,
+        safety: None,
         note: if base == SHC { NOTE } else { NOTIFICATION }.into(),
     }
 }
@@ -518,7 +544,12 @@ pub(crate) fn offer(out: &mut Vec<Item>, a: &App, current: &[App], proofs: &[Pro
                 .iter()
                 .any(|row| row.path.eq_ignore_ascii_case(&p.item.path))
         {
-            out.push(p.item.clone());
+            let mut row = p.item.clone();
+            let evidence = row.safety.get_or_insert_default();
+            evidence.owned = Some(p.owned.clone());
+            evidence.link = p.link.clone();
+            crate::safety::prepare(&mut row, Some(a));
+            out.push(row);
         }
     }
 }
@@ -536,6 +567,12 @@ pub(crate) fn recheck(chosen: &[&Item], a: &App, current: &[App], proofs: &[Proo
 fn marker(it: &Item) -> Option<&str> {
     ((12..=96).contains(&it.id.len()) && it.id.bytes().all(|b| b.is_ascii_digit() || b == b'-'))
         .then_some(&it.id)
+}
+pub(crate) fn backup_present(it: &Item) -> bool {
+    matches(it)
+        && marker(it)
+            .and_then(|id| bounded(&open(SAVE)?, id))
+            .is_some()
 }
 pub(crate) fn retained(it: &Item) -> bool {
     // Recognition does not depend on the *current* Start menu location.
@@ -636,6 +673,31 @@ fn absent(k: &RegKey, slot: &str) -> bool {
         ) == ERROR_FILE_NOT_FOUND
     }
 }
+// Older receipts did not record the owner. Never guess a missing script
+// path. For a direct reference require both the target and its link to
+// remain absent, including at the last transaction boundary.
+fn legacy_absent(it: &Item, raw: &RegValue) -> Option<()> {
+    let (base, slot) = address(it)?;
+    let exe = if base == SHC {
+        let (link, exe, _) = parts(raw)?;
+        shortcuts::executable_absent(&link).then_some(())?;
+        exe
+    } else {
+        let path = envpath("ProgramFiles").join(&slot[39..]);
+        reference_path(path.to_str()?)?
+    };
+    (shortcuts::executable_absent(&exe)
+        && shortcuts::exclusive_install(
+            &App {
+                name: it.name.clone(),
+                ..Default::default()
+            },
+            &exe,
+            &inventory::desktop(),
+        ))
+    .then_some(())
+}
+
 fn transfer(it: &Item, restore: bool) -> Option<()> {
     let (base, slot) = address(it)?;
     let id = marker(it)?;
@@ -646,7 +708,7 @@ fn transfer(it: &Item, restore: bool) -> Option<()> {
         prepare_backup()?;
     }
     let tx = Transaction::new().ok()?;
-    {
+    let legacy_value = {
         let source = transacted(base, &tx)?;
         let backup = transacted(SAVE, &tx)?;
         let (from, name, to, destination) = if restore {
@@ -672,7 +734,14 @@ fn transfer(it: &Item, restore: bool) -> Option<()> {
         {
             return None;
         }
+        (restore && it.safety.is_none()).then_some(raw)
+    };
+    #[cfg(test)]
+    crate::safety::checkpoint("transaction");
+    if let Some(raw) = legacy_value {
+        legacy_absent(it, &raw)?;
     }
+    crate::safety::check(it).ok()?;
     tx.commit().ok()
 }
 pub(crate) fn exchange(it: &Item, restore: bool) -> Res<()> {

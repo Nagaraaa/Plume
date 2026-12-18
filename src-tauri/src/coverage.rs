@@ -3,6 +3,9 @@ use super::*;
 use std::time::Instant;
 use tauri::async_runtime::block_on;
 
+#[path = "audit_cases.rs"]
+mod audit;
+
 #[path = "coverage_machine.rs"]
 mod machine;
 
@@ -287,7 +290,11 @@ fn independent_catalog() {
                     .iter()
                     .find(|r| relative(root, r) == local)
                     .unwrap();
-                assert_eq!(result.local_folders, std::slice::from_ref(&cache.id));
+                assert!(cache.movable);
+                assert!(
+                    result.local_folders.is_empty(),
+                    "An exact folder name is not proof of cache contents"
+                );
                 check(None); // No change to either product, its sister, or shared data.
                 let mut seen = std::collections::HashSet::new();
                 for hit in &result.hits {
@@ -562,7 +569,11 @@ fn command_journey() {
                 .iter()
                 .find(|f| relative(root, f) == CACHE)
                 .unwrap();
-            assert_eq!(result.local_folders, std::slice::from_ref(&folder.id));
+            assert!(folder.movable);
+            assert!(
+                result.local_folders.is_empty(),
+                "An exact folder name is not proof of cache contents"
+            );
             check(&[]);
             result
         };
@@ -962,6 +973,21 @@ fn shell_shortcuts(verified: bool) {
                     let n = raw.iter().position(|u| *u == 0).unwrap();
                     assert_eq!(Path::new(&String::from_utf16(&raw[..n]).unwrap()), exe);
                 }
+                // Some Server images omit LinkInfo when the Shell runs
+                // under an empty HKCR/HKLM. Never relax the real parser.
+                if fs::read(path).unwrap()[20] & 2 == 0 {
+                    assert!(shortcuts::history_target(path, "").is_none());
+                    fs::rename(path, root.join(format!("unsupported-{}.lnk", stamp()))).unwrap();
+                    let output=std::process::Command::new(crate::native::system().join(r"WindowsPowerShell\v1.0\powershell.exe"))
+                        .env("LINK_FIXTURE",path).env("EXE_FIXTURE",exe)
+                        .env("ARGS_FIXTURE",if arguments{"sample.txt"}else{""})
+                        .args(["-NoProfile","-NonInteractive","-Command",r#"$ErrorActionPreference='Stop'; $s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:LINK_FIXTURE); $s.TargetPath=$env:EXE_FIXTURE; if($env:ARGS_FIXTURE){$s.Arguments=$env:ARGS_FIXTURE}; $s.Save()"#]).output().unwrap();
+                    assert!(
+                        output.status.success(),
+                        "{}",
+                        String::from_utf8_lossy(&output.stderr)
+                    );
+                }
                 fs::read(path).unwrap()
             };
             let write_link = |path: &Path, exe: &Path| make_link(path, exe, false);
@@ -1029,7 +1055,7 @@ fn shell_shortcuts(verified: bool) {
             let matched = "Cible liée à l’application · lecture seule";
             let different = "Cible différente · lecture seule";
             let deep = run("deep");
-            assert_eq!(deep.len(), 3);
+            assert_eq!(deep.len(), 3, "{deep:?}");
             let own_id = check(&deep, &own, matched);
             let peer_id = check(&deep, &misleading, different);
             let changed_id = check(&deep, &changed, matched);

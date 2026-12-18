@@ -6,6 +6,7 @@ export type SearchTarget = {
   name: string
   removal?: Removal
   completed?: boolean
+  external?: "game" | "app"
   preview?: AppInfo
   pending?: string
 }

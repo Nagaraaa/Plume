@@ -1,6 +1,6 @@
 [package]
 name = "plume"
-version = "0.13.0"
+version = "0.14.0"
 description = "Gestionnaire d’applications pour Windows"
 edition = "2021"
 license = "MIT"

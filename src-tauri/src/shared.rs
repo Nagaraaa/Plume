@@ -162,7 +162,7 @@ mod tests {
         let target = app("Studio", r"C:\Programs\Studio");
         let after = [app("Player", &target.location)];
         let mut item = crate::cleanup::inspect(
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
+            crate::isolated::fixture_dir().join("Cargo.toml"),
             "Dossier",
             "",
             true,
@@ -183,7 +183,7 @@ mod tests {
         let mut source = app("Studio", r"C:\Programs\Studio");
         let extension = app("Extension\r\nAudio", r"C:\Programs\Studio");
         let mut items = [crate::cleanup::inspect(
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
+            crate::isolated::fixture_dir().join("Cargo.toml"),
             "Dossier",
             "",
             true,

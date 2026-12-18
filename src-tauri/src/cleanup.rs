@@ -35,6 +35,8 @@ pub struct Item {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub system_bin: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub safety: Option<crate::safety::Proof>,
 }
 pub fn envpath(name: &str) -> PathBuf {
     std::env::var_os(name)
@@ -227,13 +229,13 @@ fn personal_marker(path: &Path, directory: bool) -> bool {
         "workspaces",
     ];
     const TYPES: &[&str] = &[
-        "7z", "asc", "avi", "backup", "bak", "csv", "dbx", "doc", "docm", "docx", "eml", "epub",
-        "flac", "gpg", "gz", "heic", "jpeg", "jpg", "kdb", "kdbp", "kdbx", "kdbx4", "key",
-        "keyfile", "keyx", "m3u", "m3u8", "mbox", "md", "mkv", "mov", "mp3", "mp4", "nfo", "odp",
-        "ods", "odt", "opvault", "ost", "p12", "p7b", "p7c", "pdf", "pem", "pfx", "png", "ppk",
-        "ppt", "pptx", "psafe", "psafe3", "psd", "pst", "pwm", "rar", "rtf", "sav", "save", "sql",
-        "sqlite", "sqlite3", "svg", "svgz", "tar", "tsv", "txt", "wallet", "wav", "webp", "xls",
-        "xlsm", "xlsx", "xspf", "xz", "zip",
+        "7z", "asc", "avi", "backup", "bak", "csv", "db", "db3", "dbx", "doc", "docm", "docx",
+        "eml", "epub", "flac", "gpg", "gz", "heic", "jpeg", "jpg", "kdb", "kdbp", "kdbx", "kdbx4",
+        "key", "keyfile", "keyx", "m3u", "m3u8", "mbox", "md", "mkv", "mov", "mp3", "mp4", "nfo",
+        "odp", "ods", "odt", "opvault", "ost", "p12", "p7b", "p7c", "pdf", "pem", "pfx", "png",
+        "ppk", "ppt", "pptx", "psafe", "psafe3", "psd", "pst", "pwm", "rar", "rtf", "sav", "save",
+        "sql", "sqlite", "sqlite3", "svg", "svgz", "tar", "tsv", "txt", "wallet", "wav", "webp",
+        "xls", "xlsm", "xlsx", "xspf", "xz", "zip",
     ];
     let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
         return true;
@@ -281,6 +283,7 @@ pub fn inspect(p: PathBuf, category: &str, note: &str, movable: bool) -> Option<
         digest: String::new(),
         reviewed: false,
         system_bin: false,
+        safety: None,
     })
 }
 fn valid_folder(p: &Path) -> bool {
@@ -384,6 +387,7 @@ fn record_key(items: &mut Vec<Item>, prefix: &str, sub: &str, n: u32) {
             digest: String::new(),
             reviewed: false,
             system_bin: false,
+            safety: None,
         })
     }
 }
@@ -394,7 +398,7 @@ fn profile_hint(out: &mut Vec<Item>, path: PathBuf) {
     profile_hint_if(out, path, local_directory);
 }
 
-fn local_directory(path: &Path) -> bool {
+pub(crate) fn local_directory(path: &Path) -> bool {
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
         FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_ATTRIBUTE_REPARSE_POINT,
@@ -440,6 +444,7 @@ fn profile_hint_if(out: &mut Vec<Item>, path: PathBuf, exists: impl FnOnce(&Path
         digest: String::new(),
         reviewed: false,
         system_bin: false,
+        safety: None,
     });
 }
 
@@ -720,6 +725,7 @@ pub fn hold(it: &Item) -> crate::ChangeResult {
         check_source(it)?;
     }
     let mut saved = it.clone();
+    crate::safety::seal_file(&mut saved)?;
     if it.category == "Programme local" {
         saved.digest = crate::fingerprint::program(Path::new(&it.path))?;
         check_source(it)?;
@@ -757,12 +763,12 @@ pub fn hold(it: &Item) -> crate::ChangeResult {
     }
     // The destination is new. Reject cross-drive moves even for individual files.
     let src = Path::new(&it.path);
-    let result = move_content(it, src, &dir.join("contenu"));
+    let result = pinned_exchange(&dir, &saved, false);
     if result.is_err() && permitted_origin(&saved, src) && verify_saved_content(&saved, src).is_ok()
     {
         retire_manifest(&dir, &saved);
     }
-    result.map_err(Into::into)
+    result
 }
 
 fn write_manifest(saved: &Item) -> Res<PathBuf> {
@@ -795,20 +801,18 @@ fn pinned_exchange(dir: &Path, item: &Item, restore: bool) -> crate::ChangeResul
     use windows_sys::Win32::Storage::FileSystem::*;
 
     let machine_folder = crate::machine_key::data::matches(item);
-    if !machine_folder
-        && !crate::machine_key::is_machine(item)
-        && !crate::registry::tree::is_tree(item)
-        && !crate::registry::alias::is_alias(item)
-        && !crate::registry::value::matches(item)
-    {
-        return crate::registry::exchange(item, restore);
-    }
     const ERROR: &str = "Élément de quarantaine absent ou modifié.";
     let pin = |path: &Path, folder: bool| -> Res<fs::File> {
         let flags = FILE_FLAG_OPEN_NO_RECALL | FILE_FLAG_OPEN_REPARSE_POINT;
         let file = fs::File::options()
             .read(true)
-            .share_mode(FILE_SHARE_READ)
+            // Windows must be able to open the destination directory to add
+            // the payload. Still deny delete sharing on both handles.
+            .share_mode(if folder {
+                FILE_SHARE_READ | FILE_SHARE_WRITE
+            } else {
+                FILE_SHARE_READ
+            })
             .custom_flags(if folder {
                 flags | FILE_FLAG_BACKUP_SEMANTICS
             } else {
@@ -833,10 +837,21 @@ fn pinned_exchange(dir: &Path, item: &Item, restore: bool) -> crate::ChangeResul
     if expected.len() > MAX_MANIFEST || actual != expected {
         return Err(ERROR.into());
     }
+    #[cfg(test)]
+    crate::safety::checkpoint("receipt");
+    crate::safety::check(item)?;
     if machine_folder {
         crate::machine_key::data::exchange(item, restore)?;
-    } else {
+    } else if item.category == "Registre" {
         crate::registry::exchange(item, restore)?;
+    } else {
+        let path = Path::new(&item.path);
+        let held = dir.join("contenu");
+        if restore {
+            move_content(item, &held, path)?
+        } else {
+            move_content(item, path, &held)?
+        }
     }
     if !restore && get_saved(dir).as_ref() != Some(item) {
         return Err(ERROR.into());
@@ -936,7 +951,17 @@ fn move_content(item: &Item, src: &Path, dest: &Path) -> Res<()> {
     if item.category == crate::shortcuts::CATEGORY {
         crate::shortcuts::move_verified(item, src, dest)
     } else {
-        move_once(src, dest)
+        let origin = Path::new(&item.path);
+        let transient;
+        let expected = match crate::safety::hash(item) {
+            Some(hash) => hash,
+            None if item.safety.is_none() && dest == origin => {
+                transient = crate::fingerprint::seal(origin, src)?;
+                &transient
+            }
+            None => return Err("Empreinte absente.".into()),
+        };
+        crate::fingerprint::move_checked(origin, src, dest, expected, || crate::safety::check(item))
     }
 }
 
@@ -952,7 +977,7 @@ pub(crate) fn move_once(src: &Path, dest: &Path) -> Res<()> {
     }
     Ok(())
 }
-fn get_saved(dir: &Path) -> Option<Item> {
+fn read_receipt(dir: &Path) -> Option<Item> {
     use std::io::Read;
     let path = dir.join("origine.json");
     if !plain(dir) || !plain(&path) {
@@ -978,6 +1003,10 @@ fn get_saved(dir: &Path) -> Option<Item> {
     {
         return None;
     }
+    Some(item)
+}
+fn get_saved(dir: &Path) -> Option<Item> {
+    let item = read_receipt(dir)?;
     if item.category == "Registre" {
         if !crate::registry::retained(&item) {
             return None;
@@ -1000,6 +1029,47 @@ pub fn saved() -> Res<Vec<Item>> {
     items.sort_by(|a, b| b.id.cmp(&a.id));
     Ok(items)
 }
+// Include stranded payloads in the view only. Never infer a destination.
+pub fn listed() -> Res<Vec<Item>> {
+    let mut rows = Vec::new();
+    for entry in fs::read_dir(vault()?).map_err(|e| e.to_string())?.flatten() {
+        let dir = entry.path();
+        if let Some(item) = get_saved(&dir) {
+            rows.push(item);
+            continue;
+        }
+        let Some(id) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if !plain(&dir)
+            || !id.bytes().all(|b| b.is_ascii_digit() || b == b'-')
+            || (fs::symlink_metadata(dir.join("contenu")).is_err()
+                && !read_receipt(&dir)
+                    .is_some_and(|it| crate::registry::value::backup_present(&it)))
+        {
+            continue;
+        }
+        rows.push(Item {
+            id: id.clone(),
+            name: "Sauvegarde incomplète".into(),
+            path: id,
+            category: "Récupération".into(),
+            bytes: 0,
+            partial: true,
+            movable: false,
+            modified: 0,
+            note: "Fiche absente ou illisible. Contenu conservé.".into(),
+            date: String::new(),
+            digest: String::new(),
+            reviewed: false,
+            system_bin: false,
+            safety: None,
+        });
+    }
+    rows.sort_by(|a, b| b.id.cmp(&a.id));
+    Ok(rows)
+}
+
 pub fn restore(it: &Item) -> crate::ChangeResult {
     let dir = vault()?.join(&it.id);
     if get_saved(&dir).as_ref() != Some(it) {
@@ -1021,7 +1091,7 @@ pub fn restore(it: &Item) -> crate::ChangeResult {
         return Err("Destination occupée ou modifiée. Aucun remplacement.".into());
     }
     verify_saved_content(it, &src)?;
-    move_content(it, &src, p)?;
+    pinned_exchange(&dir, it, true)?;
     retire_manifest(&dir, it);
     Ok(())
 }
@@ -1030,10 +1100,13 @@ fn prepare_recycle(it: &Item) -> Res<PathBuf> {
     if crate::scope::retained_folder(Path::new(&it.path)).is_some() {
         return Err("Dossier protégé. Seule la restauration est disponible.".into());
     }
-    if crate::residue::verified(it) || crate::machine_key::data::matches(it) {
+    if it.category == "Dossier"
+        || crate::residue::verified(it)
+        || crate::machine_key::data::matches(it)
+    {
         return Err("Ce dossier peut uniquement être restauré.".into());
     }
-    if it.category == "Programme local" && it.digest.is_empty() {
+    if crate::safety::legacy(it) {
         return Err(
             "Ancienne quarantaine sans empreinte. Seule la restauration est disponible.".into(),
         );
@@ -1064,6 +1137,9 @@ fn prepare_recycle(it: &Item) -> Res<PathBuf> {
 fn verify_saved_content(it: &Item, src: &Path) -> Res<()> {
     let actual = inspect(src.to_owned(), &it.category, "", false).ok_or("Contenu inaccessible.")?;
     if actual.partial
+        || crate::safety::hash(it).is_some_and(|expected| {
+            !crate::fingerprint::seal(Path::new(&it.path), src).is_ok_and(|hash| hash == expected)
+        })
         || actual.bytes != it.bytes
         || actual.modified != it.modified
         || (it.category == "Programme local"
@@ -1546,9 +1622,16 @@ mod tests {
         altered["extra"] = serde_json::json!("unrecognized");
         let bytes = serde_json::to_vec_pretty(&altered).unwrap();
         fs::write(&manifest, &bytes).unwrap();
+        assert!(restore(&item).is_err());
+        assert_eq!(fs::read(&manifest).unwrap(), bytes);
+        assert_eq!(
+            fs::read(manifest.parent().unwrap().join(r"contenu\data")).unwrap(),
+            b"keep"
+        );
+        assert!(!original.exists());
+        fs::write(&manifest, serde_json::to_vec_pretty(&item).unwrap()).unwrap();
         restore(&item).unwrap();
         assert_eq!(fs::read(original.join("data")).unwrap(), b"keep");
-        assert_eq!(fs::read(manifest).unwrap(), bytes);
     }
 
     #[test]
@@ -1634,7 +1717,8 @@ mod tests {
         assert!(!folder.exists());
         let items = saved().unwrap();
         assert_eq!(items.len(), 1);
-        let saved_dir = prepare_recycle(&items[0]).unwrap();
+        assert!(prepare_recycle(&items[0]).is_err());
+        let saved_dir = vault().unwrap().join(&items[0].id);
         let content = saved_dir.join("contenu");
         let modified = fs::metadata(&content).unwrap().modified().unwrap();
         let extra = content.join("NewFile.txt");
@@ -1654,7 +1738,7 @@ mod tests {
             .unwrap()
             .set_modified(modified)
             .unwrap();
-        assert!(prepare_recycle(&items[0]).is_ok());
+        assert!(prepare_recycle(&items[0]).is_err());
         fs::create_dir(&folder).unwrap();
         assert!(restore(&items[0]).is_err());
         fs::rename(&folder, parent.join("occupant-conserve")).unwrap();

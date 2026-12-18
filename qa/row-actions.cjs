@@ -128,7 +128,7 @@ function simulate({ fixture, windows, extra, cancel, language }) {
           return { active: null, report: null }
         case "history":
           return []
-        case "icons":
+        case "app_icons":
           return {}
         case "inspect_install":
           return { bytes: app.bytes, partial: false }

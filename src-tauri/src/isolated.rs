@@ -12,14 +12,30 @@ const CATALOG: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
 const NAME: &str = "Plume Fixture Suite";
 const ID: &str = "HKCU:PlumeFixture";
 
+// A test executable copied to a disposable Windows guest runs next to
+// its Cargo.toml fixture. Never create the build machine's path there.
+pub(crate) fn fixture_dir() -> std::path::PathBuf {
+    let dir = std::env::current_exe()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    if let Some(base) = dir
+        .ancestors()
+        .take(4)
+        .find(|d| d.join("Cargo.toml").is_file())
+    {
+        return base.to_path_buf();
+    }
+    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
 fn test_process(case: &str, run: fn(&Path, &RegKey)) {
     with_hives(case, |root, user, _| run(root, user))
 }
 
 fn with_hives(case: &str, run: impl FnOnce(&Path, &RegKey, &RegKey)) {
-    let parent = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("target")
-        .join("qa");
+    let parent = crate::isolated::fixture_dir().join("target").join("qa");
     let Ok(tag) = std::env::var("PLUME_HIVE_CASE") else {
         let tag = stamp();
         let root = parent.join(&tag);
@@ -67,7 +83,30 @@ fn with_hives(case: &str, run: impl FnOnce(&Path, &RegKey, &RegKey)) {
         std::env::set_var(name, root.join(dir));
         assert_eq!(cleanup::envpath(name), root.join(dir));
     }
-    let hive = RegKey::load_app_key(root.join("private.dat"), true).unwrap();
+    let hive = if case.contains("transaction_history")
+        && std::env::var("PLUME_LAB_TX").as_deref() == Ok("1")
+    {
+        // Application hives do not have a transaction resource manager on
+        // Server. Opt in only in the disposable offline test guest. Redirect
+        // all three roots below one unique new guest-only test key.
+        assert_eq!(std::env::var("COMPUTERNAME").unwrap(), "PLUMELAB");
+        assert_eq!(std::env::var("USERNAME").unwrap(), "LabUser");
+        assert!(root.to_str().unwrap().starts_with(r"C:\a140-"));
+        assert_eq!(
+            fs::read_to_string(r"F:\tx.id").unwrap().trim(),
+            "PLUME-0.14-TRANSACTION"
+        );
+        let (key, status) = RegKey::predef(HKEY_CURRENT_USER)
+            .create_subkey(format!(
+                r"Software\PlumeVmTests\{}",
+                root.file_name().unwrap().to_str().unwrap()
+            ))
+            .unwrap();
+        assert_eq!(status, REG_CREATED_NEW_KEY);
+        key
+    } else {
+        RegKey::load_app_key(root.join("private.dat"), true).unwrap()
+    };
     let bind = |predefined: HKEY, label: &str| {
         let key = hive.create_subkey(label).unwrap().0;
         key.set_value("Lab", &label).unwrap();
@@ -141,6 +180,23 @@ fn search(mode: &str, receipt: Option<&str>) -> Res<Vec<Item>> {
 }
 
 #[test]
+fn private_external_vendor_check() {
+    test_process("private_external_vendor_check", |root, user| {
+        let target = fixture(root, user, false);
+        let probe = |id: &str| tauri::async_runtime::block_on(check_external_removal(id.into()));
+        assert!(probe("HKCU:Unknown").is_err());
+        assert!(!probe(&target.id).unwrap());
+        let leaf = format!(r"{CATALOG}\PlumeFixture");
+        user.delete_subkey(&leaf).unwrap();
+        assert!(probe(&target.id).unwrap());
+        assert!(REMOVED.lock().unwrap().is_empty());
+        user.create_subkey(&leaf).unwrap();
+        assert!(!probe(&target.id).unwrap());
+        assert!(REMOVED.lock().unwrap().is_empty());
+    });
+}
+
+#[test]
 fn private_name_only_scan() {
     with_hives("private_name_only_scan", |root, user, _| {
         let folders = ["Local", "Roaming", r"Local\Programs", "Common"];
@@ -210,6 +266,220 @@ fn private_name_only_scan() {
                 usize::from(mode == "force")
             );
         }
+    });
+}
+
+#[test]
+fn private_blizzard_preview() {
+    with_hives("private_blizzard_preview", |root, user, machine| {
+        let common = root.join("Common");
+        assert_eq!(cleanup::envpath("PROGRAMDATA"), common);
+        let agent = common.join(r"Battle.net\Agent\Blizzard Uninstaller.exe");
+        let helper = common.join(r"Battle.net_components\battlenet_helpersvc");
+        let cache = common.join(r"Blizzard Entertainment\Battle.net");
+        for dir in [
+            agent.parent().unwrap(),
+            &helper,
+            &cache,
+            &common.join("Battle.net_components Backup"),
+        ] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(&agent, b"inert").unwrap();
+        fs::write(helper.join("Other.exe"), b"unrelated").unwrap();
+        let register = |name: &str, uid: &str, folder: &str| {
+            let key = machine
+                .create_subkey(format!(r"{CATALOG}\{name}"))
+                .unwrap()
+                .0;
+            key.set_value("DisplayName", &name).unwrap();
+            key.set_value("Publisher", &"Blizzard Entertainment")
+                .unwrap();
+            key.set_value(
+                "InstallLocation",
+                &root.join("Apps32").join(folder).display().to_string(),
+            )
+            .unwrap();
+            key.set_value(
+                "UninstallString",
+                &format!(
+                    r#""{}" --lang=frFR --uid={uid} --displayname="{name}""#,
+                    agent.display()
+                ),
+            )
+            .unwrap();
+        };
+        // The launcher folder is gone but its Windows registration survives.
+        register("Battle.net", "battle.net", "Battle.net");
+        for reg in [user, machine] {
+            reg.create_subkey(r"Software\Blizzard Entertainment\Battle.net")
+                .unwrap();
+        }
+        let apps = tauri::async_runtime::block_on(inventory_list(false)).unwrap();
+        let source = battlenet::lookup("Battle.net", &apps).unwrap();
+        use battlenet::Product;
+        assert_eq!(source.blizzard, Some(Product::Launcher));
+        for alias in ["battle net", "BATTLENET"] {
+            assert_eq!(battlenet::lookup(alias, &apps).unwrap().id, source.id);
+        }
+        let collision = App {
+            name: "Battle net".into(),
+            ..source.clone()
+        };
+        assert!(battlenet::lookup("battle net", &[source.clone(), collision]).is_none());
+        assert!(!battlenet::shared_agent(source, &apps));
+        assert!(battlenet::lookup("Battle.net Beta", &apps).is_none());
+        assert!(battlenet::lookup("Battle.net", &[source.clone(), source.clone()]).is_none());
+        for cmd in [
+            source.uninstall.replace("--uid=battle.net", "--uid=wow"),
+            format!("{} --uid=wow", source.uninstall),
+            format!(r#"{} "--uid=wow""#, source.uninstall),
+            source.uninstall.replace("Agent\\", "Another\\"),
+        ] {
+            let other = App {
+                uninstall: cmd,
+                ..source.clone()
+            };
+            assert_eq!(battlenet::product(&other), None);
+            assert!(battlenet::lookup("Battle.net", &[other]).is_none());
+        }
+        let other = App {
+            publisher: "Someone Else".into(),
+            ..source.clone()
+        };
+        assert!(battlenet::lookup("Battle.net", &[other]).is_none());
+        let run = |by_name: bool, mode: &str| {
+            tauri::async_runtime::block_on(scan(
+                (!by_name).then(|| source.id.clone()),
+                by_name.then(|| "battle net".into()),
+                Some(mode.into()),
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(!by_name),
+            ))
+            .unwrap()
+        };
+        let before = run(false, "deep");
+        assert!(before.hits.iter().all(|i| !i.path.contains("_components")));
+        register("World of Warcraft", "wow", "World of Warcraft");
+        register(
+            "World of Warcraft Classic Era",
+            "wow_classic_era",
+            "World of Warcraft",
+        );
+        let games = tauri::async_runtime::block_on(inventory_list(false)).unwrap();
+        assert!(battlenet::shared_agent(source, &games));
+        let registered = |product| games.iter().find(|a| a.blizzard == Some(product)).unwrap();
+        let retail = registered(Product::Wow);
+        let classic = registered(Product::ClassicEra);
+        assert_ne!(retail.id, classic.id);
+        for different in [
+            App {
+                id: "HKCU:World of Warcraft".into(),
+                ..retail.clone()
+            },
+            App {
+                publisher: "Someone Else".into(),
+                ..retail.clone()
+            },
+            App {
+                name: "World of Warcraft Beta".into(),
+                ..retail.clone()
+            },
+            App {
+                uninstall: retail
+                    .uninstall
+                    .replace("--uid=wow", "--uid=wow_classic_era"),
+                ..retail.clone()
+            },
+            App {
+                uninstall: format!("{} --uid=wow", retail.uninstall),
+                ..retail.clone()
+            },
+            App {
+                uninstall: classic.uninstall.clone(),
+                ..retail.clone()
+            },
+        ] {
+            assert_eq!(battlenet::product(&different), None);
+        }
+        let check = |app: &App| {
+            tauri::async_runtime::block_on(battlenet::check_battle_net_game(app.id.clone()))
+        };
+        assert!(check(source).is_err());
+        assert!(!check(retail).unwrap());
+        assert!(!check(classic).unwrap());
+        // The private hive points at a test directory, never a trusted launcher.
+        assert!(
+            tauri::async_runtime::block_on(battlenet::open_battle_net(retail.id.clone())).is_err()
+        );
+        let locked = before
+            .hits
+            .iter()
+            .find(|r| r.path.starts_with("HKCU"))
+            .unwrap();
+        // Another product can appear between a scan and confirmation.
+        assert_eq!(
+            validate_selection(&[locked]).unwrap_err(),
+            "Désinstalleur Blizzard partagé. Relancez l’analyse."
+        );
+        fs::write(helper.join("AgentHelper.exe"), b"inert").unwrap();
+        for (by_name, mode) in [
+            (true, "standard"),
+            (true, "deep"),
+            (false, "deep"),
+            (true, "force"),
+        ] {
+            let report = run(by_name, mode);
+            assert!(report.local_folders.is_empty());
+            assert!(report.hits.iter().all(|i| !i.movable
+                && !i.reviewed
+                && !i.system_bin
+                && !i.path.contains("Backup")
+                && !i.path.contains("World of Warcraft")));
+            let helper_row = report
+                .hits
+                .iter()
+                .find(|i| Path::new(&i.path) == helper)
+                .unwrap();
+            assert!(helper_row.note.contains("mise à jour"));
+            assert!(report
+                .hits
+                .iter()
+                .any(|i| i.note.contains("Désinstalleur partagé")));
+            assert!(report
+                .hits
+                .iter()
+                .any(|i| i.path == r"HKCU\Software\Blizzard Entertainment\Battle.net"));
+            assert!(report
+                .hits
+                .iter()
+                .any(|i| i.path == r"HKLM\Software\Blizzard Entertainment\Battle.net"));
+            if mode != "standard" {
+                assert!(report.hits.iter().any(|i| Path::new(&i.path) == cache));
+            }
+            assert!(tauri::async_runtime::block_on(change_files(
+                vec![helper_row.id.clone()],
+                false,
+                None,
+                None
+            ))
+            .is_err());
+        }
+        assert_eq!(fs::read(helper.join("AgentHelper.exe")).unwrap(), b"inert");
+        assert_eq!(fs::read(agent).unwrap(), b"inert");
+        machine
+            .delete_subkey(format!(r"{CATALOG}\{}", classic.name))
+            .unwrap();
+        assert!(check(classic).unwrap());
+        assert!(!check(retail).unwrap());
+        assert!(REMOVED.lock().unwrap().is_empty());
+        assert!(machine
+            .open_subkey(format!(r"{CATALOG}\Battle.net"))
+            .is_ok());
     });
 }
 
@@ -658,10 +928,13 @@ fn private_shared_user_keys() {
         peer.set_value("Publisher", &PRODUCT).unwrap();
         assert!(!scan_key(&format!(r"HKCU\Software\{PRODUCT}")).movable);
         assert!(scan_key(&path).movable);
-        // Recovery still works if another edition appears after a legitimate move.
+        // Keep the backup isolated until the competing registration is gone.
         registry::exchange(&key, false).unwrap();
         peer.set_value("DisplayName", &"Aster Reader (x64)")
             .unwrap();
+        assert!(registry::exchange(&key, true).is_err());
+        assert!(user.open_subkey(&settings).is_err());
+        peer.set_value("DisplayName", &"Aster Reader Beta").unwrap();
         registry::exchange(&key, true).unwrap();
         assert_eq!(
             inventory::value(&user.open_subkey(&settings).unwrap(), "Option"),

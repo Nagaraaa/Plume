@@ -949,7 +949,7 @@ mod tests {
     fn ambiguous_profile_names_remain_protected_after_confirmation() {
         use crate::inventory::App;
         let mut folder = inspect(
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
+            crate::isolated::fixture_dir().join("Cargo.toml"),
             "Dossier",
             "",
             true,
@@ -988,7 +988,7 @@ mod tests {
     fn new_registration_during_confirmation_blocks_moving_shared_files() {
         use crate::inventory::App;
         let mut item = inspect(
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
+            crate::isolated::fixture_dir().join("Cargo.toml"),
             "Programme local",
             "",
             true,
@@ -1042,7 +1042,7 @@ mod tests {
             (&app, Some(&locked), false),
             (&app, Some(&changed), false),
         ] {
-            let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+            let fixture = crate::isolated::fixture_dir().join("Cargo.toml");
             let mut rows = ["Raccourci", "Programme local", "Dossier"]
                 .map(|category| inspect(fixture.clone(), category, "", true).unwrap());
             protect_registration(&mut rows, original, current);

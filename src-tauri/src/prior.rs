@@ -100,6 +100,7 @@ mod tests {
             digest: String::new(),
             reviewed: false,
             system_bin: false,
+            safety: None,
         };
         let paths = previous(&report, &key.to_lowercase()).unwrap();
         assert!(known(paths, &item));

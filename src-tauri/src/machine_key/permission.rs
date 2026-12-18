@@ -198,6 +198,8 @@ fn requester(pid: u32) -> Option<OwnedHandle> {
         }
         let (mut me, session) = account(GetCurrentProcess())?;
         let (mut peer, other) = account(raw)?;
+        #[cfg(test)]
+        let other = tests::peer_identity(&mut peer, other);
         (session == other && EqualSid(me.as_mut_ptr().cast(), peer.as_mut_ptr().cast()) != 0)
             .then_some(owner)
     }
@@ -305,6 +307,7 @@ fn worker(req: Request, confirm: impl FnOnce(Lang, &str, bool) -> Option<bool>) 
         movable: true,
         reviewed: false,
         system_bin: false,
+        safety: None,
         bytes: 0,
         date: String::new(),
     };
@@ -458,6 +461,48 @@ thread_local! {
 #[cfg(test)]
 mod tests {
     use super::*;
+    thread_local! {
+        static DIFFERENT_USER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        static DIFFERENT_SESSION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    pub(super) fn peer_identity(copy: &mut [usize; 16], session: u32) -> u32 {
+        if DIFFERENT_USER.take() {
+            use windows_sys::Win32::Security::{CreateWellKnownSid, WinNullSid};
+            let mut size = std::mem::size_of_val(copy) as u32;
+            // Substitute only the private SID copy, never a Windows token.
+            assert_ne!(
+                unsafe {
+                    CreateWellKnownSid(
+                        WinNullSid,
+                        ptr::null_mut(),
+                        copy.as_mut_ptr().cast(),
+                        &mut size,
+                    )
+                },
+                0
+            );
+        }
+        if DIFFERENT_SESSION.take() {
+            session.wrapping_add(1)
+        } else {
+            session
+        }
+    }
+
+    #[test]
+    fn requester_rejects_a_different_identity_or_session() {
+        let pid = std::process::id();
+        assert!(requester(pid).is_some());
+        DIFFERENT_USER.set(true);
+        assert!(requester(pid).is_none());
+        assert!(!DIFFERENT_USER.take());
+        DIFFERENT_SESSION.set(true);
+        assert!(requester(pid).is_none());
+        assert!(!DIFFERENT_SESSION.take());
+        assert!(requester(pid).is_some());
+    }
+
     #[test]
     fn only_a_deliberate_cancel_is_silent() {
         assert!(outcome(Ok(0)).is_ok());

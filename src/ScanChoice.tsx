@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { Check, RefreshCw, LoaderCircle, TriangleAlert } from "lucide-react"
 import { Btn, Dialog } from "./components"
+import { BattleNetDownload } from "./BattleNet"
 import { useI18n } from "./i18n"
+import { vendorGuide } from "./model"
 import type { SearchTarget } from "./removals"
 
 export function ScanChoice({
@@ -10,6 +12,8 @@ export function ScanChoice({
   recheck,
   checking,
   stillListed,
+  assistance,
+  backToGuide,
   close,
   error,
 }: {
@@ -18,6 +22,8 @@ export function ScanChoice({
   recheck: (automatic?: boolean) => Promise<void>
   checking: boolean
   stillListed: boolean
+  assistance?: ReactNode
+  backToGuide?: () => void
   close: () => void
   error: string
 }) {
@@ -73,6 +79,26 @@ export function ScanChoice({
             </span>
           )}
         </div>
+        {assistance}
+        {target.completed &&
+          target.removal &&
+          vendorGuide(target.removal.app) === "riot-vanguard" && (
+            <p>
+              {t(
+                "Après redémarrage, vérifiez que l’icône Vanguard a disparu près de l’horloge.",
+                "After restarting, check that the Vanguard icon is gone from the system tray.",
+              )}
+            </p>
+          )}
+        {target.preview?.blizzard === "launcher" && error && !target.pending && (
+          <div className="uninstallNote" role="note">
+            {t(
+              "Si Battle.net ne s’ouvre plus, réinstallez-le puis réessayez.",
+              "If Battle.net no longer opens, reinstall it and try again.",
+            )}{" "}
+            <BattleNetDownload />
+          </div>
+        )}
         {target.preview ? (
           <p>
             {stillListed
@@ -93,10 +119,20 @@ export function ScanChoice({
         ) : (
           !target.removal && (
             <p>
-              {t(
-                "Recherche par nom. Le nom seul ne suffit pas pour autoriser une suppression.",
-                "A name match alone cannot authorize removal.",
-              )}
+              {target.external === "game"
+                ? t(
+                    "Windows ne répertorie plus ce jeu. Plume peut rechercher ses traces sans les supprimer.",
+                    "Windows no longer lists this game. Plume can look for leftovers without removing them.",
+                  )
+                : target.external === "app"
+                  ? t(
+                      "Windows ne répertorie plus cette application. Plume peut rechercher ses traces sans les supprimer.",
+                      "Windows no longer lists this app. Plume can look for leftovers without removing them.",
+                    )
+                  : t(
+                      "Recherche par nom. Le nom seul ne suffit pas pour autoriser une suppression.",
+                      "A name match alone cannot authorize removal.",
+                    )}
             </p>
           )
         )}
@@ -147,14 +183,16 @@ export function ScanChoice({
         <i />
         <Btn
           label={
-            target.completed || target.preview
-              ? t("Plus tard", "Later")
-              : t("Annuler", "Cancel")
+            backToGuide
+              ? t("Retour au guide", "Back to guide")
+              : target.completed || target.preview
+                ? t("Plus tard", "Later")
+                : t("Annuler", "Cancel")
           }
           disabled={checking}
-          action={close}
+          action={backToGuide ?? close}
         />
-        {target.preview && target.pending && (
+        {target.preview && (target.pending || assistance) && (
           <Btn
             icon={RefreshCw}
             label={t("Vérifier à nouveau", "Check again")}

@@ -139,7 +139,7 @@ export function Findings({
     return { eligible, protectedRows, shared, system }
   }, [items, filter, query, actionable, term])
   const selection = findingSelection(available, eligible, marks, saved)
-  const { chosen, regular, individual, reviewed, hidden, canAct, all, allReviewed, mixed } =
+  const { chosen, regular, individual, reviewed, hidden, canAct, all, mixed } =
     selection
   const visible = [
     ...regular,
@@ -163,7 +163,7 @@ export function Findings({
     setOnly("all")
   }
   function explicit(item: Finding) {
-    return needsReview(item) || (!saved && individualItem(item))
+    return needsReview(item) || (saved ? !!item.unverified : individualItem(item))
   }
   function select(item: Finding, range: boolean) {
     if (range && explicit(item)) return
@@ -208,9 +208,11 @@ export function Findings({
     const off = !saved && !sharedValue && overlapsExclusion(f.path, ignored)
     const exact = off && ignored.includes(f.path.toLowerCase())
     const kept = can && denied.includes(f.id)
-    const caption = saved
+    const orphan = saved && f.category === "Récupération"
+    const caption = orphan ? t("Restauration impossible. Contenu conservé.", "Cannot restore. Contents kept.") : saved
       ? [
-          f.restoreOnly && t("Restauration uniquement", "Restore only"),
+          f.unverified && t("Ancienne sauvegarde non vérifiable", "Unverified older backup"),
+          !f.unverified && f.restoreOnly && t("Restauration uniquement", "Restore only"),
           f.date && date(f.date),
           f.path,
         ]
@@ -251,10 +253,10 @@ export function Findings({
             ?.focus({ preventScroll: true })
           select(f, event.shiftKey)
         }}
-        onContextMenu={(event) => menu.context(f, event)}
+        onContextMenu={(event) => orphan ? event.preventDefault() : menu.context(f, event)}
         onKeyDown={(event) => {
           if (
-            event.ctrlKey &&
+            !orphan && event.ctrlKey &&
             event.key.toLowerCase() === "c" &&
             window.getSelection()?.isCollapsed
           ) {
@@ -279,9 +281,9 @@ export function Findings({
         <Icon aria-hidden="true" />
         <div
           className="flex"
-          title={!caption && f.note ? f.path + "\n" + term(f.note) : f.path}
+          title={orphan ? undefined : !caption && f.note ? f.path + "\n" + term(f.note) : f.path}
         >
-          <b className="ellipsis">{saved ? f.name : f.path}</b>
+          <b className="ellipsis">{orphan ? t("Sauvegarde incomplète", "Incomplete backup") : saved ? f.name : f.path}</b>
           {caption && (
             <small
               className={can ? "ellipsis" : "findingReason"}
@@ -292,13 +294,13 @@ export function Findings({
             </small>
           )}
         </div>
-        {!reg && !sharedValue && (
+        {!orphan && !reg && !sharedValue && (
           <span className="muted findingSize">
             {f.partial ? "≥ " : ""}
             {size(f.bytes)}
           </span>
         )}
-        {(saved || appScan) && menu.action(f)}
+        {!orphan && (saved || appScan) && menu.action(f)}
         <div className="row fileActions">
           {!saved && !preview && !nameOnly && !sharedValue && f.movable && (
             <Btn
@@ -326,7 +328,7 @@ export function Findings({
               action={() => action(f)}
             />
           )}
-          {menu.trigger(f)}
+          {!orphan && menu.trigger(f)}
         </div>
       </div>
     )
@@ -352,6 +354,10 @@ export function Findings({
     )
   return (
     <>
+      {saved && items.some(historyValue) && <div role="note">{t(
+        "Restaurez les historiques avant de réinstaller l’application.",
+        "Restore history entries before reinstalling the app.",
+      )}</div>}
       <div className="row filters findingBar">
         <SearchBox
           hint={t("Filtrer par chemin", "Filter by path")}
@@ -420,7 +426,7 @@ export function Findings({
               </span>
               {all
                 ? t("Tout désélectionner", "Deselect all")
-                : t("Tout sélectionner", "Select all")}
+                : appScan && !saved ? t("Sélectionner les caches", "Select caches") : t("Tout sélectionner", "Select all")}
               <span>({number(regular.length)})</span>
             </button>
           )}
@@ -460,24 +466,12 @@ export function Findings({
                 <span>
                   {term("À vérifier")} ({number(reviewed.length)})
                 </span>
-                <i />
-                <button
-                  type="button"
-                  onClick={(event) => {
-                    if (event.shiftKey) return
-                    anchor.current = undefined
-                    mark(selection.toggleReviewed())
-                  }}
-                >
-                  {allReviewed
-                    ? t("Désélectionner ce groupe", "Deselect this group")
-                    : t("Sélectionner ce groupe", "Select this group")}
-                </button>
               </div>
               {reviewed.map(entry)}
             </section>
           )}
-          {protectedCount > 0 && (
+          {saved && protectedRows.map(entry)}
+          {!saved && protectedCount > 0 && (
             <details className="keptItems" open={!eligible.length}>
               <KeptSummary count={protectedCount} />
               {protectedRows.map(entry)}

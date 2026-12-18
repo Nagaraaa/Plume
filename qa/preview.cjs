@@ -31,7 +31,7 @@ fs.mkdirSync(out, { recursive: true })
       const f = path.join(__dirname, "../dist", name)
       return fs.existsSync(f) ? r.fulfill({ path: f }) : r.abort()
     })
-    await p.addInitScript(() => {
+    await p.addInitScript(([previousPatch, nextPatch]) => {
       // Only demo data differs between the two screenshot sets.
       const english = JSON.parse(localStorage.getItem("prefs") || "{}").language === "en"
       const profile = english ? "C:\\Users\\Demo" : "C:\\Profil"
@@ -149,6 +149,7 @@ fs.mkdirSync(out, { recursive: true })
       const reviewHits = [
         {
           ...hits[0], id: "ordinary", name: "Boreal Notes",
+          note: "Cache de l’application", digest: "profile-v1:" + "c".repeat(64), safety: { bulk: true, hash: "d".repeat(64) },
           path: profile + "\\AppData\\Local\\Boreal Notes",
         },
         {
@@ -239,9 +240,9 @@ fs.mkdirSync(out, { recursive: true })
             if (window.simulate === "update-signature") throw "signature"
             if (window.simulate !== "update-available") return null
             return {
-              version: "0.13.2",
+              version: nextPatch,
               previous: [{
-                version: "0.13.1",
+                version: previousPatch,
                 fr: ["Le scan est plus rapide."],
                 en: ["Scans are faster."],
               }],
@@ -265,7 +266,13 @@ fs.mkdirSync(out, { recursive: true })
             cmd === "tool" &&
             [
               "riot-vanguard",
+              "battle-net-fr",
+              "battle-net-en",
               "adobe-creative-cloud",
+              "ea-app",
+              "ubisoft-connect",
+              "adobe-apps",
+              "programs",
               "mcafee-uninstall",
               "norton-uninstall",
               "autodesk-uninstall",
@@ -454,7 +461,23 @@ fs.mkdirSync(out, { recursive: true })
             throw "Analyse interrompue."
           }
           if (cmd === "rendered") return
-          if (cmd === "icons") return icons
+          if (cmd === "app_icons") {
+            const result = {}
+            for (const id of opt.ids) {
+              if (!icons[id]) continue
+              if (icons[id].startsWith("data:image/svg")) {
+                const image = new Image()
+                image.src = icons[id]
+                await image.decode()
+                const canvas = document.createElement("canvas")
+                canvas.width = canvas.height = 96
+                canvas.getContext("2d").drawImage(image, 0, 0, 96, 96)
+                icons[id] = canvas.toDataURL("image/png")
+              }
+              result[id] = icons[id]
+            }
+            return result
+          }
           if (cmd === "scan" && opt.query === "SlowMock")
             return new Promise((_, reject) => {
               window.cancelMock = () => reject("Analyse annulée.")
@@ -519,7 +542,7 @@ fs.mkdirSync(out, { recursive: true })
               localFolders: ["local"],
               hits: [
                 { ...hits[0], id: "prefs", name: "Boreal Notes", path: profile + "\\AppData\\Roaming\\Boreal Notes" },
-                { ...hits[0], id: "local", name: "Boreal Notes", path: profile + "\\AppData\\Local\\Boreal Notes", bytes: 3058291 },
+                { ...hits[0], id: "local", name: "Boreal Notes", note: "Cache de l’application", digest: "profile-v1:" + "c".repeat(64), safety: { bulk: true, hash: "d".repeat(64) }, path: profile + "\\AppData\\Local\\Boreal Notes", bytes: 3058291 },
                 { ...hits[1], id: "key", name: "Boreal Notes", path: "HKCU\\Software\\Boreal Notes", movable: true, note: "Clé utilisateur · renommage réversible" },
                 { ...hits[1], id: "assoc", name: "Boreal Notes", path: "HKCU\\Software\\Classes\\.boreal\\OpenWithProgids → BorealNotes", category: "Valeur de registre", note: "Association partagée · lecture seule" },
               ],
@@ -600,7 +623,7 @@ fs.mkdirSync(out, { recursive: true })
           throw new Error("unexpected command " + cmd)
         },
       }
-    })
+    }, [1, 2].map(updatesPreview.patch))
     await p.goto("http://plume.test/")
     const btn = (name) => p.getByRole("button", { name, exact: true })
     async function checkPickerTheme(control, theme) {
@@ -785,9 +808,10 @@ fs.mkdirSync(out, { recursive: true })
     assert(await moveSelected.isDisabled())
     await btn("1 masqué · Afficher tout").click()
     assert(await moveSelected.isEnabled())
-    await p.getByRole("checkbox", { name: /Tout désélectionner/ }).click()
+    assert.equal(await p.locator(".selectVisible").count(), 0)
+    await row.locator("b").click()
     assert(await moveSelected.isDisabled())
-    await p.getByRole("checkbox", { name: /Tout sélectionner/ }).click()
+    await p.locator(".findingResults .file.selectable").first().getByRole("checkbox").click()
     assert.equal(await p.locator(".findingResults .file.checked").count(), 1)
     await row.getByRole("button", { name: "Plus d’options" }).click()
     await p.getByRole("menuitem", { name: "Copier le chemin" }).click()
@@ -1077,7 +1101,7 @@ fs.mkdirSync(out, { recursive: true })
     await btn("Gérer les exclusions").click()
     await btn("Retirer l’exclusion").click()
     await btn("Fermer").click()
-    assert.equal(await p.getByRole("checkbox").count(), 2)
+    assert.equal(await p.getByRole("checkbox").count(), 1)
     await btn("Applications").click()
     await btn("Détails de Boreal Notes").click()
     const scanCalls = () =>
@@ -1147,7 +1171,7 @@ fs.mkdirSync(out, { recursive: true })
     await removed.waitFor()
     await check()
     await snap("apres-retrait")
-    await p.getByRole("checkbox", { name: /Tout sélectionner/ }).click()
+    await p.locator(".findingResults .file.selectable").first().getByRole("checkbox").click()
     await check()
     await snap("selection-residus")
     await mode.selectOption("standard")
@@ -1290,8 +1314,10 @@ fs.mkdirSync(out, { recursive: true })
     const removeSelected = btn("Supprimer la sélection")
     assert(await removeSelected.isDisabled())
     assert.equal(await direct.locator(".directRow").getByRole("checkbox").count(), 3)
-    const allEligible = direct.getByRole("checkbox", { name: /Tout sélectionner/ })
+    const allEligible = direct.getByRole("checkbox", { name: /Sélectionner les caches/ })
     await allEligible.click()
+    assert.equal(await direct.locator(".directRow").getByRole("checkbox", { checked: true }).count(), 1)
+    await direct.getByRole("checkbox", { name: /^HKCU/ }).click()
     assert.equal(await direct.locator(".directRow").getByRole("checkbox", { checked: true }).count(), 2)
     assert(!(await profile.getByRole("checkbox").isChecked()))
     assert.equal(await direct.locator("details").evaluate((el) => el.open), false)
@@ -1331,7 +1357,8 @@ fs.mkdirSync(out, { recursive: true })
     await direct.locator("details.keptItems summary").click()
     await direct.getByText("Raccourci commun aux comptes Windows", { exact: true }).waitFor()
     assert.equal(await direct.locator(".keptItems").getByRole("checkbox").count(), 0)
-    await allEligible.click()
+    assert.equal(await allEligible.count(), 0)
+    await shortcut.click()
     assert(await shortcut.isChecked())
     await snap("raccourcis-selection")
     await cancelSilently(removeSelected, shortcut)
@@ -1365,13 +1392,14 @@ fs.mkdirSync(out, { recursive: true })
     await direct.locator(".keptItems").getByText(/WOW6432Node/).waitFor()
     await direct.getByText("Plume ne peut pas vérifier à quelle application appartient ce réglage.").waitFor()
     assert.equal(await direct.locator(".keptItems").getByRole("checkbox").count(), 0)
-    await allEligible.click()
+    assert.equal(await allEligible.count(), 0)
+    await userKey.click()
     assert(await userKey.isChecked())
     assert(!(await nativeKey.isChecked()))
     await check()
     await snap("cles-machine-groupe")
     await nativeKey.click()
-    await allEligible.click()
+    await userKey.click()
     assert(!(await userKey.isChecked()))
     assert(await nativeKey.isChecked())
     await snap("cles-machine-selection")
@@ -1420,6 +1448,9 @@ fs.mkdirSync(out, { recursive: true })
     assert.equal(await detailKeys.getByRole("checkbox", { checked: true }).count(), 0)
     await detailKeys.getByRole("checkbox").click({ modifiers: ["Shift"] })
     assert.equal(await detailKeys.getByRole("checkbox", { checked: true }).count(), 0)
+    const detailUserKey = p.locator(".findingResults .file.selectable").filter({ hasText: /HKCU/ }).getByRole("checkbox")
+    assert.equal(await detailUserKey.isChecked(), false)
+    await detailUserKey.click()
     await detailKeys.getByRole("checkbox").click()
     await check()
     await snap("cles-machine-detail")
@@ -1452,9 +1483,8 @@ fs.mkdirSync(out, { recursive: true })
     assert.equal(await rows.count(), 3)
     await rows.first().locator("b").click()
     await rows.last().locator("b").click({ modifiers: ["Shift"] })
-    assert.equal(await p.locator(".findingResults .file.checked").count(), 3)
-    await rows.first().locator("b").click()
-    await p.locator(".findingResults .file.checked").nth(2).waitFor({ state: "detached" })
+    assert.equal(await p.locator(".findingResults .file.checked").count(), 1)
+    await rows.filter({ hasText: "HKCU" }).getByRole("checkbox").click()
     assert.equal(await p.locator(".findingResults .file.checked").count(), 2)
     assert.equal(await p.locator(".findingResults .protected [role=checkbox]").count(), 0)
     await check()
@@ -1815,6 +1845,9 @@ fs.mkdirSync(out, { recursive: true })
     await tutorialPreview({ p, btn, check, snap })
     await require("./residue.cjs")({ p, btn, check, snap })
     await require("./unconfirmed.cjs")({ p, btn, check, snap })
+    await require("./battle-net.cjs")({ p, btn, check, snap })
+    await require("./vendor-guides.cjs")({ p, btn, check, snap })
+    await require("./app-icons.cjs")({ p, btn, check, snap })
     assert.deepEqual(errors, [])
     console.log("Scale " + scale + ", axe-core, " + checked + " audits", JSON.stringify(issues))
     console.log(

@@ -266,12 +266,12 @@ pub(super) fn rename(key: &RegKey, to: &str) -> Res<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, path::Path};
+    use std::fs;
 
     // These tests pass the private hive directly to each helper. They never
     // rebind a predefined key or read a Windows profile or machine inventory.
     fn private_hive(case: &str) -> RegKey {
-        let mut dir = Path::new(env!("CARGO_MANIFEST_DIR")).to_owned();
+        let mut dir = crate::isolated::fixture_dir().to_owned();
         for component in ["target", "qa"] {
             dir.push(component);
             if let Err(e) = fs::create_dir(&dir) {
@@ -318,6 +318,7 @@ mod tests {
             digest: String::new(),
             reviewed: false,
             system_bin: false,
+            safety: None,
         }
     }
 

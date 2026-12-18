@@ -172,7 +172,7 @@ fn populate(key: &RegKey, fields: Fields) {
 }
 
 fn fixture(product: Product, scenario: &str) -> RegKey {
-    let mut dir = Path::new(env!("CARGO_MANIFEST_DIR")).to_owned();
+    let mut dir = crate::isolated::fixture_dir().to_owned();
     for component in ["target", "qa"] {
         dir.push(component);
         if let Err(e) = fs::create_dir(&dir) {
@@ -229,6 +229,7 @@ fn receipt(product: Product, key: &RegKey) -> Item {
         movable: true,
         reviewed: false,
         system_bin: false,
+        safety: None,
         digest: state.digest,
         modified: state.stamp,
     }

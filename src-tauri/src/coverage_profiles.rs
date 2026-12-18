@@ -22,6 +22,8 @@ fn personal_files_in_exact_profiles() {
                 "profile.ini.bak",
                 "photos.zip",
                 "personal.sqlite3",
+                "contacts.db",
+                "offline.DB3",
             ]
             .iter()
             .enumerate()
@@ -461,6 +463,22 @@ fn recognized_profiles() {
             };
             let baseline = fingerprint::program(&profile).unwrap();
             assert!(!scan("deep", None).movable);
+            let parked = root.join(format!("identical-{case_no}"));
+            fs::rename(&profile, &parked).unwrap();
+            for (file, contents) in case.files {
+                let path = profile.join(file);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, contents).unwrap();
+            }
+            if case.id == "Notepad++" {
+                fs::create_dir(profile.join("backup")).unwrap();
+            }
+            assert!(
+                !scan("deep", Some(&proof)).movable,
+                "an identical copy cannot inherit ownership"
+            );
+            fs::rename(&profile, root.join(format!("copy-{case_no}"))).unwrap();
+            fs::rename(parked, &profile).unwrap();
             for mode in ["standard", "deep"] {
                 let item = scan(mode, Some(&proof));
                 assert!(

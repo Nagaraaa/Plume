@@ -182,6 +182,7 @@ pub(super) fn capture(app: &App, records: &[Record], current: &[App]) -> Option<
         return None;
     }
     let record = Record {
+        object: crate::fingerprint::object_id(&path)?,
         kind,
         hash: digest(kind, &path, &path, None)?,
         path,

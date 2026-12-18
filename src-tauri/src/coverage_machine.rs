@@ -628,6 +628,7 @@ fn wow_settings() {
             movable: false,
             reviewed: false,
             system_bin: false,
+            safety: None,
             partial: false,
         };
         machine_key::offer(std::slice::from_mut(&mut row), &app, Some(&proof));
@@ -777,6 +778,28 @@ fn notepad_language() {
             absent(&vendor, &marker);
             machine_key::TEST_PERMISSION.set(None);
             assert!(block_on(vault()).unwrap().is_empty());
+        },
+    );
+}
+
+#[test]
+fn executable_reappears_under_vendor() {
+    fixture(
+        "executable_reappears_under_vendor",
+        true,
+        |root, _, vendor, receipt| {
+            let before = values(vendor, PRODUCT);
+            apply(&verified(receipt, "standard"), false);
+            let held = saved();
+            let dir = root.join("Apps64").join(VENDOR).join(PRODUCT);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("reader.exe"), b"new").unwrap();
+            refused(&held, true);
+            absent(vendor, PRODUCT);
+            assert_eq!(saved(), held);
+            fs::rename(dir, root.join("parked-new")).unwrap();
+            apply(&held, true);
+            assert_eq!(values(vendor, PRODUCT), before);
         },
     );
 }

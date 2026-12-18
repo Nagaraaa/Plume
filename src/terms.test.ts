@@ -221,6 +221,19 @@ it("traduit les guides reconnus sans modifier les noms des produits", () => {
   expect(en(guides[3].text)).toContain("won’t cancel your subscription")
 })
 
+it("traduit les avertissements des lanceurs et la conservation des préférences", () => {
+  const apps = [
+    product("EA app", "Electronic Arts"),
+    product("Ubisoft Connect", "Ubisoft"),
+    product("Adobe Photoshop 2025", "Adobe Inc."),
+  ]
+  const guides = uninstallNotes(apps, apps)
+  expect(guides.map((guide) => en(guide.label))).toEqual(["Adobe guide", "EA guide", "Ubisoft guide"])
+  expect(en(guides[0].text)).toContain("Keep")
+  expect(en(guides[1].text)).toContain("won’t start")
+  expect(en(guides[2].text)).toContain("local saves")
+})
+
 it("couvre les variantes du guide Riot selon les jeux encore installés", () => {
   const vg = product("Riot Vanguard")
   const a = product("VALORANT")

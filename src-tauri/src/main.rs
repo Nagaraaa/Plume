@@ -1,7 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod actions;
+mod app_icons;
 mod associations;
+mod battlenet;
 mod cleanup;
 mod confirmation;
 mod empty_install;
@@ -21,6 +23,7 @@ mod registry;
 mod reports;
 mod residue;
 mod reviewed;
+mod safety;
 mod scope;
 mod shared;
 mod shortcuts;
@@ -28,6 +31,7 @@ mod startup;
 mod system_links;
 mod trace;
 mod tracking;
+mod ubisoft;
 mod updates;
 mod watch;
 use cleanup::Item;
@@ -150,6 +154,9 @@ async fn inventory_list(store: bool) -> Res<Vec<App>> {
     if !store {
         inventory::label_msi_scopes(&mut apps);
         shared::annotate(&mut apps);
+        for item in &mut apps {
+            item.blizzard = battlenet::product(item);
+        }
     }
     pending::observe(store, &apps);
     // A reinstall invalidates the previous removal even if Windows reuses
@@ -169,10 +176,8 @@ async fn inventory_list(store: bool) -> Res<Vec<App>> {
 }
 #[tauri::command]
 async fn icons(ids: Vec<String>) -> HashMap<String, String> {
-    ids.into_iter()
-        .take(40)
-        .filter_map(|id| native::app_icon(&app(&id).ok()?).map(|s| (id, s)))
-        .collect()
+    // Older builds of the UI use this command name.
+    app_icons::app_icons(ids).await.unwrap_or_default()
 }
 #[tauri::command]
 async fn tool(id: String) -> Res<()> {
@@ -346,6 +351,18 @@ fn run_uninstaller(fresh: App) -> Res<Value> {
         log(&fresh.name, "Redémarrage demandé");
     }
     Ok(json!({"gone":gone,"restart":restart,"receipt":receipt,"pending":pending}))
+}
+
+#[tauri::command]
+async fn check_external_removal(id: String) -> Res<bool> {
+    // An external wizard cannot supply the evidence required for cleanup.
+    // Check the exact desktop key twice, without writing a receipt or a log.
+    let _guard = operation()?;
+    let selected = app(&id)?;
+    if !matches!(selected.kind.as_str(), "MSI" | "EXE") {
+        return Err("Vérification indisponible.".into());
+    }
+    inventory::recheck_removed(&selected)
 }
 
 #[tauri::command]
@@ -554,6 +571,14 @@ async fn scan(
         };
         let current = inventory::desktop();
         pending::observe(false, &current);
+        // Keep name_only and manual set throughout. Verified launcher metadata
+        // may improve discovery, but a typed name never creates a receipt.
+        let linked = name_only
+            .then(|| battlenet::lookup(&a.name, &current))
+            .flatten();
+        if let Some(launcher) = linked {
+            a = launcher.clone();
+        }
         if preview {
             a = if a.kind == "Store" {
                 confirmed_candidate(&a)
@@ -563,7 +588,7 @@ async fn scan(
             .map_err(|_| PREVIEW_UNAVAILABLE)?;
         }
         a.shared = shared::peers(&a, &current);
-        let mut out = cleanup::leftovers(&a, manual, level != "standard")?;
+        let mut out = cleanup::leftovers(&a, manual && linked.is_none(), level != "standard")?;
         crate::scope::extend(&mut out, &a, level, &current);
         if target.is_some() {
             manual::constrain(&mut out, &a);
@@ -652,7 +677,16 @@ async fn scan(
             registry::include_orphan(&mut out, &a);
         }
         prior::protect(&mut out, &a);
-        if preview {
+        battlenet::protect(&mut out, &a, &current);
+        if linked.is_some() {
+            let latest = inventory::desktop();
+            if battlenet::lookup(&a.name, &latest).is_none_or(|app| app.id != a.id)
+                || candidate_from(&a, &latest).is_err()
+            {
+                return Err(PREVIEW_UNAVAILABLE.into());
+            }
+        }
+        if preview || linked.is_some() {
             if !inventory::exact_registration(&a)? {
                 pending::note_absence(&a.id);
                 return Err(PREVIEW_UNAVAILABLE.into());
@@ -686,6 +720,16 @@ async fn scan(
     let seq = stamp();
     for (i, row) in result.iter_mut().enumerate() {
         row.id = format!("{seq}-{i}");
+        safety::prepare(
+            row,
+            origin
+                .as_ref()
+                .filter(|s| s.receipt.is_some())
+                .map(|s| &s.app),
+        );
+    }
+    if cancelled() {
+        return Err("Analyse annulée.".into());
     }
     let mut local_folders = Vec::new();
     if let Some(source) = origin.as_ref().filter(|s| s.receipt.is_some()) {
@@ -700,29 +744,12 @@ async fn scan(
         if let Some(action) = action {
             log(&source.app.name, &action);
         }
-        // The native process knows the actual (possibly redirected) profile roots.
-        // Leave Roaming preferences for individual review.
-        let local = cleanup::envpath("LOCALAPPDATA");
-        let roaming = cleanup::envpath("APPDATA");
-        if local.is_absolute()
-            && !local
-                .to_string_lossy()
-                .eq_ignore_ascii_case(&roaming.to_string_lossy())
-        {
-            for row in &result {
-                let path = Path::new(&row.path);
-                if row.category == "Dossier"
-                    && row.movable
-                    && !row.partial
-                    && !row.reviewed
-                    && !row.system_bin
-                    && path.parent() == Some(local.as_path())
-                    && path.file_name() == Some(std::ffi::OsStr::new(&source.app.name))
-                {
-                    local_folders.push(row.id.clone());
-                }
-            }
-        }
+        local_folders.extend(
+            result
+                .iter()
+                .filter(|r| r.safety.as_ref().is_some_and(|s| s.bulk))
+                .map(|r| r.id.clone()),
+        );
     }
     *SCAN.lock().unwrap() = result.clone();
     *SCAN_APP.lock().unwrap() = origin;
@@ -763,14 +790,19 @@ struct VaultRow {
     #[serde(flatten)]
     item: Item,
     restore_only: bool,
+    unverified: bool,
 }
 
 #[tauri::command]
 async fn vault() -> Res<Vec<VaultRow>> {
-    Ok(cleanup::saved()?
+    Ok(cleanup::listed()?
         .into_iter()
         .map(|item| VaultRow {
-            restore_only: machine_key::is_machine(&item)
+            unverified: safety::legacy(&item),
+            restore_only: safety::legacy(&item)
+                || !item.movable
+                || item.category == "Dossier"
+                || machine_key::is_machine(&item)
                 || machine_key::data::matches(&item)
                 || residue::verified(&item)
                 || item.category == shortcuts::CATEGORY
@@ -789,11 +821,17 @@ fn quarantine_notice(lang: Lang, chosen: &[&Item], restore: bool, bin: bool) -> 
     if restore {
         if chosen
             .iter()
-            .any(|i| i.category == "Programme local" && i.digest.is_empty())
+            .any(|i| safety::legacy(i) && !i.digest.is_empty())
         {
             return lang.text(
-                "Ancienne quarantaine sans empreinte SHA-256. Seules la taille et les métadonnées sont vérifiables. Restaurer quand même ?",
-                "This older quarantine entry has no SHA-256 hash. Plume can only verify the size and metadata. Restore anyway?",
+                "Plume ne peut pas confirmer le propriétaire de cette ancienne sauvegarde. Restaurer quand même ?",
+                "Plume can’t confirm which app owns this older backup. Restore anyway?",
+            ).into();
+        }
+        if chosen.iter().any(|i| safety::legacy(i)) {
+            return lang.text(
+                "Ancienne sauvegarde sans empreinte SHA-256. Son contenu ne peut pas être vérifié. Restaurer quand même ?",
+                "This older backup has no SHA-256 hash. Its contents cannot be verified. Restore anyway?",
             ).into();
         }
         return lang
@@ -1020,6 +1058,9 @@ fn validate_selection(chosen: &[&Item]) -> Res<()> {
             return Err("L’installation a changé. Relancez l’analyse.".into());
         }
         shared::recheck(chosen, &source.app, &current)?;
+        if battlenet::shared_agent(&source.app, &current) {
+            return Err("Désinstalleur Blizzard partagé. Relancez l’analyse.".into());
+        }
         registry::recheck_shared(chosen, &current)?;
         scope::recheck(chosen, &source.app, &current)?;
         prior::recheck(chosen, &source.app)?;
@@ -1153,6 +1194,9 @@ async fn change_files(
     if chosen.is_empty() || chosen.len() != ids.len() {
         return Err("Sélection périmée. Relancez la recherche.".into());
     }
+    if restore && (bin || chosen.len() != 1) && chosen.iter().any(|i| safety::legacy(i)) {
+        return Err("Restaurez cette ancienne sauvegarde séparément.".into());
+    }
     let reviewed = chosen.iter().any(|i| i.reviewed || i.system_bin);
     if (!restore
         && reviewed
@@ -1169,6 +1213,7 @@ async fn change_files(
     if bin
         && chosen.iter().any(|it| {
             it.category == shortcuts::CATEGORY
+                || it.category == "Dossier"
                 || residue::verified(it)
                 || machine_key::data::matches(it)
         })
@@ -1250,6 +1295,12 @@ async fn change_files(
         })
     {
         let key = chosen.remove(index);
+        if !restore {
+            if let Err(e) = validate_selection(&[key]) {
+                report.errors.push(e);
+                return Ok(report);
+            }
+        }
         let result = if restore {
             cleanup::restore(key)
         } else {
@@ -1288,7 +1339,19 @@ async fn change_files(
     }
     let system: Vec<_> = chosen.iter().copied().filter(|it| it.system_bin).collect();
     if !system.is_empty() {
-        report.shell_result(&system, reviewed::recycle(&system)?);
+        for &it in &system {
+            if let Err(e) = validate_selection(&[it]) {
+                report.errors.push(e);
+                break;
+            }
+            match reviewed::recycle(&[it]) {
+                Ok(outcome) => report.shell_result(&[it], outcome),
+                Err(e) => report.errors.push(e),
+            }
+            if report.interrupted() {
+                break;
+            }
+        }
         for it in system {
             if report.done.contains(&it.id) {
                 log(&it.name, "Corbeille Windows");
@@ -1313,8 +1376,16 @@ async fn change_files(
             _ => 2,
         });
     }
-    let proceed = !report.interrupted();
-    for it in chosen.into_iter().filter(|it| proceed && !it.system_bin) {
+    for it in chosen.into_iter().filter(|it| !it.system_bin) {
+        if report.interrupted() {
+            break;
+        }
+        if !restore {
+            if let Err(e) = validate_selection(&[it]) {
+                report.errors.push(e);
+                break;
+            }
+        }
         match if bin {
             cleanup::recycle(it).map_err(Into::into)
         } else if restore {
@@ -1334,6 +1405,8 @@ async fn change_files(
                     },
                 );
                 report.done.push(it.id.clone());
+                #[cfg(test)]
+                safety::checkpoint("success");
             }
             Err(ChangeError::Cancelled) => {
                 report.cancelled = true;
@@ -1479,6 +1552,7 @@ fn main() {
             maintenance::export_application,
             maintenance::startup_files,
             inventory_list,
+            app_icons::app_icons,
             icons,
             reports::export_list,
             tracking::watch_state,
@@ -1487,6 +1561,10 @@ fn main() {
             tracking::watch_verify,
             tracking::watch_cancel,
             tool,
+            battlenet::open_battle_net,
+            battlenet::check_battle_net_game,
+            ubisoft::show_ubisoft_saves,
+            check_external_removal,
             open_app,
             identify,
             uninstall,
@@ -1569,6 +1647,7 @@ mod removal_tests {
             digest: String::new(),
             reviewed: false,
             system_bin: false,
+            safety: None,
         })
         .collect::<Vec<_>>();
         let expected = rows.clone();
@@ -1683,7 +1762,7 @@ mod tests {
 
     #[test]
     fn selection_dialog_separates_recovery_methods() {
-        let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let fixture = crate::isolated::fixture_dir().join("Cargo.toml");
         let mut folder = super::cleanup::inspect(fixture, "Dossier", "", true).unwrap();
         folder.path = r"C:\PlumeLab\Local\Aster Reader".into();
         let mut windows = folder.clone();
@@ -1727,7 +1806,7 @@ mod tests {
     #[test]
     fn quarantine_warnings_match_the_selection() {
         use super::cleanup;
-        let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let fixture = crate::isolated::fixture_dir().join("Cargo.toml");
         let mut item = cleanup::inspect(fixture, "Programme local", "", true).unwrap();
         assert!(quarantine_notice(Lang::Fr, &[&item], false, false).contains("démarrer"));
         assert!(quarantine_notice(Lang::Fr, &[&item], true, false).contains("SHA-256"));
@@ -1781,9 +1860,9 @@ mod tests {
             "Shared={} read-only reference scans={inspected}",
             apps.iter().filter(|a| !a.shared.is_empty()).count()
         );
-        let count = apps.iter().filter_map(crate::native::app_icon).count();
+        let count = apps.iter().filter_map(crate::app_icons::app_icon).count();
         let store = crate::inventory::store().expect("Windows Store");
-        let store_icons = store.iter().filter_map(crate::native::app_icon).count();
+        let store_icons = store.iter().filter_map(crate::app_icons::app_icon).count();
         println!("Store icons={store_icons}");
         let starts = crate::startup::list();
         let temps = crate::cleanup::temps(7, None).unwrap();

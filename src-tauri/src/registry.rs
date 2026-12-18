@@ -63,26 +63,39 @@ fn marker(id: &str) -> Option<String> {
         .then(|| format!("Plume-Saved-{id}"))
 }
 fn parent(s: &str, write: bool) -> Res<RegKey> {
-    RegKey::predef(HKEY_CURRENT_USER)
-        .open_subkey_with_flags(
-            s,
-            if write {
-                KEY_READ | KEY_WRITE
+    let mut node = RegKey::predef(HKEY_CURRENT_USER);
+    let mut parts = s.split('\\').peekable();
+    while let Some(part) = parts.next() {
+        node = options::open(
+            &node,
+            part,
+            if write && parts.peek().is_none() {
+                KEY_CREATE_SUB_KEY
             } else {
-                KEY_READ
+                0
             },
         )
-        .map_err(|e| e.to_string())
+        .ok_or("Clé indisponible.")?;
+    }
+    Ok(node)
 }
-fn snapshot(base: &RegKey, name: &str) -> Option<u64> {
-    let info = base.open_subkey(name).ok()?.query_info().ok()?;
-    if info.sub_keys != 0 || info.values > 256 {
+
+fn snapshot(key: &RegKey, origin: &str) -> Option<(u64, String)> {
+    use sha2::{Digest, Sha256};
+    let info = key.query_info().ok()?;
+    if info.sub_keys != 0 {
         return None;
     }
-    Some(
-        ((info.last_write_time.dwHighDateTime as u64) << 32)
-            | info.last_write_time.dwLowDateTime as u64,
-    )
+    let mut hash = Sha256::new();
+    hash.update(b"Plume/leaf/1\0");
+    hash.update(origin.as_bytes());
+    hash.update([0]);
+    let mut budget = 2 * 1024 * 1024;
+    options::values(key, &info, &mut budget, &mut hash)?;
+    let end = key.query_info().ok()?;
+    let timestamp = options::modified(&info);
+    (end.sub_keys == 0 && end.values == info.values && options::modified(&end) == timestamp)
+        .then(|| (timestamp, crate::residue::hex(&hash.finalize())))
 }
 pub fn enable(items: &mut [Item], app: &App) {
     for it in items.iter_mut().filter(|i| i.category == "Registre") {
@@ -98,11 +111,15 @@ pub fn enable(items: &mut [Item], app: &App) {
         {
             continue;
         }
-        let Some(ts) = parent(folder, false).ok().and_then(|b| snapshot(&b, name)) else {
+        let Some((ts, hash)) = parent(folder, false)
+            .ok()
+            .and_then(|b| snapshot(&options::open(&b, name, 0)?, &it.path))
+        else {
             continue;
         };
         it.movable = true;
         it.modified = ts;
+        it.safety.get_or_insert_default().hash = hash;
         it.note = "Clé utilisateur · renommage réversible".into();
     }
 }
@@ -189,16 +206,14 @@ fn user_exchange(it: &Item, restore: bool) -> Res<()> {
         return alias::exchange(it, restore);
     }
     if tree::is_tree(it) {
-        if !restore {
-            recheck_shared(&[it], &crate::inventory::desktop())?;
-        }
+        recheck_shared(&[it], &crate::inventory::desktop())?;
         return tree::exchange(it, restore);
     }
     if !restore && tree::reserved(&it.path) {
         return Err("Clé non prise en charge.".into());
     }
     if options::reserved(it) {
-        if !restore && crate::inventory::desktop().iter().any(options::registered) {
+        if crate::inventory::desktop().iter().any(options::registered) {
             return Err("Windows répertorie à nouveau cette application.".into());
         }
         return options::exchange(&RegKey::predef(HKEY_CURRENT_USER), it, restore);
@@ -211,23 +226,40 @@ fn user_exchange(it: &Item, restore: bool) -> Res<()> {
     if !it.movable || it.name != name || it.modified == 0 {
         return Err("Clé non prise en charge.".into());
     }
-    if !restore {
-        recheck_shared(&[it], &crate::inventory::desktop())?;
-    }
+    recheck_shared(&[it], &crate::inventory::desktop())?;
     let base = parent(folder, true)?;
     let (from, to) = if restore {
         (saved.as_str(), name)
     } else {
         (name, saved.as_str())
     };
-    let now = snapshot(&base, from).ok_or("Clé modifiée ou indisponible.")?;
-    if !restore && now != it.modified {
-        return Err("Clé modifiée depuis la recherche.".into());
-    }
-    if !matches!(base.open_subkey(to),Err(e) if e.kind()==ErrorKind::NotFound) {
+    const INVALID: &str = "Clé modifiée ou indisponible.";
+    let key = options::open(
+        &base,
+        from,
+        KEY_WRITE | windows_sys::Win32::Storage::FileSystem::DELETE,
+    )
+    .ok_or(INVALID)?;
+    if !matches!(base.open_subkey_with_options_flags(to,REG_OPTION_OPEN_LINK,KEY_READ|KEY_WOW64_64KEY),Err(e) if e.kind()==ErrorKind::NotFound)
+    {
         return Err("La destination existe ou est inaccessible.".into());
     }
-    base.rename_subkey(from, to).map_err(|e| e.to_string())
+    let (now, digest) = snapshot(&key, &it.path).ok_or(INVALID)?;
+    if (!restore && now != it.modified)
+        || match crate::safety::hash(it) {
+            Some(expected) => expected != digest,
+            None => !restore || it.safety.is_some(),
+        }
+    {
+        return Err(INVALID.into());
+    }
+    crate::safety::check(it)?;
+    options::rename(&key, to)?;
+    if !snapshot(&key, &it.path).is_some_and(|(_, h)| h == digest) {
+        options::rename(&key, from)?;
+        return Err(INVALID.into());
+    }
+    Ok(())
 }
 
 const ENTRY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\";
@@ -292,6 +324,7 @@ pub fn include_orphan(items: &mut Vec<Item>, a: &App) {
         digest: String::new(),
         reviewed: false,
         system_bin: false,
+        safety: None,
     };
     if orphan_key(&entry, false).is_ok_and(|key| can_flag(&key)) {
         items.push(entry)

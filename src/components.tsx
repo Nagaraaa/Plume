@@ -1,4 +1,5 @@
-import { useEffect, useRef, ReactNode } from "react"
+import { useContext, useEffect, useLayoutEffect, useRef, useState, ReactNode } from "react"
+import { IconContext } from "./appIcons"
 import {
   Copy,
   PackageOpen,
@@ -109,13 +110,21 @@ export function Switch({
 export function toggle(list: string[], id: string) {
   return list.includes(id) ? list.filter((x) => x !== id) : [...list, id]
 }
-export function Logo({ item, src }: { item: AppInfo; src?: string }) {
+export function Logo({ item }: { item: AppInfo }) {
+  const icons = useContext(IconContext)
+  const ref = useRef<HTMLSpanElement>(null)
+  const [src, setSrc] = useState("")
+  useLayoutEffect(() => {
+    setSrc("")
+    return icons?.watch(ref.current!, item, setSrc)
+  }, [icons, item])
   const initial = item.name.trim().charAt(0).toUpperCase()
-  return src ? (
-    <img className="logo" src={src} alt="" />
-  ) : (
-    <span className={"logo placeholder c" + ((item.name.charCodeAt(1) || 0) % 6)}>
-      {item.kind === "Store" ? <PanelsTopLeft /> : initial || <Package />}
+  return (
+    <span ref={ref} aria-hidden="true"
+      className={src ? "logo" : "logo placeholder c" + ((item.name.charCodeAt(1) || 0) % 6)}>
+      {src ? (
+        <img src={src} alt="" draggable={false} onError={() => icons?.reject(item)} />
+      ) : item.kind === "Store" ? <PanelsTopLeft /> : initial || <Package />}
     </span>
   )
 }

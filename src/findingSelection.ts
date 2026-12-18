@@ -38,12 +38,22 @@ function supportedHistory(f: Finding) {
   if (f.category !== "Registre" || needsReview(f) || !sha256.test(f.digest!.slice(valuePrefix.length)) ||
       !f.path.startsWith(historyRoot)) return false
   const suffix = f.path.slice(historyRoot.length)
-  return (f.note === "Historique du raccourci" && /^UFH\\SHC \[(?:0|[1-9]\d{0,9})\]$/.test(suffix)) ||
-    (f.note === "Historique des notifications" &&
-      /^Explorer\\FeatureUsage\\AppBadgeUpdated \[\{6D809377-6AF0-444B-8957-A3773F02200E\}\\[^\[\]]+\.exe\]$/i.test(suffix))
+  const slot = /^UFH\\SHC \[(0|[1-9]\d{0,9})\]$/.exec(suffix)
+  if (f.note === "Historique du raccourci") return !!slot && Number(slot[1]) <= 0xffffffff
+  const badge = /^Explorer\\FeatureUsage\\AppBadgeUpdated \[\{6D809377-6AF0-444B-8957-A3773F02200E\}\\([^\[\]]+\.exe)\]$/i.exec(suffix)
+  return f.note === "Historique des notifications" && !!badge && badge[1].length + 39 < 512 && badge[1].endsWith(".exe") &&
+    badge[1].split("\\").every(part => !!part && part.trim() === part && !part.endsWith(".") &&
+      !/[\/:*?"<>|\x00-\x1f]/.test(part))
 }
 const cacheKey = "Réglages du cache"
+const verifiedCache = (f: Finding) =>
+  f.category === "Dossier" && f.safety?.bulk === true && sha256.test(f.safety.hash) &&
+  (f.note === cacheNote || f.note === appCache) && profileItem(f) && supportedProfile(f)
+
 export const individualItem = (f: Finding) =>
+  (["Dossier", "Raccourci", "Registre", "Copie du désinstalleur", "Programme local"].includes(f.category) && !verifiedCache(f)) ||
+  requiresIndividualReview(f)
+const requiresIndividualReview = (f: Finding) =>
   historyValue(f) ||
   isMachineItem(f) || isUserTree(f) || f.note === cacheKey || f.note === installReference ||
   (profileItem(f) && f.note !== cacheNote && f.note !== appCache)
@@ -119,6 +129,12 @@ function supportedRegistryPath(item: Finding) {
   if (historyValue(item)) return supportedHistory(item)
   if (item.note === "Historique du raccourci" || item.note === "Historique des notifications" ||
       item.path.toLowerCase().startsWith(historyRoot.toLowerCase())) return false
+  if (/^HKCU\\Software\\(?:WinDirStat(?:\\|$)|KDE e\.V\.\\KDiff3(?:\\|$))/i.test(item.path)) {
+    return (item.path === "HKCU\\Software\\WinDirStat\\WinDirStat" ||
+            item.path === "HKCU\\Software\\KDE e.V.\\KDiff3") &&
+      !needsReview(item) && item.path.split("\\").at(-1) === item.name &&
+      isUserTree(item) && sha256.test(item.digest!.slice(userTreePrefix.length))
+  }
   if (item.note === installReference || item.digest?.startsWith(aliasPrefix)) {
     const parts = item.path.split("\\")
     return item.category === "Registre" && item.note === installReference && !needsReview(item) &&
@@ -185,7 +201,7 @@ export function availableItems(
       (item) =>
         !isReference(item) &&
         (saved
-          ? !item.systemBin
+          ? !item.systemBin && item.category !== "Récupération" && !item.partial
           : !item.restoreOnly &&
             !item.partial &&
             (item.category !== "Raccourci" || verifiedShortcut(item)) &&
@@ -204,7 +220,7 @@ export function canRecycle(chosen: Finding[]) {
     chosen.length > 0 &&
     chosen.every(
       (f) =>
-        !f.restoreOnly &&
+        !f.restoreOnly && !f.unverified && f.category !== "Dossier" &&
         !profileItem(f) &&
         !machineData(f) &&
         f.category !== "Registre" &&
@@ -231,8 +247,8 @@ export function findingSelection(
   const reviewed: Finding[] = []
   for (const f of available) {
     if (!inView.has(f.id)) continue
-    if (!saved && individualItem(f)) individual.push(f)
-    else if (needsReview(f)) reviewed.push(f)
+    if (needsReview(f)) reviewed.push(f)
+    else if (saved ? f.unverified : individualItem(f)) individual.push(f)
     else regular.push(f)
   }
   const regularCount = regular.filter((f) => selected.has(f.id)).length
@@ -257,9 +273,9 @@ export function findingSelection(
     all,
     allReviewed,
     mixed: !all && regularCount > 0,
-    canAct: chosen.length > 0 && hidden === 0,
+    canAct: chosen.length > 0 && hidden === 0 && !(saved && chosen.length > 1 && chosen.some(f => f.unverified)),
     toggleVisible: () => update(regular, !all),
-    toggleReviewed: () => update(reviewed, !allReviewed),
+
     // undefined = direct click, null = Shift without an existing anchor.
     // An explicitly selected item never joins a range, even as its endpoint.
     toggleRow(id: string, anchor?: string | null) {
@@ -286,7 +302,7 @@ export function directGroups(
   items: Finding[],
   ignored: string[],
   name: string,
-  localFolders: string[] = [],
+  _localFolders: string[] = [],
 ) {
   const available = new Set(availableItems(items, ignored, false))
   const regular: Finding[] = []
@@ -299,22 +315,21 @@ export function directGroups(
       category === "Registre" && /^HKCU\\Software\\(?:[^\\]+\\)?[^\\]+$/i.test(path)
     if (!available.has(item)) {
       locked.push(item)
-    } else if (individualItem(item)) {
+    } else if (requiresIndividualReview(item)) {
       individual.push(item)
-    } else if (profileItem(item) && item.note === cacheNote) {
+    } else if (verifiedCache(item)) {
       regular.push(item)
     } else if (needsReview(item)) {
       if (reviewed && (systemBin ? category === "Dossier" : userKey)) individual.push(item)
       else locked.push(item)
     } else if (exact && category === "Dossier") {
-      if (localFolders.includes(item.id)) regular.push(item)
-      else individual.push(item)
+      individual.push(item)
     } else if (
       (exact && userKey) ||
       category === "Raccourci" ||
       (category === "Copie du désinstalleur" && sha256.test(item.digest || ""))
     ) {
-      regular.push(item)
+      individual.push(item)
     } else locked.push(item)
   }
   return { regular, individual, locked }

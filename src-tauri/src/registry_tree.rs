@@ -331,6 +331,7 @@ impl Proof {
                 digest: String::new(),
                 reviewed: false,
                 system_bin: false,
+                safety: None,
             });
         }
         let Some(row) = rows.iter_mut().find(|row| {
@@ -461,6 +462,7 @@ mod tests {
             digest: format!("{PREFIX}{}", "a".repeat(64)),
             reviewed: false,
             system_bin: false,
+            safety: None,
         }
     }
 

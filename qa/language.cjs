@@ -231,7 +231,7 @@ module.exports = async function englishPreview({ p, btn, check, snap }) {
   await direct.getByText(/^[0-9]+ items? kept$/).waitFor()
   await btn("Remove with Windows").waitFor()
   assert(await btn("Remove selected").isDisabled())
-  await direct.getByRole("checkbox", { name: /Select all/ }).click()
+  await direct.locator(".directRow").getByRole("checkbox").first().click()
   assert(await btn("Remove selected").isEnabled())
   assert.deepEqual(await scans(), [
     ["app1", "standard", "receipt-app1"],

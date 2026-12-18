@@ -233,6 +233,7 @@ impl Product {
                 let path = product.path();
                 let hash = bind(&path, &product.hash(&path, Some(&app.version))?)?;
                 let record = Record {
+                    object: crate::fingerprint::object_id(&path)?,
                     kind: Kind::Profile(product),
                     path,
                     hash,
@@ -248,6 +249,17 @@ impl Product {
     // Hash a sorted projection so that the *empty* themes directory removed by
     // the Notepad++ uninstaller may be absent afterwards. No file is omitted.
     pub(super) fn hash(self, path: &Path, before: Option<&str>) -> Option<String> {
+        self.profile_hash(path, before, false)
+    }
+
+    // Profile v1 already bound every byte, name and directory to the
+    // original location. Do not lose existing backups when the *removal*
+    // policy starts excluding custom settings. This path is restore-only.
+    pub(super) fn recovery_hash(self, path: &Path) -> Option<String> {
+        self.profile_hash(path, None, true)
+    }
+
+    fn profile_hash(self, path: &Path, before: Option<&str>, recovery: bool) -> Option<String> {
         if !fingerprint::valid_path(path) || !cleanup::plain(path) {
             return None;
         }
@@ -292,7 +304,10 @@ impl Product {
                     .read_to_end(&mut bytes)
                     .ok()?;
                 budget = budget.checked_sub(bytes.len() as u64)?;
-                if bytes.len() as u64 > MAX_FILE || !self.recognizes(name, &bytes, before) {
+                if bytes.is_empty()
+                    || bytes.len() as u64 > MAX_FILE
+                    || (!recovery && !self.recognizes(name, &bytes, before))
+                {
                     return None;
                 }
                 entries.insert(name.to_owned(), Some(Sha256::digest(&bytes)));
@@ -363,13 +378,7 @@ impl Product {
         let text = std::str::from_utf8(bytes).unwrap_or_default();
         match self {
             Self::Greenshot | Self::GreenshotLocal | Self::Mpc | Self::Heidi => false,
-            Self::KeePass => {
-                xml(bytes, "Configuration")
-                    && text.contains("<PreferUserConfiguration>")
-                    && text.contains("<OmitItemsWithDefaultValues>")
-                    && text.contains("<Application>")
-                    && before.is_none_or(|v| text.contains(&format!("<Version>{v}</Version>")))
-            }
+            Self::KeePass => xml(bytes, "Configuration", name, before),
             Self::Vlc => match name {
                 "vlcrc" => {
                     let mut lines = text.lines();
@@ -386,30 +395,23 @@ impl Product {
                 "vlc-qt-interface.ini" => {
                     text.lines().any(|s| s == "[MainWindow]")
                         && text.lines().any(|s| s == "[General]")
+                        && !text.lines().any(|line| {
+                            line.split_once('=').is_some_and(|(key, value)| {
+                                matches!(
+                                    key.trim(),
+                                    "list" | "recent" | "lastOpenDir" | "filedialog-path"
+                                ) && !matches!(value.trim(), "" | "@Invalid()")
+                            })
+                        })
                 }
-                "ml.xspf" => {
-                    xml(bytes, "playlist")
-                        && text
-                            .contains(r#"xmlns:vlc="http://www.videolan.org/vlc/playlist/ns/0/""#)
-                        && text
-                            .split_once("<trackList>")
-                            .and_then(|(_, s)| s.split_once("</trackList>"))
-                            .is_some_and(|(tracks, _)| tracks.trim().is_empty())
-                }
+                "ml.xspf" => xml(bytes, "playlist", name, None),
                 _ => false,
             },
             Self::Notepad => {
                 if name == r"plugins\config\converter.ini" {
                     return text.contains("Notepad++") && text.contains("ASCII");
                 }
-                xml(bytes, "NotepadPlus")
-                    && match name {
-                        "config.xml" => text.contains("<GUIConfigs>"),
-                        "session.xml" | "session.xml.inCaseOfCorruption.bak" => {
-                            text.contains("<Session ")
-                        }
-                        _ => true,
-                    }
+                xml(bytes, "NotepadPlus", name, None)
             }
         }
     }
@@ -464,28 +466,152 @@ fn separate_keepassxc(target: &App, other: &App) -> bool {
 }
 
 // Read the XML as data only. Do not resolve DTDs or external entities.
-fn xml(bytes: &[u8], root: &str) -> bool {
+fn xml(bytes: &[u8], root: &str, name: &str, version: Option<&str>) -> bool {
+    if std::str::from_utf8(bytes).is_err() {
+        return false;
+    }
     let mut reader = Reader::from_reader(bytes);
-    let mut depth = 0;
+    reader.config_mut().expand_empty_elements = true;
+    let mut path = Vec::<String>::new();
+    let mut required = std::collections::BTreeSet::new();
     let mut seen = false;
+    let mut namespace = false;
+    let mut value = String::new();
     loop {
         match reader.read_event() {
             Ok(Event::Start(node)) => {
-                if depth == 0 && (seen || node.name().as_ref() != root) {
-                    return false;
-                }
-                if depth >= 64 {
+                let tag = node.name().into_inner();
+                if path.len() >= 64 || (path.is_empty() && (seen || tag != root)) {
                     return false;
                 }
                 seen = true;
-                depth += 1;
+                if root == "playlist" && !path.is_empty() && (path.len() != 1 || tag != "trackList")
+                {
+                    return false;
+                }
+                if root == "Configuration"
+                    && path.len() >= 3
+                    && path[1] == "Meta"
+                    && matches!(
+                        path[2].as_str(),
+                        "Version" | "PreferUserConfiguration" | "OmitItemsWithDefaultValues"
+                    )
+                {
+                    return false;
+                }
+                if root == "NotepadPlus"
+                    && matches!(
+                        tag,
+                        "Macro"
+                            | "Action"
+                            | "Command"
+                            | "UserDefinedCommand"
+                            | "File"
+                            | "Folder"
+                            | "Project"
+                            | "PluginCommand"
+                            | "Shortcut"
+                    )
+                {
+                    return false;
+                }
+                if name.starts_with("session.xml")
+                    && !matches!(tag, "NotepadPlus" | "Session" | "mainView" | "subView")
+                {
+                    return false;
+                }
+                if root == "Configuration"
+                    && matches!(
+                        tag,
+                        "ConnectionInfo" | "KeySourceAssociation" | "Trigger" | "CustomItem"
+                    )
+                {
+                    return false;
+                }
+                for attr in node.attributes() {
+                    let Ok(attr) = attr else { return false };
+                    if path.is_empty()
+                        && attr.key.as_ref() == "xmlns:vlc"
+                        && attr.value.as_ref() == "http://www.videolan.org/vlc/playlist/ns/0/"
+                    {
+                        namespace = true
+                    }
+                    if name.starts_with("session.xml")
+                        && !matches!(attr.key.as_ref(), "activeView" | "activeIndex")
+                    {
+                        return false;
+                    }
+                }
+                path.push(tag.to_owned());
+                value.clear();
             }
-            Ok(Event::End(_)) if depth > 0 => depth -= 1,
-            Ok(Event::Eof) => return seen && depth == 0,
-            Ok(Event::Text(txt)) if depth == 0 && txt.trim().is_empty() => {}
-            Ok(Event::Decl(_) | Event::Comment(_)) => {}
-            Ok(Event::Text(_) | Event::Empty(_) | Event::CData(_) | Event::GeneralRef(_))
-                if depth > 0 => {}
+            Ok(Event::End(_)) if !path.is_empty() => {
+                let text = value.trim();
+                let marker = match path
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .as_slice()
+                {
+                    ["Configuration", "Meta", "Version"]
+                        if !text.is_empty() && version.is_none_or(|v| v == text) =>
+                    {
+                        Some("version")
+                    }
+                    ["Configuration", "Meta", "PreferUserConfiguration"]
+                        if matches!(text, "false" | "true") =>
+                    {
+                        Some("user")
+                    }
+                    ["Configuration", "Meta", "OmitItemsWithDefaultValues"]
+                        if matches!(text, "false" | "true") =>
+                    {
+                        Some("omit")
+                    }
+                    ["Configuration", "Meta", "Version" | "PreferUserConfiguration" | "OmitItemsWithDefaultValues"] => {
+                        return false
+                    }
+                    ["Configuration", "Application"] => Some("application"),
+                    ["playlist", "trackList"] => Some("empty"),
+                    ["NotepadPlus", "GUIConfigs"] => Some("gui"),
+                    ["NotepadPlus", "Session"] => Some("session"),
+                    _ => None,
+                };
+                if marker.is_some_and(|m| !required.insert(m)) {
+                    return false;
+                }
+                path.pop();
+                value.clear();
+            }
+            Ok(Event::Text(txt)) => {
+                if (path.is_empty()
+                    || root == "playlist"
+                    || name.starts_with("session.xml")
+                    || name == "shortcuts.xml")
+                    && !txt.trim().is_empty()
+                {
+                    return false;
+                }
+                value.push_str(&txt);
+            }
+            Ok(Event::Comment(_)) => {}
+            Ok(Event::Decl(_)) if !seen => {}
+            Ok(Event::GeneralRef(_))
+                if !path.is_empty()
+                    && root == "NotepadPlus"
+                    && !name.starts_with("session.xml")
+                    && name != "shortcuts.xml" => {}
+            Ok(Event::Eof) => {
+                return seen
+                    && path.is_empty()
+                    && match root {
+                        "Configuration" => required.len() == 4,
+                        "playlist" => namespace && required.contains("empty"),
+                        _ if name.starts_with("session.xml") => required.contains("session"),
+                        _ if name == "config.xml" => required.contains("gui"),
+                        _ => true,
+                    }
+            }
             _ => return false,
         }
     }
@@ -561,5 +687,38 @@ fn hint_layout(rows: &mut Vec<Item>, app: &App, current: &[App], product: Produc
         }
     } else if let Some(row) = cleanup::inspect(path, "Dossier", reason, false) {
         rows.push(row);
+    }
+}
+
+#[cfg(test)]
+mod structure_checks {
+    use super::*;
+    #[test]
+    fn comments_never_count_as_data() {
+        let fake=b"<Configuration><!--<Meta><Version>2.62</Version><PreferUserConfiguration>true</PreferUserConfiguration><OmitItemsWithDefaultValues>true</OmitItemsWithDefaultValues></Meta><Application/>--></Configuration>";
+        assert!(!Product::KeePass.recognizes(KEE_XML, fake, Some("2.62")));
+        for content in [
+            "<!--<trackList> </trackList>--><trackList><track/></trackList>",
+            "<trackList/><trackList/>",
+            "<trackList><![CDATA[private]]></trackList>",
+            "<trackList><location>file:///home</location></trackList>",
+        ] {
+            let text = format!(
+                r#"<playlist xmlns:vlc="http://www.videolan.org/vlc/playlist/ns/0/">{content}</playlist>"#
+            );
+            assert!(!Product::Vlc.recognizes("ml.xspf", text.as_bytes(), None));
+        }
+    }
+    #[test]
+    fn customized_shortcuts_sessions_and_history_stay_put() {
+        for (file,data) in [("shortcuts.xml","<Macros><Macro name='Save'/></Macros>"),("shortcuts.xml","<UserDefinedCommands><Command>tool</Command></UserDefinedCommands>"),("session.xml","<Session activeView='1'><mainView><File filename='personal.txt'/></mainView></Session>")]{
+            let doc=format!("<NotepadPlus>{data}</NotepadPlus>");
+            assert!(!Product::Notepad.recognizes(file,doc.as_bytes(),None))
+        }
+        assert!(!Product::Vlc.recognizes(
+            "vlc-qt-interface.ini",
+            b"[MainWindow]\n[General]\n[RecentsMRL]\nlist=file:///private",
+            None
+        ));
     }
 }

@@ -16,14 +16,15 @@ import {
   LoaderCircle,
 } from "lucide-react"
 import { Btn, Detail, Logo } from "./components"
-import { AppInfo, manualReview, Mode } from "./model"
+import { BattleNetDownload } from "./BattleNet"
+import { AppInfo, isWow, manualReview, Mode, vendorGuide } from "./model"
 import { useI18n } from "./i18n"
 
 type Props = {
   item: AppInfo
-  logo?: string
   close: () => void
   remove: () => void
+  help: () => void
   openSettings: () => void
   analyze: (mode: Mode) => void
   copy: (s: string) => void
@@ -32,9 +33,9 @@ type Props = {
 }
 export function Inspector({
   item: a,
-  logo,
   close,
   remove,
+  help,
   openSettings,
   analyze,
   copy,
@@ -78,7 +79,7 @@ export function Inspector({
         />
       </div>
       <div className="idblock">
-        <Logo item={a} src={logo} />
+        <Logo item={a} />
         <div>
           <h2>{a.name}</h2>
           <small>{a.publisher}</small>
@@ -140,6 +141,12 @@ export function Inspector({
           <TriangleAlert />
           {t("Désinstalleur introuvable", "Uninstaller not found")}
         </div>
+      )}
+      {a.missing && a.blizzard === "launcher" && <BattleNetDownload />}
+      {a.protected && vendorGuide(a) && (
+        <button className="link" disabled={!!running} onClick={help}>
+          {t("Aide à la désinstallation", "Uninstall help")}
+        </button>
       )}
       <details>
         <summary>{t("Détails techniques", "Technical details")}</summary>
@@ -230,7 +237,14 @@ export function Inspector({
           </button>
         </div>
         {a.protected ? (
-          manualReview(a) ? (
+          a.missing && isWow(a) ? (
+            <Btn
+              label={t("Désinstaller avec Battle.net", "Uninstall with Battle.net")}
+              icon={ArrowUpRight}
+              disabled={!!running}
+              action={remove}
+            />
+          ) : manualReview(a) ? (
             <Btn
               label={t("Examiner l’entrée orpheline", "Review orphaned entry")}
               icon={Wrench}
