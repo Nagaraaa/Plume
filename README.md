@@ -6,28 +6,38 @@
 
 <p align="center">
   <strong>Uninstall Windows apps and choose what to keep.</strong><br>
-  Portable · Windows x64 · English and French · <a href="LICENSE">MIT</a> · <a href="README.fr.md">Français</a>
+  Windows x64 · Portable · <a href="LICENSE">Open source (MIT)</a> · <a href="README.fr.md">Français</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Nagaraaa/Plume/releases/tag/v0.15.0"><strong>Download 0.15.0</strong></a> · <a href="https://nagaraaa.github.io/Plume/?lang=en"><strong>Try the browser demo</strong></a> · <a href="#build-on-windows">Build from source</a>
+  <a href="https://github.com/Nagaraaa/Plume/releases/download/v0.15.0/Plume.exe"><strong>Download Plume.exe</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases/download/v0.15.0/Plume-v0.15.0-windows-x64.zip">Portable ZIP</a> · <a href="https://nagaraaa.github.io/Plume/?lang=en">Try the demo</a> · <a href="#build-on-windows">Build from source</a>
 </p>
 
-Plume runs the publisher’s uninstaller, then scans for leftover files, shortcuts and registry entries. Review each result, keep your preferences for a future reinstall and remove only what you select.
+After the publisher’s uninstaller finishes, Plume can scan for leftover files, shortcuts and registry entries. Review them in one list, clear the cache and keep your settings for a future reinstall.
 
-![Plume showing a selected cache folder and a folder with personal settings left unchecked](docs/images/en/direct-results.png)
+![Plume in dark mode with the Boreal Notes cache selected and both settings entries unchecked](docs/images/en/direct-results.png)
 
-## Run Plume
+## Get started
 
-Download `Plume.exe` or extract the [portable ZIP](https://github.com/Nagaraaa/Plume/releases/download/v0.15.0/Plume-v0.15.0-windows-x64.zip). Run the EXE with your usual Windows account. Plume requires WebView2 and Windows PowerShell 5.1.
+Run `Plume.exe` directly or extract the ZIP first. Plume requires WebView2 and Windows PowerShell 5.1.
 
-**0.15.0 is a preview without a Windows Authenticode signature.** In-app updates verify a signed manifest and the downloaded EXE. [Security and reporting](SECURITY.md)
+1. Select one or more apps, click **Uninstall** and follow the publisher’s instructions.
+2. Choose **Normal** or **Advanced**, then **Scan**. If Normal offers nothing to remove, click **Run advanced scan**.
+3. Check what you want to remove, click **Remove selected** and confirm the paths. Click **See why** to learn which items to leave in place.
 
-1. Select an app, choose **Uninstall** and finish the publisher’s wizard.
-2. Choose **Normal** or **Advanced**, then **Scan**. If Normal offers nothing to remove, choose **Run advanced scan**.
-3. Review the files and registry entries, click **Remove selected** and confirm the paths.
+While Plume is open, you can resume a recent uninstall from **Leftovers**.
 
-**Recovery → Restore** brings back supported items removed by Plume. Restore history entries before reinstalling the app. Plume cannot undo the publisher’s uninstall. Folders removed with **Remove with Windows** go to the Recycle Bin. Leave locked items in place.
+## Restore an item
+
+Open **Recovery**, select the items and click **Restore**. Restore history entries before reinstalling the app. For folders removed with **Remove with Windows**, use the Recycle Bin.
+
+Recovery covers only items Plume backed up. It cannot undo changes made by the publisher’s uninstaller.
+
+## Updates
+
+Go to **Settings → Updates → Check now**. Review the changes, then choose **Install and restart**.
+
+[Plume 0.15.0](https://github.com/Nagaraaa/Plume/releases/tag/v0.15.0) is a preview. The EXE has no Authenticode signature. Plume verifies in-app updates against a signed manifest. [Security and reporting](SECURITY.md)
 
 ## Build on Windows
 

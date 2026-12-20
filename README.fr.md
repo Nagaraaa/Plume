@@ -6,28 +6,38 @@
 
 <p align="center">
   <strong>Désinstalle une application Windows et choisis ce que tu gardes.</strong><br>
-  Portable · Windows x64 · Français et anglais · <a href="LICENSE">MIT</a> · <a href="README.md">English</a>
+  Windows x64 · Portable · <a href="LICENSE">Open source (MIT)</a> · <a href="README.md">English</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Nagaraaa/Plume/releases/tag/v0.15.0"><strong>Télécharger la 0.15.0</strong></a> · <a href="https://nagaraaa.github.io/Plume/?lang=fr"><strong>Essayer la démo</strong></a> · <a href="#compiler-sur-windows">Compiler Plume</a>
+  <a href="https://github.com/Nagaraaa/Plume/releases/download/v0.15.0/Plume.exe"><strong>Télécharger Plume.exe</strong></a> · <a href="https://github.com/Nagaraaa/Plume/releases/download/v0.15.0/Plume-v0.15.0-windows-x64.zip">ZIP portable</a> · <a href="https://nagaraaa.github.io/Plume/?lang=fr">Essayer la démo</a> · <a href="#compiler-sur-windows">Compiler Plume</a>
 </p>
 
-Plume lance le désinstalleur de l’éditeur, puis recherche les fichiers, raccourcis et entrées de registre restants. Tu peux examiner chaque résultat, garder tes réglages pour une réinstallation et retirer uniquement les éléments de ton choix.
+Après la désinstallation, Plume réunit les fichiers, raccourcis et entrées de registre retrouvés dans une seule liste. Tu peux ainsi retirer le cache et garder tes réglages pour une prochaine installation.
 
-![Sélection de dossiers et d’entrées du registre après une désinstallation](docs/images/resultats-directs.png)
+![Plume en thème sombre avec seul le cache de Boreal Notes coché](docs/images/resultats-directs.png)
 
-## Lancer Plume
+## Premiers pas
 
-Télécharge `Plume.exe` ou extrais le [ZIP portable](https://github.com/Nagaraaa/Plume/releases/download/v0.15.0/Plume-v0.15.0-windows-x64.zip). Lance l’EXE avec ton compte habituel. Plume nécessite WebView2 et Windows PowerShell 5.1.
+Lance `Plume.exe` directement ou extrais d’abord le ZIP. Plume nécessite WebView2 et Windows PowerShell 5.1.
 
-**La 0.15.0 est une préversion sans signature Windows Authenticode.** Pour les mises à jour intégrées, Plume vérifie le manifeste signé et l’EXE téléchargé. [Sécurité et signalement](SECURITY.md)
-
-1. Choisis une application, clique sur **Désinstaller** et suis les étapes du désinstalleur de l’éditeur.
+1. Sélectionne une ou plusieurs applications, clique sur **Désinstaller** et suis les instructions de l’éditeur.
 2. Choisis **Normal** ou **Avancé**, puis **Scanner**. Si le mode Normal ne propose rien à retirer, clique sur **Scanner en mode avancé**.
-3. Coche les fichiers et entrées de registre à retirer, clique sur **Supprimer la sélection** et confirme les chemins.
+3. Coche les éléments à retirer, clique sur **Supprimer la sélection** et confirme les chemins. Clique sur **Voir pourquoi** pour savoir quels éléments laisser en place.
 
-**Récupération → Restaurer** permet de récupérer les éléments pris en charge par Plume. Restaure les historiques avant de réinstaller l’application. Cette action n’annule pas la désinstallation de l’éditeur. Les dossiers retirés avec **Retirer avec Windows** vont dans la Corbeille. Laisse les éléments verrouillés en place.
+Tant que Plume reste ouvert, tu peux reprendre une désinstallation récente depuis **Résidus**.
+
+## Restaurer un élément
+
+Ouvre **Récupération**, sélectionne les éléments et clique sur **Restaurer**. Restaure les historiques avant de réinstaller l’application. Pour les dossiers retirés avec **Retirer avec Windows**, utilise la Corbeille.
+
+La récupération couvre uniquement les éléments sauvegardés par Plume. Elle ne permet pas d’annuler les modifications du désinstalleur de l’éditeur.
+
+## Mises à jour
+
+Ouvre **Réglages → Mises à jour → Vérifier maintenant**. Consulte les nouveautés, puis choisis **Installer et relancer**.
+
+[Plume 0.15.0](https://github.com/Nagaraaa/Plume/releases/tag/v0.15.0) est une préversion. L’EXE ne porte pas de signature Authenticode. Plume vérifie les mises à jour intégrées à l’aide d’un manifeste signé. [Sécurité et signalement](SECURITY.md)
 
 ## Compiler sur Windows
 
