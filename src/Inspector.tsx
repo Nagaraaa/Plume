@@ -22,6 +22,7 @@ import { useI18n } from "./i18n"
 
 type Props = {
   item: AppInfo
+  selecting: boolean
   close: () => void
   remove: () => void
   help: () => void
@@ -33,6 +34,7 @@ type Props = {
 }
 export function Inspector({
   item: a,
+  selecting,
   close,
   remove,
   help,
@@ -175,7 +177,7 @@ export function Inspector({
           </button>
         )}
       </details>
-      {a.repairable && (
+      {!selecting && a.repairable && (
         <button
           className="minorAction"
           title={t("Réparer avec Windows Installer", "Repair with Windows Installer")}
@@ -186,7 +188,7 @@ export function Inspector({
           {running === "repair" ? t("Réparation…", "Repairing…") : t("Réparer", "Repair")}
         </button>
       )}
-      <div
+      {!selecting && <div
         className="bottom"
         onBlur={(e) => {
           if (!e.currentTarget.contains(e.relatedTarget)) toggleLevels(false)
@@ -203,11 +205,11 @@ export function Inspector({
           <div className="choices">
             <button onClick={() => analyze("standard")}>
               <FolderSearch />
-              {term("Recherche ciblée")}
+              Normal
             </button>
             <button onClick={() => analyze("deep")}>
               <ScanLine />
-              {term("Recherche approfondie")}
+              {t("Avancé", "Advanced")}
             </button>
             {manualReview(a) && !a.protected && (
               <button onClick={() => analyze("force")}>
@@ -266,7 +268,7 @@ export function Inspector({
             action={remove}
           />
         )}
-      </div>
+      </div>}
     </div>
   )
 }

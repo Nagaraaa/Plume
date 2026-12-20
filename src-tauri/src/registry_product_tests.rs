@@ -66,6 +66,12 @@ fn identity_requires_the_original_package_and_exact_layout() {
             "Ansgar Becker",
         ),
         (KDiff3, "KDiff3", "1.12.6", "KDE e.V."),
+        (
+            DbBrowser,
+            "DB Browser for SQLite",
+            "3.13.1",
+            "DB Browser for SQLite Team",
+        ),
     ] {
         let id = product.id().split_once(':').unwrap().1;
         let view = if product == KDiff3 {
@@ -73,7 +79,7 @@ fn identity_requires_the_original_package_and_exact_layout() {
         } else {
             ""
         };
-        let dir = format!(r"C:\Program Files\{}", product.name());
+        let dir = format!(r"C:\Program Files\{}", product.folder());
         let (icon, uninstall) = match product {
             HeidiSql => (
                 format!(r"{dir}\heidisql.exe"),
@@ -84,6 +90,7 @@ fn identity_requires_the_original_package_and_exact_layout() {
                 format!(r#""{dir}\uninstall.exe""#),
             ),
             WinDirStat => (String::new(), format!("MsiExec.exe /X{id}")),
+            DbBrowser => (String::new(), format!("MsiExec.exe /I{id}")),
         };
         let app = App {
             id: product.id().into(),
@@ -94,7 +101,12 @@ fn identity_requires_the_original_package_and_exact_layout() {
                 "PC"
             }
             .into(),
-            kind: if product == WinDirStat { "MSI" } else { "EXE" }.into(),
+            kind: if matches!(product, WinDirStat | DbBrowser) {
+                "MSI"
+            } else {
+                "EXE"
+            }
+            .into(),
             location: dir.clone(),
             name: name.into(),
             version: version.into(),
@@ -165,6 +177,16 @@ fn populate(key: &RegKey, fields: Fields) {
                 ),
                 Blank => key.set_value(name, &""),
                 Layout => key.set_value(name, &"1,2,3"),
+                Literal(text) => key.set_value(name, &text),
+                Dword(n) => key.set_value(name, &n),
+                EmptyList => key.set_raw_value(
+                    name,
+                    &RegValue {
+                        vtype: enums::REG_MULTI_SZ,
+                        bytes: vec![0; 4],
+                    },
+                ),
+                QtDefault(_) => panic!("opaque defaults require the original Qt profile"),
             }
             .unwrap();
         }
@@ -192,6 +214,10 @@ fn fixture(product: Product, scenario: &str) -> RegKey {
         .unwrap()
         .0;
     match product {
+        DbBrowser => populate(
+            &key.create_subkey("General").unwrap().0,
+            fields(product, "General").unwrap(),
+        ),
         HeidiSql => populate(&key, fields(product, "").unwrap()),
         WinDirStat => {
             for &view in VIEWS {
@@ -308,6 +334,32 @@ fn round_trip_preserves_every_value_empty_key_and_sibling() {
 }
 
 #[test]
+fn sqlite_profile_excludes_recent_databases_and_personal_settings() {
+    let hive = fixture(DbBrowser, "recent");
+    let profile = DbBrowser
+        .parent(&hive, 0)
+        .unwrap()
+        .open_subkey(DbBrowser.name())
+        .unwrap();
+    let general = profile
+        .open_subkey_with_flags("General", enums::KEY_READ | enums::KEY_WRITE)
+        .unwrap();
+    let allowed = fields(DbBrowser, "General").unwrap();
+    assert!(preferences(&general, allowed).is_some());
+    assert!(validate(DbBrowser, &profile).is_none());
+    general
+        .set_value("recentFileList", &vec!["private.sqlite"])
+        .unwrap();
+    assert!(preferences(&general, allowed).is_none());
+    populate(&general, allowed);
+    general.set_value("language", &"fr_FR").unwrap();
+    assert!(preferences(&general, allowed).is_none());
+    assert!(DbBrowser.related("DB Browser for SQLCipher"));
+    let geometry = fields(DbBrowser, "MainWindow").unwrap()[0].0;
+    assert!(!accepted(geometry, REG_BINARY, &[1; 156]));
+}
+
+#[test]
 fn blocks_sessions_credentials_shared_keys_and_unknown_data() {
     for (product, child, field) in [
         (HeidiSql, "Servers", "Host"),
@@ -399,7 +451,7 @@ fn unexpected_empty_branch_or_altered_backup_stays_in_place() {
 
 #[test]
 fn case_variations_parent_editions_and_bad_data_never_grant_a_move() {
-    for product in [WinDirStat, HeidiSql, KDiff3] {
+    for product in [WinDirStat, HeidiSql, KDiff3, DbBrowser] {
         assert_eq!(Product::registered(product.id()), Some(product));
         assert!(Product::registered(&format!("{}-Beta", product.id())).is_none());
         assert!(product.related(&format!("{} Beta", product.name())));
@@ -412,6 +464,8 @@ fn case_variations_parent_editions_and_bad_data_never_grant_a_move() {
         r"HKCU\Software\KDE e.V.",
         r"HKCU\Software\HeidiSQL\Servers",
         r"HKCU\Software\KDiff3",
+        r"HKCU\Software\sqlitebrowser",
+        r"HKCU\Software\sqlitebrowser\sqlitebrowser Beta",
     ] {
         assert!(reserved(path));
         assert!(Product::at(path).is_none());

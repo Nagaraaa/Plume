@@ -357,7 +357,7 @@ fn task_file(path: &Path, remaining: &mut u64, target: &ReferenceTarget) -> Opti
 }
 
 fn tasks(root: &Path, target: &ReferenceTarget, counts: &mut Counts) {
-    let deadline = Instant::now() + Duration::from_millis(700);
+    let mut budget = TaskBudget::new(Instant::now(), FILE_IDLE);
     if !crate::fingerprint::valid_path(root)
         || !root
             .ancestors()
@@ -372,7 +372,7 @@ fn tasks(root: &Path, target: &ReferenceTarget, counts: &mut Counts) {
     let mut pending = VecDeque::from([(root.to_path_buf(), 0)]);
     let mut remaining = MAX_TOTAL;
     while let Some((dir, depth)) = pending.pop_front() {
-        if crate::cancelled() || Instant::now() >= deadline {
+        if crate::cancelled() || Instant::now() >= budget.until {
             counts.tasks_partial = true;
             return;
         }
@@ -389,7 +389,7 @@ fn tasks(root: &Path, target: &ReferenceTarget, counts: &mut Counts) {
             if counts.entries_seen >= MAX_ENTRIES
                 || remaining == 0
                 || crate::cancelled()
-                || Instant::now() >= deadline
+                || Instant::now() >= budget.until
             {
                 counts.tasks_partial = true;
                 return;
@@ -412,6 +412,7 @@ fn tasks(root: &Path, target: &ReferenceTarget, counts: &mut Counts) {
             } else {
                 counts.tasks_partial = true;
             }
+            budget.record(counts.entries_seen, Instant::now());
         }
     }
 }
@@ -420,10 +421,11 @@ fn tasks(root: &Path, target: &ReferenceTarget, counts: &mut Counts) {
 // its own apartment. COM objects and paths stay there, only counters cross back.
 const MAX_FOLDERS: usize = 384;
 const MAX_ACTIONS: usize = 4096;
-// A busy scheduler can take more than one RPC timeout to enumerate the
-// entire machine. Bound both a stalled call and the total time spent here.
+// A slow machine can keep making progress even after the first timeout.
+// Bound both inactivity and total time for each enumeration method.
+const FILE_IDLE: Duration = Duration::from_millis(700);
 const RPC_IDLE: Duration = Duration::from_millis(1500);
-const RPC_MAX: Duration = Duration::from_secs(4);
+const TASK_MAX: Duration = Duration::from_secs(4);
 static SCHEDULER_BUSY: AtomicBool = AtomicBool::new(false);
 
 #[derive(Default, Debug, Clone, Copy)]
@@ -587,33 +589,38 @@ impl Probe {
     }
 }
 
-struct RpcBudget {
+struct TaskBudget {
+    idle: Duration,
     until: Instant,
     hard_limit: Instant,
     progress: usize,
 }
 
-impl RpcBudget {
-    fn new(start: Instant) -> Self {
+impl TaskBudget {
+    fn new(start: Instant, idle: Duration) -> Self {
         Self {
-            until: start + RPC_IDLE,
-            hard_limit: start + RPC_MAX,
+            idle,
+            until: start + idle,
+            hard_limit: start + TASK_MAX,
             progress: 0,
         }
     }
 
     fn observe(&mut self, update: &Coverage, now: Instant) {
-        let progress = update.folders + update.seen;
+        self.record(update.folders + update.seen, now);
+    }
+
+    fn record(&mut self, progress: usize, now: Instant) {
         if progress > self.progress && now < self.until {
             self.progress = progress;
-            self.until = (now + RPC_IDLE).min(self.hard_limit);
+            self.until = (now + self.idle).min(self.hard_limit);
         }
     }
 }
 
 fn collect_updates(
     rx: mpsc::Receiver<Coverage>,
-    mut budget: RpcBudget,
+    mut budget: TaskBudget,
     stop: &AtomicBool,
 ) -> Option<Coverage> {
     let mut last = None;
@@ -639,7 +646,7 @@ fn scheduler(target: &ReferenceTarget) -> Option<Coverage> {
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
         .ok()?;
     let slot = Slot;
-    let budget = RpcBudget::new(Instant::now());
+    let budget = TaskBudget::new(Instant::now(), RPC_IDLE);
     let stop = Arc::new(AtomicBool::new(false));
     let (updates, rx) = mpsc::channel();
     let mut probe = Probe {
@@ -852,7 +859,7 @@ mod tests {
             ..Coverage::default()
         })
         .unwrap();
-        let mut budget = RpcBudget::new(Instant::now());
+        let mut budget = TaskBudget::new(Instant::now(), RPC_IDLE);
         budget.until = Instant::now();
         let stats = collect_updates(rx, budget, &stop).unwrap();
         assert!(stop.load(Ordering::Acquire) && stats.partial);
@@ -876,15 +883,33 @@ mod tests {
         })
         .unwrap();
         drop(tx);
-        let stats = collect_updates(rx, RpcBudget::new(Instant::now()), &stop).unwrap();
+        let stats = collect_updates(rx, TaskBudget::new(Instant::now(), RPC_IDLE), &stop).unwrap();
         assert!(!stats.partial);
         assert_eq!(stats.hits, 2);
     }
 
     #[test]
+    fn task_files_need_continuous_progress_and_still_have_a_hard_limit() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut budget = TaskBudget::new(start, FILE_IDLE);
+        budget.record(1, at(600));
+        budget.record(1, at(1200));
+        assert_eq!(budget.until, at(1300));
+        budget.record(2, at(1300));
+        assert_eq!(budget.until, at(1300));
+
+        let mut busy = TaskBudget::new(start, FILE_IDLE);
+        for n in 1..=6 {
+            busy.record(n, at(n as u64 * 600));
+        }
+        assert_eq!(busy.until, at(4000));
+    }
+
+    #[test]
     fn slow_task_enumeration_renews_only_while_progressing_and_never_past_the_cap() {
         let start = Instant::now();
-        let mut budget = RpcBudget::new(start);
+        let mut budget = TaskBudget::new(start, RPC_IDLE);
         let at = |ms| start + Duration::from_millis(ms);
         let mut report = Coverage {
             seen: 102,
@@ -907,7 +932,7 @@ mod tests {
     #[test]
     fn a_stalled_scheduler_cannot_reopen_an_expired_scan() {
         let start = Instant::now();
-        let mut budget = RpcBudget::new(start);
+        let mut budget = TaskBudget::new(start, RPC_IDLE);
         let expired = budget.until;
         budget.observe(
             &Coverage {
@@ -929,8 +954,12 @@ mod tests {
         })
         .unwrap();
         drop(tx);
-        let stats =
-            collect_updates(rx, RpcBudget::new(Instant::now()), &AtomicBool::new(false)).unwrap();
+        let stats = collect_updates(
+            rx,
+            TaskBudget::new(Instant::now(), RPC_IDLE),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
         assert!(stats.partial);
         assert_eq!(stats.seen, 119);
     }

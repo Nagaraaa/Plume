@@ -306,17 +306,21 @@ async function inspectKept({
   await shot("end")
   if (!oldDetailed) await press(summary, label, true)
   if (!before) {
-    const all = result.locator(".selectVisible")
-    await all.click()
+    // The fixture contains two personal settings, neither eligible for bulk selection.
+    assert.equal(await result.locator(".selectVisible").count(), 0)
     const candidates = result.locator(detailed ? ".file" : ".directRow")
-    assert.equal(await candidates.getByRole("checkbox", { checked: true }).count(), 2)
-    for (const hit of eligible) {
-      const target = candidates.filter({ has: page.getByText(hit.path, { exact: true }) })
-      assert(await target.getByRole("checkbox").isChecked())
+    const choices = eligible.map((hit) =>
+      candidates.filter({ has: page.getByText(hit.path, { exact: true }) }).getByRole("checkbox"),
+    )
+    assert.equal(choices.length, 2)
+    for (const choice of choices) {
+      await choice.click()
+      assert(await choice.isChecked())
     }
+    assert.equal(await candidates.getByRole("checkbox", { checked: true }).count(), 2)
     assert.equal(await rows.locator("button[aria-checked=true]").count(), 0)
     await shot("checked")
-    await all.click()
+    for (const choice of choices) await choice.click()
     if (detailed && count === 7) {
       const search = page.getByPlaceholder(english ? "Filter by path" : "Filtrer par chemin")
       await search.fill("HKLM")
@@ -441,7 +445,14 @@ async function replay(browser, scenario) {
     }
     const partial = scenario.includes("partial-")
     const noHits = scenario.includes("nohits-")
-    await (detailed ? page.locator(noHits ? ".empty" : ".findingResults") : direct).waitFor()
+    if (!before) {
+      // A recent uninstall opens the same simple results as an immediate scan.
+      await direct.waitFor()
+      if (detailed && !noHits) await press(button(english ? "Details" : "Détails"), "Détails")
+    }
+    if (detailed && (!noHits || before))
+      await page.locator(noHits ? ".empty" : ".findingResults").waitFor()
+    else await direct.waitFor()
     await page.locator(".overlay").waitFor({ state: "hidden" })
     assert.deepEqual((await verify()).scans, [mode])
     if (partial) {
@@ -518,14 +529,23 @@ async function replay(browser, scenario) {
         assert.equal(await check(windows).isChecked(), false)
         const row = rows.filter({ hasText: windows.path })
         const control = row.getByRole("button", { name: "Retirer avec Windows", exact: true })
+        // A row command cannot start a second cleanup while a selection is pending.
+        assert.equal(await control.count(), 0)
+        await press(button("Effacer la sélection"), "Effacer la sélection")
+        assert.deepEqual(await selected(), [false, false])
+        await verify()
         await shot("06-permission")
         await press(control, "Retirer avec Windows")
         expected.push({ ids: [windows.id], restore: false, recycle: false, selection: true })
         await row.getByText("Autorisation non accordée", { exact: true }).waitFor()
         await row.getByRole("button", { name: "Réessayer" }).waitFor()
-        assert.deepEqual(await selected(), [true, true])
+        assert.deepEqual(await selected(), [false, false])
         assert.equal(await check(windows).isChecked(), false)
         await shot("07-denied")
+        for (const f of eligible) await press(check(f), f.category)
+        assert.deepEqual(await selected(), [true, true])
+        assert.equal(await check(windows).isChecked(), false)
+        await verify()
         await press(button("Terminer"), "Terminer")
         await button("Détails de Aster Reader Beta").waitFor()
       } else {

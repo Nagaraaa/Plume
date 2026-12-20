@@ -1,11 +1,11 @@
 # Plume pour Windows
 
-Télécharge [Plume 0.14.0](https://github.com/Nagaraaa/Plume/releases/tag/v0.14.0). Lance `Plume.exe` directement ou extrais le ZIP portable. Utilise un seul exemplaire à la fois, avec ton compte habituel. Dans **Réglages → Langue**, choisis le français ou l’anglais.
+Télécharge [Plume 0.15.0](https://github.com/Nagaraaa/Plume/releases/tag/v0.15.0). Lance `Plume.exe` directement ou extrais le ZIP portable. Utilise un seul exemplaire à la fois, avec ton compte habituel. Dans **Réglages → Langue**, choisis le français ou l’anglais.
 
 ## Désinstaller une application
 
 1. Dans **Applications**, choisis le programme et clique sur **Désinstaller**. Vérifie la commande, confirme et suis les instructions de l’éditeur.
-2. Choisis **Normal** pour les dossiers et clés habituels ou **Avancé** pour chercher aussi des raccourcis et références Windows. Clique sur **Scanner**.
+2. Choisis **Normal** pour les dossiers et clés habituels ou **Avancé** pour chercher aussi des raccourcis et références Windows. Clique sur **Scanner**. Si le mode Normal ne propose rien à retirer, tu peux choisir **Scanner en mode avancé**.
 3. Coche les éléments à retirer dans **Fichiers et dossiers** et **Registre**, puis clique sur **Supprimer la sélection**. Vérifie les chemins avant de confirmer.
 
 Si Windows répertorie encore l’application, clique sur **Vérifier à nouveau**. Tu peux reprendre les retraits récents dans **Résidus**. Une recherche par nom seul permet uniquement de consulter les résultats.

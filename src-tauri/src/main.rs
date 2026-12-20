@@ -328,7 +328,7 @@ fn run_uninstaller(fresh: App) -> Res<Value> {
     log(&fresh.name, "Désinstallation demandée");
     let status = inventory::launch(&fresh)
         .inspect_err(|_| log(&fresh.name, "Désinstallation interrompue"))?;
-    let gone = inventory::wait_removed(&fresh)
+    let gone = inventory::wait_removed(&fresh, snapshot.as_ref())
         .inspect_err(|_| log(&fresh.name, "Vérification impossible"))?;
     let restart = status == inventory::Outcome::RestartRequested;
     let (receipt, pending) = if !gone && !restart {

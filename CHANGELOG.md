@@ -1,5 +1,12 @@
 # Versions
 
+## 0.15.0 · 20 décembre 2026
+
+- Passage en un clic au scan avancé quand le mode Normal ne propose aucun retrait.
+- Même liste de résidus lors de la reprise du scan d’une désinstallation récente.
+- Le bouton Désinstaller cible les applications cochées.
+- Meilleure identification des historiques de raccourcis et de certains profils par défaut. Les réglages personnalisés ou partagés restent protégés.
+
 ## 0.14.0 · 18 décembre 2026
 
 - Sélection groupée limitée aux caches vérifiés après désinstallation.

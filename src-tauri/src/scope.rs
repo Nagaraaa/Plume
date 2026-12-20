@@ -501,6 +501,9 @@ pub fn extend(out: &mut Vec<Item>, a: &App, mode: &str, current: &[App]) {
     if mode == "standard" {
         return;
     }
+    if mode == "deep" {
+        crate::residue::theme_hint(out, a, current);
+    }
     let short = basic_name(name);
     // Name-only shortcut matches are evidence, not proof of ownership.
     for dir in [

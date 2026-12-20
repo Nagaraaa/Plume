@@ -142,7 +142,7 @@ module.exports = async function vendorGuides({ p, btn, check, snap }) {
   assert.equal(await mode.inputValue(), "deep")
   assert.equal(await mode.locator("option[value=force]").count(), 0)
   assert.equal(await p.getByRole("checkbox", { name: /Tout sélectionner/ }).count(), 0)
-  assert(await btn("Mettre en quarantaine").isDisabled())
+  assert.equal(await btn("Supprimer la sélection").count(), 0)
   const scans = await calls("scan")
   assert.equal(scans.length, 1)
   assert.equal(scans[0].query, ea)
@@ -214,7 +214,7 @@ module.exports = async function vendorGuides({ p, btn, check, snap }) {
     assert.equal(scan.query, vanguard)
     assert.equal(scan.mode, "standard")
     assert(!scan.id && !scan.receipt && !scan.preview && !scan.target && !scan.source)
-    assert(await btn(en ? "Move to quarantine" : "Mettre en quarantaine").isDisabled())
+    assert.equal(await btn(en ? "Remove selected" : "Supprimer la sélection").count(), 0)
     for (const cmd of ["change_files", "recheck_uninstall", "check_external_removal"])
       assert.deepEqual(await calls(cmd), [])
   }

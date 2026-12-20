@@ -554,8 +554,8 @@ pub fn store() -> Res<Vec<App>> {
 }
 
 /// Confirm the disappearance of a Windows registration, not the removal of its files.
-pub fn wait_removed(a: &App) -> Res<bool> {
-    presence::wait_removed(a)
+pub fn wait_removed(a: &App, snapshot: Option<&crate::trace::Snapshot>) -> Res<bool> {
+    presence::wait_removed(a, snapshot)
 }
 
 pub fn registered(a: &App) -> Res<bool> {

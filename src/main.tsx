@@ -92,6 +92,7 @@ import { ScanChoice } from "./ScanChoice"
 import type { SearchTarget } from "./removals"
 import { DirectResults } from "./DirectResults"
 import { Findings } from "./Findings"
+import { directGroups } from "./findingSelection"
 import {
   InstallWatch,
   type WatchState,
@@ -375,6 +376,7 @@ function Workspace({
   const [probing, setProbing] = useState(false)
   const [stillListed, setStillListed] = useState(false)
   const [filesTab, setFilesTab] = useState(false)
+  const [details, setDetails] = useState(false)
   const [batchMode, setBatchMode] = useState<"standard" | "deep">("standard")
   const [queue, setQueue] = useState<QueueItem[]>([]),
     [resultError, setResultError] = useState(""),
@@ -392,6 +394,17 @@ function Workspace({
     [shortcuts, setShortcuts] = useState<{ name: string; path: string; scope: string }[]>([])
   const page = view === postPage && !scan ? 0 : view
   const currentScan = page === 2 || page === postPage ? scan?.request : undefined
+  const simpleResults = currentScan?.direct && !details && currentScan.mode !== "force"
+  const directItems = useMemo(
+    () => currentScan?.direct && scan
+      ? directGroups(scan.hits, pref.ignored, currentScan.title, scan.localFolders)
+      : undefined,
+    [currentScan, scan, pref.ignored],
+  )
+  // A list of kept items offers the same next step as an empty scan.
+  const suggestAdvanced = currentScan?.mode === "standard" && directItems &&
+    !directItems.regular.length && !directItems.individual.length &&
+    !scan?.error && !scan?.quarantined && !scan?.recycled
   const notes = modal === "uninstall" ? uninstallNotes(queue, catalog) : []
   const games = modal === "uninstall" ? battleNetGames(queue, catalog) : []
   const externalApp =
@@ -557,6 +570,10 @@ function Workspace({
     f?.catch((e) => notify(String(e)))
   }
   function browse(n: number, tools = false) {
+    if (n === 2 && !tools && scan?.request.direct && scan.request.from === 2 && page !== postPage) {
+      go(postPage)
+      return
+    }
     if (n === 2 && (tools !== filesTab || page === 2 || scan?.request.direct)) {
       setScan(null)
       setFilesTab(tools)
@@ -789,9 +806,8 @@ function Workspace({
   function closeScan() {
     setScan(null)
     markFiles([])
-    if (currentScan?.direct) {
-      search("")
-      go(0)
+    if (currentScan?.direct && currentScan.from === 2) {
+      go(2)
       return
     }
     if (currentScan?.review) {
@@ -805,11 +821,14 @@ function Workspace({
     ) {
       go(0)
       show("result")
-    } else if (currentScan?.from === 0) {
+    } else if (currentScan?.direct || currentScan?.from === 0) {
+      if (currentScan.direct) search("")
       go(0)
     }
   }
   function loadScan(request: ScanRequest) {
+    if (!request.direct || request.fields.receipt !== currentScan?.fields.receipt)
+      setDetails(false)
     markFiles([])
     setResultError("")
     return work(
@@ -887,13 +906,16 @@ function Workspace({
       },
     )
   }
-  function analyze(a: QueueItem, mode: Mode = pref.mode, removed = false, direct = false) {
+  function analyze(a: QueueItem, mode: Mode = pref.mode, removed = false, batchResult = false) {
     return loadScan({
       title: a.name,
       app: a,
       mode,
       removed,
-      direct: removed && direct,
+      direct: removed && !batchResult,
+      from: currentScan?.fields.receipt && currentScan.fields.receipt === a.receipt
+        ? currentScan.from
+        : page,
       allowManual: manualReview(a),
       fields: removed ? { id: a.id, receipt: a.receipt } : { id: a.id },
     })
@@ -917,7 +939,7 @@ function Workspace({
         fields: { id: preview.id, preview: true },
       })
     } else if (removal) {
-      void analyze({ ...removal.app, receipt: removal.receipt }, mode, true, scanChoice.completed)
+      void analyze({ ...removal.app, receipt: removal.receipt }, mode, true)
     } else {
       // Older activity is only a name suggestion. Never reconstruct a receipt or app ID.
       clean("manual", mode, name)
@@ -1193,7 +1215,7 @@ function Workspace({
     } else show("result")
   }
   function change(restore: boolean, marked: Finding[], recycle = false) {
-    const selection = !!currentScan?.direct && !restore && !recycle
+    const selection = !!(currentScan?.app || currentScan?.fields.query) && !restore && !recycle
     const systemBin = !restore && marked.some((a) => a.systemBin)
     work(
       selection || systemBin ? t("Suppression en cours", "Removing items") : recycle
@@ -1210,6 +1232,7 @@ function Workspace({
         })
         if (result.cancelled && !result.done.length && !result.errors.length && !result.denied?.length) return
         const completed = new Set(result.done)
+        if (selection && completed.size) setDetails(false)
         const recycled = marked.filter((item) => item.systemBin && completed.has(item.id)).length
         if (marked.some((a) => a.category === "Registre") && result.done.length) refresh()
         if (restore) aux(3)
@@ -1360,7 +1383,7 @@ function Workspace({
                 {i === 4 && <hr />}
                 <button
                   className={
-                    (inTools && !(page === watchPage && watch?.active) ? 5 : page === postPage ? 0 : page) === i
+                    (inTools && !(page === watchPage && watch?.active) ? 5 : page === postPage ? (currentScan?.from === 2 ? 2 : 0) : page) === i
                       ? "current"
                       : ""
                   }
@@ -1438,7 +1461,7 @@ function Workspace({
               action={() => go(5)}
             />
           )}
-          {currentScan && !currentScan.direct && (
+          {currentScan && !simpleResults && !(currentScan.direct && scan?.error) && (
             <Btn icon={ArrowLeft} label={t("Retour", "Back")} action={closeScan} />
           )}
           {currentScan?.fields.preview ? (
@@ -1462,28 +1485,42 @@ function Workspace({
             <h1 title={pageTitle}>{pageTitle}</h1>
           )}
           <i />
-          {currentScan?.direct && !scan?.error && (
+          {currentScan && simpleResults && !scan?.error && (
             <div className="row scanControls">
-              <Btn label={t("Changer de mode", "Change mode")} icon={ScanLine}
-                action={() => {
-                  const { app, fields } = currentScan
-                  if (app && fields.receipt)
-                    chooseScan({ name: app.name, completed: true, removal: { app, receipt: fields.receipt } })
-                }} />
+              {!!scan?.hits.length && (
+                <Btn label={t("Détails", "Details")} action={() => setDetails(true)} />
+              )}
+              {!suggestAdvanced && (
+                <Btn label={t("Changer de mode", "Change mode")} icon={ScanLine}
+                  action={() => {
+                    const { app, fields, mode } = currentScan
+                    if (app && fields.receipt)
+                      chooseScan({ name: app.name, completed: true, removal: { app, receipt: fields.receipt },
+                        lastMode: mode === "deep" ? "deep" : "standard" })
+                  }} />
+              )}
               <Btn title={t("Réanalyser · F5", "Scan again · F5")} icon={RefreshCw}
                 action={() => loadScan(currentScan)} />
             </div>
           )}
-          {currentScan && !currentScan.direct && (
+          {currentScan && !simpleResults && !(currentScan.direct && scan?.error) && (
             <div className="row scanControls">
+              {directItems && currentScan.mode !== "force" && (
+                <Btn label={t("Liste", "List")} action={() => {
+                  const { regular, individual } = directItems
+                  const visible = new Set([...regular, ...individual].map(item => item.id))
+                  markFiles(previous => previous.filter(id => visible.has(id)))
+                  setDetails(false)
+                }} />
+              )}
               {(currentScan.app || currentScan.fields.query) && (
                 <select
                   aria-label={t("Mode de recherche", "Scan mode")}
                   value={currentScan.mode}
                   onChange={(e) => loadScan({ ...currentScan, mode: e.target.value as Mode })}
                 >
-                  <option value="standard">{t("Recherche ciblée", "Targeted scan")}</option>
-                  <option value="deep">{t("Recherche approfondie", "Deep scan")}</option>
+                  <option value="standard">Normal</option>
+                  <option value="deep">{t("Avancé", "Advanced")}</option>
                   {(currentScan.allowManual || currentScan.fields.target) && (
                     <option value="force">{t("Retrait manuel", "Manual removal")}</option>
                   )}
@@ -1790,10 +1827,10 @@ function Workspace({
                         style={rowsStyle}
                         className={
                           "grid entry " +
-                          (active?.id === a.id
-                            ? "selected"
-                            : batch.includes(a.id)
-                              ? "checked"
+                          (batch.includes(a.id)
+                            ? "checked"
+                            : active?.id === a.id && !chosen.length
+                              ? "selected"
                               : "")
                         }
                         onClick={(e) => {
@@ -1917,6 +1954,9 @@ function Workspace({
                         {t(chosen.length > 1 ? "sélectionnées" : "sélectionnée", "selected")}{" "}
                         <X />
                       </button>
+                      {chosen.length === 1 && (
+                        <span className="ellipsis batchName" title={chosen[0].name}>{chosen[0].name}</span>
+                      )}
                       <i />
                       <Btn
                         style="danger"
@@ -1940,6 +1980,7 @@ function Workspace({
                 <Inspector
                   key={active.id}
                   item={active}
+                  selecting={chosen.length > 0}
                   close={() => select("")}
                   remove={() => ask([active])}
                   help={() => chooseScan({ name: active.name, preview: active })}
@@ -2072,7 +2113,7 @@ function Workspace({
             level={pref.mode}
           />
         )}
-        {currentScan?.direct && scan && (
+        {directItems && (simpleResults || scan?.error) && currentScan && scan && (
           <DirectResults
             key={scan.revision}
             report={scan}
@@ -2080,20 +2121,21 @@ function Workspace({
               setScan(null)
               go(3)
             }}
-            name={currentScan.title}
+            groups={directItems}
             deep={currentScan.mode === "deep"}
             ignored={pref.ignored}
             marks={marks}
             mark={markFiles}
             move={(items) => change(false, items)}
             retry={() => loadScan(currentScan)}
+            advanced={suggestAdvanced ? () => loadScan({ ...currentScan, mode: "deep" }) : undefined}
             finish={closeScan}
           />
         )}
         {currentScan && !currentScan.direct && scan?.error && (
           <Empty icon={TriangleAlert}>{localize(scan.error)}</Empty>
         )}
-        {((currentScan && !currentScan.direct && !scan?.error) || page === 3) && (
+        {((currentScan && !simpleResults && !scan?.error) || page === 3) && (
           <Findings
             key={page + "-" + scan?.revision}
             appScan={
@@ -2107,6 +2149,7 @@ function Workspace({
             deepScan={
               currentScan &&
               currentScan.mode === "standard" &&
+              !scan?.quarantined && !scan?.recycled &&
               (currentScan.app || currentScan.fields.query)
                 ? () => loadScan({ ...currentScan, mode: "deep" })
                 : undefined
@@ -2259,7 +2302,7 @@ function Workspace({
                     className={pref.mode === m ? "on" : ""}
                     onClick={() => settings({ mode: m })}
                   >
-                    {m === "standard" ? t("Ciblée", "Targeted") : t("Approfondie", "Deep")}
+                    {m === "standard" ? "Normal" : t("Avancé", "Advanced")}
                   </button>
                 ))}
               </div>
@@ -2366,15 +2409,15 @@ function Workspace({
           <hr />
           <button role="menuitem" onClick={() => analyze(context.app, "deep")}>
             <FolderSearch />
-            {t("Recherche approfondie", "Deep scan")}
+            {t("Scanner en mode avancé", "Run advanced scan")}
           </button>
-          {!context.app.protected && (
+          {!chosen.length && !context.app.protected && (
             <button role="menuitem" onClick={() => ask([context.app], true)}>
               <ShieldCheck />
               {t("Options de désinstallation", "Uninstall options")}
             </button>
           )}
-          {!context.app.protected && (
+          {!chosen.length && !context.app.protected && (
             <button role="menuitem" onClick={() => ask([context.app])}>
               <Trash2 />
               {t("Désinstaller…", "Uninstall…")}
@@ -2582,8 +2625,8 @@ function Workspace({
                     setBatchMode(e.target.value === "deep" ? "deep" : "standard")
                   }
                 >
-                  <option value="standard">{t("Ciblée", "Targeted")}</option>
-                  <option value="deep">{t("Approfondie", "Deep")}</option>
+                  <option value="standard">Normal</option>
+                  <option value="deep">{t("Avancé", "Advanced")}</option>
                 </select>
               </div>
             )}
@@ -2594,7 +2637,7 @@ function Workspace({
                   key={a.id}
                   onClick={() => {
                     show("")
-                    analyze(a, batchMode, true)
+                    analyze(a, batchMode, true, true)
                   }}
                 >
                   <FolderSearch />

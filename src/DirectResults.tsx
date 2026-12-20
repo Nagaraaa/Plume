@@ -5,13 +5,15 @@ import {
   Folder,
   Minus,
   RotateCcw,
+  ScanLine,
   Shield,
+  X,
   TriangleAlert,
 } from "lucide-react"
 import { Btn, Empty, toggle } from "./components"
 import { KeptSummary } from "./KeptSummary"
 import { lockedReason } from "./findingReason"
-import { directGroups, historyValue, isMachineItem, isSharedValue } from "./findingSelection"
+import { type directGroups, historyValue, isMachineItem, isSharedValue } from "./findingSelection"
 import { useI18n } from "./i18n"
 import { scanWarning } from "./scanWarning"
 import type { Finding } from "./model"
@@ -20,20 +22,20 @@ import "./directResults.css"
 type Props = {
   report: {
     hits: Finding[]
-    localFolders?: string[]
     error?: string
     incomplete?: string[]
     denied?: string[]
     quarantined?: number
     recycled?: number
   }
-  name: string
+  groups: ReturnType<typeof directGroups>
   deep: boolean
   ignored: string[]
   marks: string[]
   mark: (ids: string[]) => void
   move: (rows: Finding[]) => void
   retry: () => void
+  advanced?: () => void
   finish: () => void
   restore: () => void
 }
@@ -42,20 +44,21 @@ const isKey = (item: Finding) => item.category === "Registre" || isSharedValue(i
 
 export function DirectResults({
   report,
-  name,
+  groups,
   deep,
   ignored,
   marks,
   mark,
   move,
   retry,
+  advanced,
   finish,
   restore,
 }: Props) {
   const locale = useI18n()
   const { t, term, size, number } = locale
   const { hits, error, incomplete = [], denied = [], quarantined = 0, recycled = 0 } = report
-  const { regular, individual, locked } = directGroups(hits, ignored, name, report.localFolders)
+  const { regular, individual, locked } = groups
   const eligible = [...regular, ...individual]
   const files = eligible.filter((item) => !isKey(item))
   const keys = eligible.filter(isKey)
@@ -136,7 +139,7 @@ export function DirectResults({
             {content}
           </button>
         )}
-        {kind === "individual" && item.systemBin && (
+        {kind === "individual" && item.systemBin && !chosen.length && (
           <Btn
             icon={Shield}
             label={
@@ -178,7 +181,9 @@ export function DirectResults({
               <span className="check" aria-hidden="true">
                 {all ? <Check /> : checked ? <Minus /> : null}
               </span>
-              {t("Sélectionner les caches", "Select caches")}
+              {all
+                ? t("Désélectionner les caches", "Deselect caches")
+                : t("Sélectionner les caches", "Select caches")}
               <span aria-hidden="true">({number(regular.length)})</span>
             </button>
           )}
@@ -195,9 +200,11 @@ export function DirectResults({
             <Btn label={t("Réessayer", "Retry")} action={retry} />
           </Empty>
         ) : !hits.length ? (
-          <Empty icon={warning ? TriangleAlert : Check}>
+          <Empty icon={warning ? TriangleAlert : advanced ? ScanLine : Check}>
             <span role="status">
-              {removed ? moved : warning || t("Aucun résidu trouvé", "No leftovers found")}
+              {removed ? moved : warning || (deep
+                ? t("Aucun résidu trouvé", "No leftovers found")
+                : t("Aucun résidu trouvé en mode Normal", "No leftovers found in Normal mode"))}
             </span>
             {removed > 0 && warning && <span>{warning}</span>}
           </Empty>
@@ -235,16 +242,27 @@ export function DirectResults({
         )}
         <i />
         {!error && chosen.length > 0 && (
-          <span role="status" className="muted">
-            {number(chosen.length)}{" "}
-            {t(chosen.length > 1 ? "sélectionnés" : "sélectionné", "selected")}
-          </span>
+          <div className="row">
+            <span role="status" className="muted">
+              {number(chosen.length)}{" "}
+              {t(chosen.length > 1 ? "sélectionnés" : "sélectionné", "selected")}
+            </span>
+            <Btn title={t("Effacer la sélection", "Clear selection")} icon={X}
+              style="flat tiny" action={() => mark([])} />
+          </div>
         )}
         <Btn
           label={t("Terminer", "Finish")}
-          style={!error && eligible.length ? "" : "primary"}
+          style={advanced || (!error && eligible.length) ? "" : "primary"}
           action={finish}
         />
+        {advanced && (
+          <Btn
+            style="primary"
+            label={t("Scanner en mode avancé", "Run advanced scan")}
+            action={advanced}
+          />
+        )}
         {!error && eligible.length > 0 && (
           <Btn
             style="primary"

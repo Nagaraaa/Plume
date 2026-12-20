@@ -3,8 +3,11 @@
 //! malformed entry vetoes the entire rename, including a nonempty history.
 use super::{options, Product, Product::*};
 use crate::machine_key;
+use sha2::{Digest, Sha256};
 use std::ptr;
-use windows_sys::Win32::System::Registry::{RegEnumValueW, REG_BINARY, REG_DWORD, REG_SZ};
+use windows_sys::Win32::System::Registry::{
+    RegEnumValueW, REG_BINARY, REG_DWORD, REG_MULTI_SZ, REG_SZ,
+};
 use winreg::RegKey;
 
 #[derive(Clone, Copy)]
@@ -14,6 +17,10 @@ enum Form {
     Layout,
     Blank,
     Fixed(usize),
+    Literal(&'static str),
+    Dword(u32),
+    EmptyList,
+    QtDefault(&'static str),
 }
 use Form::*;
 
@@ -22,6 +29,18 @@ fn accepted(form: Form, kind: u32, data: &[u8]) -> bool {
         Number => kind == REG_DWORD && data.len() == 4,
         Zero => kind == REG_DWORD && data == [0; 4],
         Fixed(n) => kind == REG_BINARY && data.len() == n,
+        Literal(text) => {
+            kind == REG_SZ
+                && data
+                    .iter()
+                    .copied()
+                    .eq(text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes))
+        }
+        Dword(n) => kind == REG_DWORD && data == n.to_le_bytes(),
+        EmptyList => kind == REG_MULTI_SZ && matches!(data, [0, 0] | [0, 0, 0, 0]),
+        QtDefault(digest) => {
+            kind == REG_BINARY && crate::residue::hex(&Sha256::digest(data)) == digest
+        }
         Blank => kind == REG_SZ && (data.is_empty() || data == [0; 2]),
         Layout => {
             if kind != REG_SZ || data.len() > 512 || !data.len().is_multiple_of(2) {
@@ -50,6 +69,44 @@ type Fields = &'static [(Form, &'static [&'static str])];
 
 fn fields(product: Product, child: &str) -> Option<Fields> {
     Some(match (product, child) {
+        // Only the observed initial preferences. Qt stores opaque state here
+        // too. Equal lengths do not establish that the layout is unchanged.
+        (DbBrowser, "databrowser") => &[
+            (Literal("false"), &["indent_compact"]),
+            (Literal("true"), &["auto_switch_mode", "editor_word_wrap"]),
+        ],
+        (DbBrowser, "editor") => &[(
+            Literal("@Invalid()"),
+            &["splitter1_sizes", "splitter2_sizes"],
+        )],
+        (DbBrowser, "General") => &[
+            (Literal("en_US"), &["language"]),
+            (EmptyList, &["recentFileList"]),
+        ],
+        (DbBrowser, "MainWindow") => &[
+            (
+                QtDefault("b6363b15446071af1f9b6c451fa5f44bb5ca942d4ce6bdc1a2ef1a334f05f198"),
+                &["geometry"],
+            ),
+            (
+                QtDefault("0cfd976c7e39430460e0490a50b5f899e54efbcd25c11e0e085b936e09b0dfe0"),
+                &["windowState"],
+            ),
+            (Literal("structure browser pragmas query"), &["openTabs"]),
+        ],
+        (DbBrowser, "PlotDock") => &[
+            (
+                QtDefault("18767bd9713744f48f1e9361bfdd54d81796ec25bb17da8a9bb32d6647e466ab"),
+                &["splitterSize"],
+            ),
+            (Dword(1), &["lineType"]),
+            (Dword(4), &["pointShape"]),
+        ],
+        (DbBrowser, "SchemaDock") => &[
+            (Literal("true"), &["dropSelectQuery", "dropEnquotedNames"]),
+            (Literal("false"), &["dropQualifiedNames"]),
+        ],
+        (DbBrowser, "SQLLogDock") => &[(Literal("Application"), &["Log"])],
         (WinDirStat, "Cleanups") => &[(Zero, &["Count"])],
         (WinDirStat, "DriveSelect") => &[
             (
@@ -331,7 +388,7 @@ fn preferences(key: &RegKey, fields: Fields) -> Option<()> {
     if info.sub_keys != 0
         || info.values as usize != count
         || info.max_value_name_len >= 96
-        || info.max_value_len > 512
+        || info.max_value_len > 1024
     {
         return None;
     }
@@ -343,7 +400,7 @@ fn preferences(key: &RegKey, fields: Fields) -> Option<()> {
     }
     for i in 0..info.values {
         let mut name = [0u16; 96];
-        let mut data = [0u8; 512];
+        let mut data = [0u8; 1024];
         let mut name_length = name.len() as u32;
         let mut size = data.len() as u32;
         let mut kind = 0;
@@ -387,6 +444,22 @@ fn child(key: &RegKey, name: &str) -> Option<RegKey> {
 pub(in super::super) fn validate(product: Product, key: &RegKey) -> Option<()> {
     machine_key::ordinary_name(key)?;
     match product {
+        DbBrowser => {
+            let sections = [
+                "databrowser",
+                "editor",
+                "General",
+                "MainWindow",
+                "PlotDock",
+                "SchemaDock",
+                "SQLLogDock",
+            ];
+            container(key, sections.len() as u32)?;
+            for name in sections {
+                preferences(&child(key, name)?, fields(product, name)?)?;
+            }
+            Some(())
+        }
         HeidiSql => preferences(key, fields(product, "")?),
         KDiff3 => {
             container(key, 1)?;

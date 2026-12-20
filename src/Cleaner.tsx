@@ -205,8 +205,8 @@ export function Cleaner({
                 value={scanMode}
                 onChange={(e) => setMode(e.target.value as Mode)}
               >
-                <option value="standard">{term("Ciblée")}</option>
-                <option value="deep">{term("Approfondie")}</option>
+                <option value="standard">Normal</option>
+                <option value="deep">{t("Avancé", "Advanced")}</option>
                 {picked && <option value="force">{term("Retrait manuel")}</option>}
               </select>
               <button className="btn primary" type="submit" disabled={name.trim().length < 3}>

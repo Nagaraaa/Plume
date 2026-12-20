@@ -87,7 +87,9 @@ impl Snapshot {
         }
         let values = crate::registry::value::capture(app);
         let user_tree = crate::registry::tree::capture(app);
-        (!values.is_empty() || user_tree.is_some()).then_some(Self {
+        let residues = crate::residue::capture(app);
+        (!values.is_empty() || user_tree.is_some() || residues.is_some()).then_some(Self {
+            residues,
             values,
             user_tree,
             ..Self::default()

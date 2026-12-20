@@ -35,7 +35,8 @@ module.exports = async function residuePreview({ p, btn, check, snap }) {
   await recent.click()
   assert.deepEqual((await commands()).map((c) => c.cmd), ["uninstall"])
   await deep()
-  await p.getByRole("status").filter({ hasText: "Entrée retirée de Windows" }).waitFor()
+  await p.locator(".directResults").waitFor()
+  await p.getByRole("status").filter({ hasText: "Désinstallation terminée" }).waitFor()
   const session = await commands()
   assert.deepEqual(session.map((c) => c.cmd), ["uninstall", "scan"])
   assert.equal(session[1].opt.mode, "deep")
@@ -43,28 +44,32 @@ module.exports = async function residuePreview({ p, btn, check, snap }) {
   assert.equal(session[1].opt.receipt, "receipt-app1")
   await check()
   await snap("reprise-session")
-  await btn("Retour").click()
+  await btn("Terminer").click()
   await recent.waitFor()
 
   // Only the journal survives a restart. No live receipt or uninstaller is available.
   await p.reload()
   const name = "PolarisNotes 3.12.4-127"
   await p.evaluate((name) => {
-    window.sampleHistory = [{ name, action: "Entrée retirée de Windows", date: "14/12/2026 10:15" }]
+    window.sampleHistory = [
+      { name, action: "Analyse approfondie · 2 résultats", date: "14/12/2026 10:16", receipt: "expired" },
+      { name, action: "Entrée retirée de Windows", date: "14/12/2026 10:15" },
+    ]
   }, name)
   await btn("Résidus").click()
   await p.getByRole("button", { name: /^PolarisNotes .*Analyser$/ }).click()
-  await p.getByText(/Recherche par nom/).waitFor()
+  await p.getByText(/Avec le nom seul/).waitFor()
   await check()
   await snap("reprise-nom")
   assert.deepEqual(await commands(), [])
-  await deep()
+  assert(await choice.getByRole("radio", { name: "Avancé", exact: true }).isChecked())
+  await choice.getByRole("button", { name: "Scanner", exact: true }).click()
   await p.getByText("Tous les éléments restent en place").waitFor()
   await p.locator(".file.protected .findingReason").filter({ hasText: /Le nom seul/ }).waitFor()
   assert.equal(await p.getByRole("checkbox").count(), 0)
   assert.equal(await p.getByLabel("Mode de recherche").locator("option[value=force]").count(), 0)
-  assert(await btn("Mettre en quarantaine").isDisabled())
-  assert.equal(await btn("Recherche approfondie").count(), 0)
+  assert.equal(await btn("Supprimer la sélection").count(), 0)
+  assert.equal(await btn("Scanner en mode avancé").count(), 0)
   const history = await commands()
   assert.deepEqual(history.map((c) => c.cmd), ["scan"])
   assert.equal(history[0].opt.id, null)
@@ -85,12 +90,13 @@ module.exports = async function residuePreview({ p, btn, check, snap }) {
   await btn("Résidus").click()
   await recent.click()
   await deep()
+  await btn("Détails").click()
   const results = p.locator(".findingResults")
   const group = results.getByRole("region", { name: "À vérifier" })
   const reviewed = group.getByRole("checkbox")
   const regular = results.locator(".file.selectable:not(.reviewed)").getByRole("checkbox")
   const locked = results.locator(".file.protected")
-  const remove = btn("Retirer la sélection")
+  const remove = btn("Supprimer la sélection")
   await group.waitFor()
   assert.equal(await reviewed.count(), 2)
   assert.equal(await locked.count(), 1)
@@ -102,7 +108,7 @@ module.exports = async function residuePreview({ p, btn, check, snap }) {
   assert.match(await all.innerText(), /\(1\)/)
   await all.click()
   assert(await regular.isChecked())
-  assert(await btn("Mettre en quarantaine").isEnabled())
+  assert(await remove.isEnabled())
   await reviewed.first().click({ modifiers: ["Shift"] })
   await group.locator(".file b").last().click({ modifiers: ["Shift"] })
   assert.equal(await group.locator(".checked").count(), 0)
@@ -112,7 +118,7 @@ module.exports = async function residuePreview({ p, btn, check, snap }) {
   assert.equal(await group.locator(".checked").count(), 0)
 
   await reviewed.first().click()
-  assert(await btn("Mettre en quarantaine").isEnabled())
+  assert(await remove.isEnabled())
   await reviewed.last().click()
   assert.equal(await group.locator(".checked").count(), 2)
   assert(await remove.isEnabled())
@@ -131,14 +137,14 @@ module.exports = async function residuePreview({ p, btn, check, snap }) {
   await snap("residus-a-verifier")
 
   await remove.click()
-  await p.getByText("3 éléments · Corbeille et quarantaine", { exact: true }).waitFor()
+  await p.getByText("3 éléments supprimés", { exact: true }).waitFor()
   const changes = (await commands()).filter((c) => c.cmd === "change_files")
   assert.deepEqual(changes.map((c) => c.opt), [
-    { ids: ["ordinary", "profile", "machine"], restore: false, recycle: false },
+    { ids: ["ordinary", "profile", "machine"], restore: false, recycle: false, selection: true },
   ])
   assert.deepEqual(await p.evaluate(() => window.binned), ["machine"])
-  assert.equal(await results.locator(".file").count(), 1)
-  assert.equal(await locked.count(), 1)
+  assert.equal(await p.locator(".directLocked .directItem").count(), 1)
+  assert.equal(await p.locator(".directResults [role=checkbox]").count(), 0)
   await btn("Récupération").click()
   await results.locator(".file").nth(1).waitFor()
   assert.equal(await results.locator(".file").count(), 2)

@@ -1,13 +1,11 @@
 import { useEffect, useRef, useState } from "react"
 import {
-  Archive,
-  ArrowRight,
   Check,
   ChevronLeft,
   ChevronRight,
   FileText,
   Folder,
-  FolderOpen,
+  ScanLine,
   AudioLines,
   MousePointer2,
   RotateCcw,
@@ -22,7 +20,7 @@ function Selection({ step }: { step: number }) {
   const { t } = useI18n()
   const apps = step === 0
   const restore = step === 3
-  const Action = apps ? Trash2 : restore ? RotateCcw : Archive
+  const Action = restore ? RotateCcw : Trash2
   const label = apps
     ? t("Désinstaller", "Uninstall")
     : restore
@@ -67,24 +65,23 @@ function Selection({ step }: { step: number }) {
   )
 }
 
-function Transfer() {
+function ScanExample() {
   const { t } = useI18n()
   return (
-    <div className="tourTransfer">
-      <div>
-        <FolderOpen />
-        Cache
+    <div className="tourList tourScan">
+      <div className="tourItem tourChosen">
+        <span className="tourBox"><Check /></span>
+        Normal
+        <span>{t("Recommandé", "Recommended")}</span>
       </div>
-      <div className="tourPath">
-        <ArrowRight />
-        <span>
-          <FileText />
-        </span>
+      <div className="tourItem">
+        <span className="tourBox" />
+        {t("Avancé", "Advanced")}
       </div>
-      <div className="tourVault">
-        <Archive />
-        {t("Récupération", "Recovery")}
+      <div className="tourActions">
+        <span className="tourTarget"><ScanLine />{t("Scanner", "Scan")}</span>
       </div>
+      <MousePointer2 className="tourPointer" />
     </div>
   )
 }
@@ -163,7 +160,7 @@ export function Tutorial({ close }: { close: () => void }) {
       </div>
       <div className="tourFrame">
         <div key={step + "-" + play} className="tourScene" aria-hidden="true">
-          {step === 2 ? <Transfer /> : <Selection step={step} />}
+          {step === 1 ? <ScanExample /> : <Selection step={step} />}
         </div>
         <button
           type="button"

@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Nagaraaa/Plume/releases/tag/v0.14.0"><strong>Download 0.14.0</strong></a> · <a href="https://nagaraaa.github.io/Plume/?lang=en"><strong>Try the browser demo</strong></a> · <a href="#build-on-windows">Build from source</a>
+  <a href="https://github.com/Nagaraaa/Plume/releases/tag/v0.15.0"><strong>Download 0.15.0</strong></a> · <a href="https://nagaraaa.github.io/Plume/?lang=en"><strong>Try the browser demo</strong></a> · <a href="#build-on-windows">Build from source</a>
 </p>
 
 Plume runs the publisher’s uninstaller, then scans for leftover files, shortcuts and registry entries. Review each result, keep your preferences for a future reinstall and remove only what you select.
@@ -19,12 +19,12 @@ Plume runs the publisher’s uninstaller, then scans for leftover files, shortcu
 
 ## Run Plume
 
-Download `Plume.exe` or extract the [portable ZIP](https://github.com/Nagaraaa/Plume/releases/download/v0.14.0/Plume-v0.14.0-windows-x64.zip). Run the EXE with your usual Windows account. Plume requires WebView2 and Windows PowerShell 5.1.
+Download `Plume.exe` or extract the [portable ZIP](https://github.com/Nagaraaa/Plume/releases/download/v0.15.0/Plume-v0.15.0-windows-x64.zip). Run the EXE with your usual Windows account. Plume requires WebView2 and Windows PowerShell 5.1.
 
-**0.14.0 is a preview without a Windows Authenticode signature.** In-app updates verify a signed manifest and the downloaded EXE. [Security and reporting](SECURITY.md)
+**0.15.0 is a preview without a Windows Authenticode signature.** In-app updates verify a signed manifest and the downloaded EXE. [Security and reporting](SECURITY.md)
 
 1. Select an app, choose **Uninstall** and finish the publisher’s wizard.
-2. Choose **Normal** or **Advanced**, then **Scan**.
+2. Choose **Normal** or **Advanced**, then **Scan**. If Normal offers nothing to remove, choose **Run advanced scan**.
 3. Review the files and registry entries, click **Remove selected** and confirm the paths.
 
 **Recovery → Restore** brings back supported items removed by Plume. Restore history entries before reinstalling the app. Plume cannot undo the publisher’s uninstall. Folders removed with **Remove with Windows** go to the Recycle Bin. Leave locked items in place.

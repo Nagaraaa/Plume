@@ -619,6 +619,11 @@ kbd {
   border-top: 1px solid var(--border);
   flex: none;
 }
+.batchName {
+  min-width: 0;
+  color: var(--text);
+  font-weight: 600;
+}
 .status em {
   font-style: normal;
   padding: 0 6px;

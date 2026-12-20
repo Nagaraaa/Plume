@@ -129,8 +129,9 @@ function supportedRegistryPath(item: Finding) {
   if (historyValue(item)) return supportedHistory(item)
   if (item.note === "Historique du raccourci" || item.note === "Historique des notifications" ||
       item.path.toLowerCase().startsWith(historyRoot.toLowerCase())) return false
-  if (/^HKCU\\Software\\(?:WinDirStat(?:\\|$)|KDE e\.V\.\\KDiff3(?:\\|$))/i.test(item.path)) {
+  if (/^HKCU\\Software\\(?:(?:WinDirStat|sqlitebrowser)(?:\\|$)|KDE e\.V\.\\KDiff3(?:\\|$))/i.test(item.path)) {
     return (item.path === "HKCU\\Software\\WinDirStat\\WinDirStat" ||
+            item.path === "HKCU\\Software\\sqlitebrowser\\sqlitebrowser" ||
             item.path === "HKCU\\Software\\KDE e.V.\\KDiff3") &&
       !needsReview(item) && item.path.split("\\").at(-1) === item.name &&
       isUserTree(item) && sha256.test(item.digest!.slice(userTreePrefix.length))

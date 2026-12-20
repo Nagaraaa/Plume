@@ -27,6 +27,22 @@ describe("post-uninstall scan", () => {
       { name, date: entry.date },
     ])
   })
+  it("only preselects the most recent mode within the same removal", () => {
+    const deep = { ...entry, ...removal, action: "Analyse approfondie · 3 résultats · Partielle" }
+    const normal = { ...entry, action: "Analyse ciblée · 1 résultat" }
+    expect(recentTargets([], [deep, normal, entry], [])).toEqual([
+      { name, date: entry.date, lastMode: "deep" },
+    ])
+    expect(recentTargets([removal], [normal, deep, entry], [])).toEqual([
+      { name, date: entry.date, lastMode: "standard", removal },
+    ])
+    expect(recentTargets([], [entry, deep, entry], [])).toEqual([{ name, date: entry.date }])
+    expect(recentTargets([], [deep, entry], [app])).toEqual([])
+    expect(recentTargets([], [deep], [])).toEqual([])
+    for (const action of ["Retrait manuel · 4 résultats", "Analyse approfondie · x"]) {
+      expect(recentTargets([], [{ ...deep, action }, entry], [])).toEqual([{ name, date: entry.date }])
+    }
+  })
 
   it("keeps the most recent session receipt and date just once", () => {
     expect(

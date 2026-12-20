@@ -1,4 +1,4 @@
-//! Strict, observed layouts for three desktop registrations. A key name or a
+//! Strict, observed layouts for desktop registrations. A key name or a
 //! matching publisher never establishes ownership. The product key is the
 //! only rename target, even when its parent has the same name.
 use super::{matches_text, options, App};
@@ -23,12 +23,26 @@ const CATALOG: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
 const WDS: &str = "HKLM:{30CA2173-D51B-4B78-B89C-7F384EBDB728}";
 const HEIDI: &str = "HKLM:HeidiSQL_is1";
 const KDIFF: &str = "HKLM32:KDiff3";
+const DB: &str = "HKLM:{541AE182-7C1D-426C-8155-4867303B75A4}";
+// SQLite and SQLCipher share this profile. Both executables must belong
+// exclusively to this MSI, and both component registrations must disappear.
+const DB_COMPONENTS: [(&str, &str); 2] = [
+    (
+        "db browser for sqlite.exe",
+        "{A24553AE-FF4F-5EDF-A81B-9743BA66333D}",
+    ),
+    (
+        "db browser for sqlcipher.exe",
+        "{0A851EA5-C81A-5CA3-9F5A-495E545B8757}",
+    ),
+];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Product {
     WinDirStat,
     HeidiSql,
     KDiff3,
+    DbBrowser,
 }
 
 use Product::*;
@@ -39,12 +53,13 @@ impl Product {
             WDS => Some(WinDirStat),
             HEIDI => Some(HeidiSql),
             KDIFF => Some(KDiff3),
+            DB => Some(DbBrowser),
             _ => None,
         }
     }
 
     pub(super) fn at(path: &str) -> Option<Self> {
-        [WinDirStat, HeidiSql, KDiff3]
+        [WinDirStat, HeidiSql, KDiff3, DbBrowser]
             .into_iter()
             .find(|p| p.path() == path)
     }
@@ -54,6 +69,7 @@ impl Product {
             WinDirStat => r"HKCU\Software\WinDirStat\WinDirStat",
             HeidiSql => r"HKCU\Software\HeidiSQL",
             KDiff3 => r"HKCU\Software\KDE e.V.\KDiff3",
+            DbBrowser => r"HKCU\Software\sqlitebrowser\sqlitebrowser",
         }
     }
 
@@ -62,6 +78,7 @@ impl Product {
             WinDirStat => "WinDirStat",
             HeidiSql => "HeidiSQL",
             KDiff3 => "KDiff3",
+            DbBrowser => "sqlitebrowser",
         }
     }
 
@@ -70,6 +87,7 @@ impl Product {
             WinDirStat => Some("WinDirStat"),
             HeidiSql => None,
             KDiff3 => Some("KDE e.V."),
+            DbBrowser => Some(self.name()),
         }
     }
 
@@ -103,11 +121,20 @@ impl Product {
             WinDirStat => WDS,
             HeidiSql => HEIDI,
             KDiff3 => KDIFF,
+            DbBrowser => DB,
+        }
+    }
+
+    fn folder(self) -> &'static str {
+        if self == DbBrowser {
+            "DB Browser for SQLite"
+        } else {
+            self.name()
         }
     }
 
     fn directory(self, x86: bool) -> Option<PathBuf> {
-        let dir = empty_install::program_files(x86)?.join(self.name());
+        let dir = empty_install::program_files(x86)?.join(self.folder());
         inventory::reference_path(dir.to_str()?)
     }
 
@@ -116,6 +143,7 @@ impl Product {
             WinDirStat => &["windirstat.exe"],
             HeidiSql => &["heidisql.exe", "unins000.exe"],
             KDiff3 => &[r"bin\kdiff3.exe", "uninstall.exe", "kdiff3.ico"],
+            DbBrowser => &[DB_COMPONENTS[0].0, DB_COMPONENTS[1].0],
         }
     }
 
@@ -152,6 +180,14 @@ impl Product {
                     && app.icon.is_empty()
                     && app.uninstall == format!("MsiExec.exe /X{id}")
                     && args.eq_ignore_ascii_case(&format!("/x {id} /norestart"))
+            }
+            DbBrowser => {
+                app.name == self.folder()
+                    && app.scope == "PC"
+                    && app.publisher == "DB Browser for SQLite Team"
+                    && app.version == "3.13.1"
+                    && app.uninstall == format!("MsiExec.exe /I{id}")
+                    && crate::registry::value::msi_code(app) == Some(id)
             }
             HeidiSql | KDiff3 => {
                 let expected = match self {
@@ -194,11 +230,12 @@ impl Product {
         fields
             .iter()
             .all(|(field, text)| matches_text(key, field, text))
-            && if self == WinDirStat {
+            && if matches!(self, WinDirStat | DbBrowser) {
                 // Windows Installer can use REG_EXPAND_SZ for a literal
                 // MsiExec command. Never expand or normalize a variable.
-                let id = WDS.strip_prefix("HKLM:").unwrap();
-                let expected = format!("MsiExec.exe /X{id}");
+                let id = self.id().strip_prefix("HKLM:").unwrap();
+                let verb = if self == DbBrowser { "I" } else { "X" };
+                let expected = format!("MsiExec.exe /{verb}{id}");
                 app.uninstall == expected
                     && field(key, "UninstallString").as_deref() == Some(expected.as_str())
                     && key.get_value::<u32, _>("WindowsInstaller").ok() == Some(1)
@@ -215,7 +252,9 @@ impl Product {
     }
 
     fn related(self, text: &str) -> bool {
-        inventory::compact(text).contains(&self.name().to_ascii_lowercase())
+        let text = inventory::compact(text);
+        text.contains(&self.name().to_ascii_lowercase())
+            || (self == DbBrowser && (text.contains("dbbrowser") || text.contains("sqlcipher")))
     }
 
     // Include hidden registrations and both machine views as vetoes. A
@@ -286,6 +325,10 @@ impl Product {
     pub(super) fn capture(self, app: &App) -> Option<PathBuf> {
         let dir = self.directory(false)?;
         if !self.identity(app, &dir)
+            || (self == DbBrowser
+                && !DB_COMPONENTS.iter().all(|(file, component)| {
+                    crate::registry::value::component_owned(app, component, &dir.join(file), false)
+                }))
             || !shortcuts::executable_absent(&self.directory(true)?)
             || !shortcuts::exclusive_directory(app, &dir, &inventory::desktop())
             || self.files().iter().any(|name| {
@@ -300,13 +343,18 @@ impl Product {
     }
 
     pub(super) fn absent(self) -> bool {
-        self.directory(false).is_some_and(|dir| {
-            self.files()
+        (self != DbBrowser
+            || DB_COMPONENTS
                 .iter()
-                .all(|name| shortcuts::executable_absent(&dir.join(name)))
-        }) && self
-            .directory(true)
-            .is_some_and(|dir| shortcuts::executable_absent(&dir))
+                .all(|(_, id)| crate::registry::value::unclaimed(id)))
+            && self.directory(false).is_some_and(|dir| {
+                self.files()
+                    .iter()
+                    .all(|name| shortcuts::executable_absent(&dir.join(name)))
+            })
+            && self
+                .directory(true)
+                .is_some_and(|dir| shortcuts::executable_absent(&dir))
             && self.exclusive(None).is_some()
     }
 
@@ -358,7 +406,7 @@ pub(super) fn reserved(path: &str) -> bool {
     };
     let may_match =
         |left: &str, right: &str| cleanup::same_windows_name(left, right) != Some(false);
-    [WinDirStat, HeidiSql, KDiff3]
+    [WinDirStat, HeidiSql, KDiff3, DbBrowser]
         .iter()
         .any(|p| may_match(first, p.name()))
         || (may_match(first, "KDE e.V.")

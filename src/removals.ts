@@ -6,6 +6,7 @@ export type SearchTarget = {
   name: string
   removal?: Removal
   completed?: boolean
+  lastMode?: "standard" | "deep"
   external?: "game" | "app"
   preview?: AppInfo
   pending?: string
@@ -86,16 +87,23 @@ export function recentTargets(session: Removal[], history: Log[], installed: App
     }
     if (!result.has(id)) result.set(id, { name: app.name, removal })
   }
+  // Only remember the mode of the latest scan on this uninstall. History
+  // is newest first. It must never supply an installation ID or a receipt.
+  const modes = new Map<string, "standard" | "deep">()
   for (const entry of history) {
     if (!entry || typeof entry.name !== "string" || typeof entry.date !== "string") continue
     const name = entry.name.trim()
     const id = key(name)
     if (blocked.has(id)) continue
+    const scan = /^Analyse (ciblée|approfondie) · \d+ résultats?( · Partielle)?$/.exec(entry.action)
+    if (scan && !modes.has(id)) modes.set(id, scan[1] === "ciblée" ? "standard" : "deep")
     if (entry.action === "Entrée retirée de Windows") {
       const current = result.get(id)
       if (current) current.date = entry.date
       else if (name.length >= 3 && name.length <= 150 && !/[\\/:\r\n]/.test(name))
         result.set(id, { name, date: entry.date })
+      const target = result.get(id)
+      if (target && modes.has(id)) target.lastMode = modes.get(id)
       blocked.add(id)
     } else if (
       [

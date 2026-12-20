@@ -4,7 +4,7 @@ mod low;
 mod profiles;
 mod temporary;
 
-pub(crate) use profiles::hint as profile_hint;
+pub(crate) use profiles::{hint as profile_hint, theme_hint};
 
 use crate::{
     cleanup::{self, envpath, Item},
@@ -274,6 +274,7 @@ pub(crate) fn validate(item: &Item, content: &Path) -> bool {
         // Keep the older generic settings digest restorable on a name collision.
         && (profiles::Product::at(origin).is_some_and(|product| {
             let kind = Kind::Profile(product);
+            if product==profiles::Product::Theme && !temporary::known_parent(origin){return false;}
             if item.category != kind.category() || item.note != kind.label() { return false; }
             if origin != content && older_product(item).is_some()
                 && cleanup::vault().is_ok_and(|base| base.join(&item.id).join("contenu") == content)
@@ -455,6 +456,9 @@ impl Record {
             || !self.exclusive(app, current)
             || fingerprint::object_id(&self.path)? != self.object
         {
+            return None;
+        }
+        if matches!(kind,Kind::Profile(product) if !product.removed()) {
             return None;
         }
         if kind == Kind::Low && !self.declaration.as_ref()?.valid(app, &self.path) {

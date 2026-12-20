@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.15.0",
+    "fr": [
+      "Retrouvez la même liste de résidus en reprenant un scan.",
+      "Passez au mode Avancé en un clic si le scan Normal est vide.",
+      "Le bouton Désinstaller suit les applis cochées."
+    ],
+    "en": [
+      "See the same list of leftovers when you resume a scan.",
+      "Switch to Advanced in one click if Normal finds nothing.",
+      "Uninstall targets the apps you checked."
+    ]
+  },
+  {
     "version": "0.14.0",
     "fr": [
       "Sélectionnez les caches vérifiés en un clic et les réglages un par un.",

@@ -2,6 +2,7 @@
 //! show a hint. Moving it additionally requires a live pre-uninstall record,
 //! an exclusive installation and an unchanged, fully understood profile.
 mod dedicated;
+mod defaults;
 
 use super::{bind, hex, App, Kind, Proof, Record};
 use crate::{
@@ -27,9 +28,16 @@ pub(super) enum Product {
     GreenshotLocal,
     Mpc,
     Heidi,
+    Nomacs,
+    Theme,
+    GitExtensions,
+    XnView,
+    KeePassXc,
+    Kate,
+    MRemote,
 }
 
-const PRODUCTS: [Product; 7] = [
+const PRODUCTS: [Product; 14] = [
     Product::KeePass,
     Product::Vlc,
     Product::Notepad,
@@ -37,6 +45,13 @@ const PRODUCTS: [Product; 7] = [
     Product::GreenshotLocal,
     Product::Mpc,
     Product::Heidi,
+    Product::Nomacs,
+    Product::Theme,
+    Product::GitExtensions,
+    Product::XnView,
+    Product::KeePassXc,
+    Product::Kate,
+    Product::MRemote,
 ];
 const KEEP: &str = "Données personnelles possibles";
 const KEE_XML: &str = "KeePass.config.xml";
@@ -52,6 +67,12 @@ impl Product {
             Self::Greenshot | Self::GreenshotLocal => "Greenshot",
             Self::Mpc => "MPC-HC",
             Self::Heidi => "HeidiSQL",
+            Self::Nomacs | Self::Theme => "nomacs",
+            Self::GitExtensions => "GitExtensions",
+            Self::XnView => "XnViewMP",
+            Self::KeePassXc => "KeePassXC",
+            Self::Kate => "Kate",
+            Self::MRemote => "mRemoteNG",
         }
     }
 
@@ -60,20 +81,32 @@ impl Product {
             Self::GreenshotLocal => "Journal de l’application",
             Self::Mpc => "Liste de lecture de l’application",
             Self::Heidi => "Dossier de profil vide",
+            Self::Theme => "Cache temporaire vérifié",
             _ => "Préférences de l’application",
         }
     }
 
     fn layouts(self) -> impl Iterator<Item = Self> {
-        std::iter::once(self).chain((self == Self::Greenshot).then_some(Self::GreenshotLocal))
+        std::iter::once(self).chain(match self {
+            Self::Greenshot => Some(Self::GreenshotLocal),
+            Self::Nomacs => Some(Self::Theme),
+            _ => None,
+        })
     }
 
     pub(super) fn belongs_to(self, app: &App) -> bool {
         Self::identify(app).is_some_and(|p| p.layouts().any(|layout| layout == self))
     }
 
+    pub(super) fn removed(self) -> bool {
+        defaults::removed(self)
+    }
+
     pub(super) fn path(self) -> PathBuf {
-        let root = if self == Self::GreenshotLocal {
+        if self == Self::Theme {
+            return envpath("LOCALAPPDATA").join("Temp").join(self.folder());
+        }
+        let root = if matches!(self, Self::GreenshotLocal | Self::Kate | Self::MRemote) {
             "LOCALAPPDATA"
         } else {
             "APPDATA"
@@ -88,6 +121,9 @@ impl Product {
     // DisplayName and executable names alone are not authorization. Require
     // the original machine registration, architecture, publisher and version.
     pub(super) fn identify(app: &App) -> Option<Self> {
+        if app.kind == "MSI" {
+            return defaults::msi(app);
+        }
         if app.kind != "EXE"
             || app.protected
             || app.missing
@@ -114,6 +150,7 @@ impl Product {
             return None;
         }
         match (app.id.as_str(), app.publisher.as_str(), app.name.as_str()) {
+            ("HKLM32:Kate", "KDE e.V.", "Kate") if app.version == "26.12.0" => Some(Self::Kate),
             ("HKLM32:KeePassPasswordSafe2_is1", "Dominik Reichl", name)
                 if app.version.starts_with("2.")
                     && name == format!("KeePass Password Safe {}", app.version) =>
@@ -151,11 +188,16 @@ impl Product {
             {
                 Some(Self::Heidi)
             }
+            ("HKLM:XnView MP (x64)_is1", "Pierre-e Gougelet", "XnView MP (x64)")
+                if !app.inferred_metadata && app.version == "1.12.4.0" =>
+            {
+                Some(Self::XnView)
+            }
             _ => None,
         }
     }
 
-    fn executable(self, app: &App, programs: &Path) -> Option<PathBuf> {
+    fn executable(self, app: &App, programs: &Path, current: &[App]) -> Option<PathBuf> {
         let (dir, executable, uninstaller) = match self {
             Self::KeePass => ("KeePass Password Safe 2", "KeePass.exe", "unins000.exe"),
             Self::Vlc => (r"VideoLAN\VLC", "vlc.exe", "uninstall.exe"),
@@ -165,6 +207,16 @@ impl Product {
             }
             Self::Mpc => ("MPC-HC", "mpc-hc64.exe", "unins000.exe"),
             Self::Heidi => ("HeidiSQL", "heidisql.exe", "unins000.exe"),
+            Self::XnView => ("XnViewMP", "xnviewmp.exe", "unins000.exe"),
+            Self::Kate => {
+                return crate::registry::value::profile_launcher(app, current, r"bin\kate.exe")
+            }
+            Self::MRemote => {
+                return crate::registry::value::profile_launcher(app, current, "mremoteng.exe")
+            }
+            Self::Nomacs | Self::GitExtensions | Self::Theme | Self::KeePassXc => {
+                return defaults::executable(app, self, programs)
+            }
         };
         let dir = programs.join(dir);
         let exe = dir.join(executable);
@@ -200,6 +252,7 @@ impl Product {
                 .any(|value| {
                     let name = inventory::compact(value);
                     name.contains(&token)
+                        || (self == Self::XnView && name.contains("xnview"))
                         || (self == Self::Mpc
                             && (name.contains("mediaplayerclassic") || name.contains("mpcbe")))
                 })
@@ -209,7 +262,7 @@ impl Product {
 
     pub(super) fn capture(self, app: &App) -> Option<Proof> {
         if reviewed::known_folder(CSIDL_APPDATA)? != envpath("APPDATA")
-            || (self == Self::Greenshot
+            || (matches!(self, Self::Greenshot | Self::Kate | Self::MRemote)
                 && reviewed::known_folder(CSIDL_LOCAL_APPDATA)? != envpath("LOCALAPPDATA"))
             || !self.layouts().any(|product| product.path().is_dir())
         {
@@ -223,7 +276,12 @@ impl Product {
     }
 
     pub(super) fn capture_at(self, app: &App, programs: &Path, current: &[App]) -> Option<Proof> {
-        let exe = self.executable(app, programs)?;
+        let exe = self.executable(app, programs, current)?;
+        if self == Self::Nomacs
+            && !shortcuts::exclusive_directory(app, exe.parent()?.parent()?, current)
+        {
+            return None;
+        }
         if !shortcuts::exclusive_install(app, &exe, current) || self.peer(app, current) {
             return None;
         }
@@ -231,6 +289,9 @@ impl Product {
             .layouts()
             .filter_map(|product| {
                 let path = product.path();
+                if product == Self::Theme && !super::temporary::known_parent(&path) {
+                    return None;
+                }
                 let hash = bind(&path, &product.hash(&path, Some(&app.version))?)?;
                 let record = Record {
                     object: crate::fingerprint::object_id(&path)?,
@@ -262,6 +323,18 @@ impl Product {
     fn profile_hash(self, path: &Path, before: Option<&str>, recovery: bool) -> Option<String> {
         if !fingerprint::valid_path(path) || !cleanup::plain(path) {
             return None;
+        }
+        if matches!(
+            self,
+            Self::Theme
+                | Self::Nomacs
+                | Self::XnView
+                | Self::GitExtensions
+                | Self::KeePassXc
+                | Self::Kate
+                | Self::MRemote
+        ) {
+            return defaults::hash(self, path);
         }
         if matches!(
             self,
@@ -342,7 +415,13 @@ impl Product {
             Self::Greenshot => &["Greenshot.ini"],
             Self::GreenshotLocal => &["Greenshot.log", "greenshot.png"],
             Self::Mpc => &["default.mpcpl"],
-            Self::Heidi => &[],
+            Self::Heidi | Self::Theme => &[],
+            Self::Nomacs => &[r"Image Lounge\settings.ini"],
+            Self::GitExtensions => &[r"GitExtensions\GitExtensions.settings"],
+            Self::XnView => &["xnview.ini", "XnView.db", "Thumb.db"],
+            Self::KeePassXc => &["keepassxc.ini"],
+            Self::Kate => &["anonymous.katesession"],
+            Self::MRemote => &[],
         }
     }
 
@@ -353,7 +432,14 @@ impl Product {
                 | Self::Greenshot
                 | Self::GreenshotLocal
                 | Self::Mpc
-                | Self::Heidi => false,
+                | Self::Heidi
+                | Self::Nomacs
+                | Self::Theme
+                | Self::GitExtensions
+                | Self::KeePassXc
+                | Self::Kate
+                | Self::MRemote
+                | Self::XnView => false,
                 Self::Vlc => name == "ml.xspf",
                 Self::Notepad => matches!(
                     name,
@@ -377,7 +463,17 @@ impl Product {
         }
         let text = std::str::from_utf8(bytes).unwrap_or_default();
         match self {
-            Self::Greenshot | Self::GreenshotLocal | Self::Mpc | Self::Heidi => false,
+            Self::Greenshot
+            | Self::GreenshotLocal
+            | Self::Mpc
+            | Self::Heidi
+            | Self::Nomacs
+            | Self::Theme
+            | Self::GitExtensions
+            | Self::KeePassXc
+            | Self::Kate
+            | Self::MRemote
+            | Self::XnView => false,
             Self::KeePass => xml(bytes, "Configuration", name, before),
             Self::Vlc => match name {
                 "vlcrc" => {
@@ -636,8 +732,18 @@ pub(crate) fn hint(rows: &mut Vec<Item>, app: &App, current: &[App]) {
     let Some(product) = Product::identify(app) else {
         return;
     };
-    for layout in product.layouts() {
+    for layout in product.layouts().filter(|p| *p != Product::Theme) {
         hint_layout(rows, app, current, layout);
+    }
+}
+
+pub(crate) fn theme_hint(rows: &mut Vec<Item>, app: &App, current: &[App]) {
+    let path = Product::Theme.path();
+    if Product::identify(app) == Some(Product::Nomacs)
+        && super::temporary::known_parent(&path)
+        && Product::Theme.hash(&path, None).is_some()
+    {
+        hint_layout(rows, app, current, Product::Theme);
     }
 }
 

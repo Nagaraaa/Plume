@@ -131,8 +131,8 @@ module.exports = async function updatesPreview({ p, btn, check, snap }) {
     const lines = await news.locator(".releaseNotes > ul li").allTextContents()
     assert.equal(lines.length, 3)
     assert.match(lines.join(" "), en ? /verified caches/ : /caches vérifiés/)
+    assert.match(lines.join(" "), en ? /same list/ : /même liste/)
     assert.match(lines.join(" "), /KeePass, VLC/)
-    assert.match(lines.join(" "), en ? /app caches and settings/ : /caches et de réglages/)
     assert.doesNotMatch(lines.join(" "), /automati/)
     assert.doesNotMatch(await news.innerText(), /GitHub ·|Windows x64/)
     const startup = news.getByRole("switch", {

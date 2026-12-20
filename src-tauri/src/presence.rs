@@ -196,7 +196,7 @@ pub(super) fn recheck_removed(a: &App) -> Res<bool> {
     )
 }
 
-pub(super) fn wait_removed(a: &App) -> Res<bool> {
+pub(super) fn wait_removed(a: &App, snapshot: Option<&crate::trace::Snapshot>) -> Res<bool> {
     let start = Instant::now();
     poll(
         |budget| {
@@ -206,7 +206,10 @@ pub(super) fn wait_removed(a: &App) -> Res<bool> {
                 desktop_present(&a.id)
             }
         },
-        || crate::scope::local_uninstaller_present(a),
+        || {
+            crate::scope::local_uninstaller_present(a)
+                || snapshot.is_some_and(|s| s.values.iter().any(|entry| entry.finishing()))
+        },
         || start.elapsed(),
         std::thread::sleep,
     )

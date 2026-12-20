@@ -286,7 +286,12 @@ async function replay(browser, name) {
     await open(line, target, action, via, label)
   }
   async function send(target, action, control = item(action)) {
-    expected.push({ ids: [target.id], restore: action === restore, recycle: false })
+    expected.push({
+      ids: [target.id],
+      restore: action === restore,
+      recycle: false,
+      ...(!before && action !== restore ? { selection: true } : {}),
+    })
     await control.click()
     await menu.waitFor({ state: "hidden" })
     await page.waitForFunction((count) => window.__qa.changes.length >= count, expected.length)
@@ -318,11 +323,15 @@ async function replay(browser, name) {
     await deepScan.click()
     assert.equal((await state()).scans, 0)
     await button(english ? "Scan" : "Scanner").click()
+    if (!before) await button(english ? "Details" : "Détails").click()
     await rows.first().waitFor()
     await check()
     for (const f of lab.deep.hits) {
       const quick = row(f).locator(".rowAction")
-      if (f.movable) {
+      if (!before) {
+        assert.equal(await quick.count(), 0)
+        if (f.movable) assert.equal(await checkbox(f).count(), 1)
+      } else if (f.movable) {
         // The list uses content-visibility:auto. Let the row paint before
         // checking rendered text, especially at the minimum window size.
         await quick.scrollIntoViewIfNeeded()
@@ -397,11 +406,12 @@ async function replay(browser, name) {
       const target = hit(data)
       const other = hit(data === folder ? key : folder)
       assert(target.movable && !target.systemBin)
-      await checkbox(other).click()
+      if (!quick || before) await checkbox(other).click()
       assert.equal(await checkbox(target).isChecked(), false)
       if (quick) {
+        if (!before) await checkbox(target).click()
         await shot("row")
-        await send(target, hold, row(target).locator(".rowAction"))
+        await send(target, hold, before ? row(target).locator(".rowAction") : button("Supprimer la sélection"))
       } else {
         await inspect(row(target), target, hold, "menu", name === "key" ? "dots" : "right")
         assert(await checkbox(other).isChecked())
@@ -421,8 +431,9 @@ async function replay(browser, name) {
         await shot("declined")
       } else {
         await row(target).waitFor({ state: "detached" })
+        if (!before) await button("Détails").click()
         await row(other).waitFor()
-        assert(await checkbox(other).isChecked())
+        assert.equal(await checkbox(other).isChecked(), before || !quick)
         await button("Récupération").click()
         const [saved] = data.vault
         assert.equal(data.vault.length, 1)

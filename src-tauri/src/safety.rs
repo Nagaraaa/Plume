@@ -145,7 +145,7 @@ pub fn check(it: &Item) -> Res<()> {
             name: p.owner.clone(),
             ..Default::default()
         };
-        if !crate::shortcuts::executable_absent(exe)
+        if !crate::registry::value::owned_absent(exe)
             || !crate::shortcuts::exclusive_install(&app, exe, &current)
             || p.link
                 .as_ref()

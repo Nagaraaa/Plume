@@ -962,7 +962,7 @@ fn private_reinstall() {
             .open_subkey_with_flags("Unrelated", KEY_ALL_ACCESS)
             .unwrap();
         previous.set_value("SystemComponent", &1u32).unwrap();
-        assert!(inventory::wait_removed(&app).unwrap());
+        assert!(inventory::wait_removed(&app, None).unwrap());
         let token = stamp();
         REMOVED.lock().unwrap().insert(
             ID.into(),

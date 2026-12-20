@@ -21,6 +21,7 @@ use windows_sys::Win32::{
 use winreg::{enums::*, transaction::Transaction, RegKey, RegValue};
 #[path = "registry_history.rs"]
 mod history;
+pub(crate) use history::{component_owned, msi_code, profile_launcher, unclaimed};
 
 const SHC: &str = r"Software\Microsoft\Windows\CurrentVersion\UFH\SHC";
 const BADGE: &str =
@@ -521,7 +522,20 @@ fn live(it: &Item) -> bool {
         .and_then(|(base, slot)| bounded(&open(base)?, slot))
         .is_some_and(|raw| valid(it, &raw))
 }
+pub(crate) fn owned_absent(path: &Path) -> bool {
+    shortcuts::executable_absent(path)
+        && (!path.ends_with(r"gnucash\bin\install-fq-mods.ps1")
+            || shortcuts::executable_absent(&path.with_file_name("gnucash.exe")))
+}
+
 impl Proof {
+    // The registration can vanish before the installer removes its menu
+    // entry. Only wait for a pair that was actually verified at capture.
+    pub(crate) fn finishing(&self) -> bool {
+        self.link
+            .as_ref()
+            .is_some_and(|path| !shortcuts::executable_absent(path) || !owned_absent(&self.owned))
+    }
     fn present(&self, a: &App, current: &[App]) -> bool {
         (launchers(a).contains(&self.owned)
             || history::links(a)
@@ -529,7 +543,7 @@ impl Proof {
                 .any(|entry| entry.removed(a, current, &self.owned, self.link.as_deref())))
             && crate::reviewed::unique(a, current)
             && shortcuts::exclusive_install(a, &self.owned, current)
-            && shortcuts::executable_absent(&self.owned)
+            && owned_absent(&self.owned)
             && self
                 .link
                 .as_ref()

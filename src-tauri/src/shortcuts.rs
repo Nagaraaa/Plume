@@ -159,7 +159,7 @@ fn read_target(path: &Path) -> Option<PathBuf> {
     target(&read_bytes(path)?)
 }
 
-fn read_bytes(path: &Path) -> Option<Vec<u8>> {
+pub(crate) fn read_bytes(path: &Path) -> Option<Vec<u8>> {
     if !plain(path) {
         return None;
     }

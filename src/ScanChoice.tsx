@@ -28,7 +28,7 @@ export function ScanChoice({
   error: string
 }) {
   const { t } = useI18n()
-  const [mode, setMode] = useState<"standard" | "deep">("standard")
+  const [mode, setMode] = useState<"standard" | "deep">(target.lastMode ?? "standard")
   const store = (target.preview || target.removal?.app)?.kind === "Store"
   const probe = useRef(recheck)
   probe.current = recheck
@@ -130,8 +130,8 @@ export function ScanChoice({
                       "Windows no longer lists this app. Plume can look for leftovers without removing them.",
                     )
                   : t(
-                      "Recherche par nom. Le nom seul ne suffit pas pour autoriser une suppression.",
-                      "A name match alone cannot authorize removal.",
+                      "Avec le nom seul, Plume peut rechercher les traces, sans les supprimer.",
+                      "With only a name, Plume can find leftovers but can’t remove them.",
                     )}
             </p>
           )

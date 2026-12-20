@@ -1,4 +1,4 @@
-//! Package-owned links with no reliable InstallLocation. These checks are
+//! Package-owned links with explicit launcher evidence. These checks are
 //! exclusively for one UFH history value, never for a target, script or key.
 use super::{reference_path, shortcuts, App, Path, PathBuf};
 use crate::{cleanup, empty_install, inventory};
@@ -6,15 +6,29 @@ use windows_sys::Win32::{
     Foundation::{ERROR_NO_MORE_ITEMS, ERROR_UNKNOWN_COMPONENT},
     System::ApplicationInstallationAndServicing::{
         MsiEnumClientsW, MsiGetComponentPathExW, INSTALLSTATE_LOCAL, MSIINSTALLCONTEXT_MACHINE,
+        MSIINSTALLCONTEXT_USERUNMANAGED,
     },
 };
+
+#[path = "registry_launchers.rs"]
+mod launchers;
+pub(crate) use launchers::msi_code;
+#[path = "registry_gnucash.rs"]
+mod gnucash;
+
+#[derive(Clone, Copy)]
+enum Arguments {
+    UserDocs,
+    Command(&'static str),
+    FinanceQuote,
+}
 
 pub(super) struct Link {
     dir: PathBuf,
     pub owned: PathBuf,
     path: PathBuf,
     component: Option<&'static str>,
-    switches: Option<&'static str>,
+    switches: Option<Arguments>,
 }
 
 impl Link {
@@ -24,7 +38,7 @@ impl Link {
         file: &str,
         title: &str,
         component: Option<&'static str>,
-        switches: Option<&'static str>,
+        switches: Option<Arguments>,
     ) -> Self {
         Self {
             dir: dir.into(),
@@ -41,9 +55,11 @@ impl Link {
         }
         match self.switches {
             None => args.is_empty() && target == self.owned,
+            Some(Arguments::UserDocs) => args == "--cd-to-userdocs" && target == self.owned,
+            Some(Arguments::FinanceQuote) => gnucash::exact(&self.owned, target, args),
             // The interpreter belongs to Windows. Match the complete command
             // as data. The MSI-owned batch file is the only removal evidence.
-            Some(prefix) => {
+            Some(Arguments::Command(prefix)) => {
                 let cmd = crate::native::system().join("cmd.exe");
                 reference_path(&cmd.to_string_lossy()).as_deref() == Some(target)
                     && args.eq_ignore_ascii_case(&format!("{prefix} \"{}\"", self.owned.display()))
@@ -53,7 +69,11 @@ impl Link {
 
     pub(super) fn verified(&self, path: &Path, target: &Path, args: &str) -> bool {
         self.exact(path, target, args)
-            && shortcuts::history_target(path, args).as_deref() == Some(target)
+            && if matches!(self.switches, Some(Arguments::FinanceQuote)) {
+                gnucash::verified(self).is_some()
+            } else {
+                shortcuts::history_target(path, args).as_deref() == Some(target)
+            }
     }
 
     pub(super) fn available(&self, app: &App, current: &[App]) -> bool {
@@ -63,15 +83,13 @@ impl Link {
                 return false;
             }
         }
-        cleanup::plain(&self.owned)
+        launchers::corroborated(app, &self.dir)
+            && cleanup::plain(&self.owned)
             && self.owned.is_file()
             && shortcuts::exclusive_directory(app, &self.dir, current)
-            && self.component.is_none_or(|id| {
-                app.id.strip_prefix("HKLM:").is_some_and(|product| {
-                    sole_client(product, id)
-                        && component_path(product, id).as_ref() == Some(&self.owned)
-                })
-            })
+            && self
+                .component
+                .is_none_or(|id| component_owned(app, id, &self.owned, app.name == "QuickLook"))
     }
 
     pub(super) fn removed(
@@ -104,7 +122,7 @@ fn sole_client(product: &str, component: &str) -> bool {
     }
 }
 
-fn unclaimed(component: &str) -> bool {
+pub(crate) fn unclaimed(component: &str) -> bool {
     let mut name = [0u16; 39];
     // SAFETY: same bounded buffer as sole_client. Any access error blocks.
     matches!(
@@ -113,17 +131,28 @@ fn unclaimed(component: &str) -> bool {
     )
 }
 
-fn component_path(product: &str, component: &str) -> Option<PathBuf> {
+pub(crate) fn component_owned(app: &App, component: &str, exe: &Path, user: bool) -> bool {
+    launchers::msi_code(app).is_some_and(|product| {
+        sole_client(product, component)
+            && component_path(product, component, user).as_deref() == Some(exe)
+    })
+}
+
+fn component_path(product: &str, component: &str, user: bool) -> Option<PathBuf> {
     let mut buf = [0u16; 512];
     let mut len = buf.len() as u32;
-    // SAFETY: terminated input, machine context with no SID. This query
+    // SAFETY: terminated input. A null SID selects this user or the machine. This query
     // never configures the package or starts the advertised shortcut.
     let state = unsafe {
         MsiGetComponentPathExW(
             wide(product).as_ptr(),
             wide(component).as_ptr(),
             std::ptr::null(),
-            MSIINSTALLCONTEXT_MACHINE,
+            if user {
+                MSIINSTALLCONTEXT_USERUNMANAGED
+            } else {
+                MSIINSTALLCONTEXT_MACHINE
+            },
             buf.as_mut_ptr(),
             &mut len,
         )
@@ -135,6 +164,9 @@ fn component_path(product: &str, component: &str) -> Option<PathBuf> {
 }
 
 pub(super) fn links(a: &App) -> Vec<Link> {
+    if let Some(known) = launchers::links(a) {
+        return known;
+    }
     if !matches!(a.id.as_str(), "HKLM32:HandBrake" | "HKLM32:KDiff3")
         && !(a.kind == "MSI"
             && matches!(a.publisher.as_str(), "Simon Tatham" | "Node.js Foundation"))
@@ -152,6 +184,16 @@ pub(super) fn links(a: &App) -> Vec<Link> {
         return vec![];
     };
     layout(a, &root, &menu).unwrap_or_default()
+}
+
+// Reuse the registration, exclusive installation and real direct shortcut
+// checks for products whose displayed icon is not the application binary.
+pub(crate) fn profile_launcher(app: &App, current: &[App], file: &str) -> Option<PathBuf> {
+    let [link] = <[Link; 1]>::try_from(launchers::links(app)?).ok()?;
+    (link.owned == link.dir.join(file)
+        && link.available(app, current)
+        && link.verified(&link.path, &link.owned, ""))
+    .then_some(link.owned)
 }
 
 fn layout(a: &App, root: &Path, menu: &Path) -> Option<Vec<Link>> {
@@ -258,7 +300,7 @@ fn layout(a: &App, root: &Path, menu: &Path) -> Option<Vec<Link>> {
                     "nodevars.bat",
                     "node.js command prompt",
                     Some("{26837A22-55BA-5207-B2DE-0F7366E8FB8E}"),
-                    Some("/k"),
+                    Some(Arguments::Command("/k")),
                 ),
                 Link::new(
                     &dir,
@@ -266,7 +308,7 @@ fn layout(a: &App, root: &Path, menu: &Path) -> Option<Vec<Link>> {
                     "install_tools.bat",
                     "install additional tools for node.js",
                     Some("{EE1FC8BD-57FF-514B-8950-359974C2C6B9}"),
-                    Some("/d /c"),
+                    Some(Arguments::Command("/d /c")),
                 ),
             ])
         }

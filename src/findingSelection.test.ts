@@ -764,11 +764,19 @@ describe("scan and recovery boundaries", () => {
     expect(canRecycle([generic])).toBe(false)
   })
   it("requires the product schema even when the path looks generic", () => {
-    for (const [vendor,name] of [["KDE e.V.", "KDiff3"], ["WinDirStat", "WinDirStat"]]) {
+    for (const [vendor,name] of [["KDE e.V.", "KDiff3"], ["WinDirStat", "WinDirStat"], ["sqlitebrowser", "sqlitebrowser"]]) {
       const key = row(name, { category:"Registre", path:"HKCU\\Software\\"+vendor+"\\"+name })
       expect(availableItems([key],[],false)).toEqual([])
       const verified = {...key, digest:"hkcu-tree-v1:"+"e".repeat(64)}
       expect(availableItems([verified],[],false)).toEqual([verified])
+      expect(availableItems([
+        {...verified, path:"HKCU\\Software\\"+vendor},
+        {...verified, path:verified.path+" Beta"},
+        {...verified, path:verified.path+"\\General",name:"General"},
+      ],[],false)).toEqual([])
+      if (vendor === "sqlitebrowser") {
+        expect(availableItems([{...verified, path:verified.path+" Beta", name:name+" Beta"}],[],false)).toEqual([])
+      }
     }
   })
   it("keeps orphans visible but inert and separates unverified restores", () => {

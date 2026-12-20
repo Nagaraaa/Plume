@@ -300,7 +300,7 @@ export function Findings({
             {size(f.bytes)}
           </span>
         )}
-        {!orphan && (saved || appScan) && menu.action(f)}
+        {saved && menu.action(f)}
         <div className="row fileActions">
           {!saved && !preview && !nameOnly && !sharedValue && f.movable && (
             <Btn
@@ -345,7 +345,7 @@ export function Findings({
         {!saved && deepScan && (
           <Btn
             icon={Search}
-            label={t("Recherche approfondie", "Deep scan")}
+            label={t("Scanner en mode avancé", "Run advanced scan")}
             style="primary"
             action={deepScan}
           />
@@ -424,9 +424,11 @@ export function Findings({
               <span className="check" aria-hidden="true">
                 {all ? <Check /> : mixed ? <Minus /> : null}
               </span>
-              {all
-                ? t("Tout désélectionner", "Deselect all")
-                : appScan && !saved ? t("Sélectionner les caches", "Select caches") : t("Tout sélectionner", "Select all")}
+              {appScan && !saved
+                ? all
+                  ? t("Désélectionner les caches", "Deselect caches")
+                  : t("Sélectionner les caches", "Select caches")
+                : all ? t("Tout désélectionner", "Deselect all") : t("Tout sélectionner", "Select all")}
               <span>({number(regular.length)})</span>
             </button>
           )}
@@ -530,7 +532,8 @@ export function Findings({
         {!saved && deepScan && !actionable.size && (
           <Btn
             icon={Search}
-            label={t("Recherche approfondie", "Deep scan")}
+            label={t("Scanner en mode avancé", "Run advanced scan")}
+            style="primary"
             action={deepScan}
           />
         )}
@@ -542,14 +545,14 @@ export function Findings({
             action={() => change(true, chosen, true)}
           />
         )}
-        {!preview && (
+        {!preview && (saved || actionable.size > 0) && (
           <Btn
-            icon={saved ? RotateCcw : usesBin ? Trash2 : Archive}
+            icon={saved ? RotateCcw : appScan || usesBin ? Trash2 : Archive}
             label={
               saved
                 ? t("Restaurer", "Restore")
-                : usesBin
-                  ? t("Retirer la sélection", "Remove selected")
+                : appScan || usesBin
+                  ? t("Supprimer la sélection", "Remove selected")
                   : t("Mettre en quarantaine", "Move to quarantine")
             }
             style="primary"
