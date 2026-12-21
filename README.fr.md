@@ -33,6 +33,10 @@ Ouvre **Récupération**, sélectionne les éléments et clique sur **Restaurer*
 
 La récupération couvre uniquement les éléments sauvegardés par Plume. Elle ne permet pas d’annuler les modifications du désinstalleur de l’éditeur.
 
+## Libérer l’espace
+
+Un élément retiré par Plume va en quarantaine et occupe toujours de l’espace. Dans **Récupération**, sélectionne-le et clique sur **Supprimer définitivement**. Ni Plume ni la Corbeille ne pourront ensuite le restaurer. Les entrées de registre, raccourcis, dossiers protégés et anciennes sauvegardes sans empreinte peuvent uniquement être restaurés.
+
 ## Mises à jour
 
 Ouvre **Réglages → Mises à jour → Vérifier maintenant**. Consulte les nouveautés, puis choisis **Installer et relancer**.

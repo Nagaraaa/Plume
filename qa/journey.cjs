@@ -197,7 +197,7 @@ function mock({ scenario, delays, name, locked, before }) {
             localFolders: hits.includes(folder) ? ["folder"] : [],
           }
         case "change_files": {
-          check(scanned && !opt.restore && !opt.recycle, "Unexpected action")
+          check(scanned && !opt.restore && !opt.purge, "Unexpected action")
           const expected = scenario.endsWith("denied")
             ? ["machine"]
             : scenario === "subset"

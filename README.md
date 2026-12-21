@@ -33,6 +33,10 @@ Open **Recovery**, select the items and click **Restore**. Restore history entri
 
 Recovery covers only items Plume backed up. It cannot undo changes made by the publisher’s uninstaller.
 
+## Free up space
+
+Items removed by Plume go to quarantine and still take up space. In **Recovery**, select them and click **Delete permanently**. Neither Plume nor the Recycle Bin can restore them afterwards. Registry entries, shortcuts, protected folders and older backups without a hash can only be restored.
+
 ## Updates
 
 Go to **Settings → Updates → Check now**. Review the changes, then choose **Install and restart**.

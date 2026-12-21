@@ -159,7 +159,7 @@ function simulate({ fixture, windows, scenario, english, detailed, single }) {
           return structuredClone(vault)
         case "change_files": {
           qa.changes.push(structuredClone(opt))
-          if (!active || opt.recycle || scenario === "empty") fail("Unexpected cleanup")
+          if (!active || opt.purge || scenario === "empty") fail("Unexpected cleanup")
           if (opt.restore) {
             if (
               !vault.length ||
@@ -536,7 +536,7 @@ async function replay(browser, scenario) {
         await verify()
         await shot("06-permission")
         await press(control, "Retirer avec Windows")
-        expected.push({ ids: [windows.id], restore: false, recycle: false, selection: true })
+        expected.push({ ids: [windows.id], restore: false, purge: false, selection: true })
         await row.getByText("Autorisation non accordée", { exact: true }).waitFor()
         await row.getByRole("button", { name: "Réessayer" }).waitFor()
         assert.deepEqual(await selected(), [false, false])
@@ -556,7 +556,7 @@ async function replay(browser, scenario) {
         await shot("07-selected")
         await verify()
         await press(remove, "Supprimer la sélection")
-        expected.push({ ids: proof.ids, restore: false, recycle: false, selection: true })
+        expected.push({ ids: proof.ids, restore: false, purge: false, selection: true })
         if (scenario === "cancel") {
           if (typeof fixture.cancelled === "string") {
             await page.getByText(fixture.cancelled, { exact: true }).waitFor()
@@ -588,7 +588,7 @@ async function replay(browser, scenario) {
           )
           await shot("10-restore")
           await press(button("Restaurer"), "Restaurer")
-          expected.push({ ids: proof.vault.map((f) => f.id), restore: true, recycle: false })
+          expected.push({ ids: proof.vault.map((f) => f.id), restore: true, purge: false })
           await page
             .getByText("Aucun élément à restaurer", {
               exact: true,

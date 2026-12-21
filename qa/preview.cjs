@@ -409,9 +409,19 @@ fs.mkdirSync(out, { recursive: true })
           if (cmd === "inspect_install") return { bytes: 54525952, partial: false }
           if (cmd === "checkpoint") throw new Error("Point refusé pour le test")
           if (cmd === "change_files") {
+            if (opt.purge) {
+              const rows = saved.filter((it) => opt.ids.includes(it.id))
+              if (!opt.restore || rows.length !== opt.ids.length || rows.some((it) => it.restoreOnly))
+                throw new Error("Unexpected permanent deletion")
+              if (window.purgeDemo === "cancel") return { done: [], denied: [], errors: [], cancelled: true }
+              if (window.purgeDemo === "failed")
+                return { done: [], errors: ["Suppression impossible. L’élément reste en quarantaine."] }
+              saved = saved.filter((it) => !opt.ids.includes(it.id))
+              return { done: opt.ids, errors: [] }
+            }
             if (window.machineKeyDemo) {
               const rows = (opt.restore ? saved : machineKeyHits).filter(it => opt.ids.includes(it.id))
-              if (opt.recycle || rows.length !== opt.ids.length || rows.some(it => !opt.restore && !it.movable))
+              if (opt.purge || rows.length !== opt.ids.length || rows.some(it => !opt.restore && !it.movable))
                 throw new Error("Unexpected registry selection")
               if (window.machineKeyDemo === "cancel") return { done: [], denied: [], errors: [], cancelled: true }
               if (window.machineKeyDemo === "partial" && opt.restore && rows.length === 2) {
@@ -429,7 +439,7 @@ fs.mkdirSync(out, { recursive: true })
             else if (window.shortcutDemo === "cancel") return { done: [], denied: [], errors: [], cancelled: true }
             else if (window.reviewDemo) {
               const rows = reviewHits.filter((row) => opt.ids.includes(row.id))
-              if (opt.recycle || rows.length !== opt.ids.length || rows.some((row) => !row.movable))
+              if (opt.purge || rows.length !== opt.ids.length || rows.some((row) => !row.movable))
                 throw new Error("Unexpected review selection")
               window.binned = rows.filter((row) => row.systemBin).map((row) => row.id)
               saved = rows
@@ -842,9 +852,29 @@ fs.mkdirSync(out, { recursive: true })
     assert(await btn("Supprimer la sélection").isEnabled())
     await btn("Supprimer la sélection").click()
     await btn("Récupération").click()
+    // Permanent deletion keeps the item on cancel or failure, then removes it.
+    const heldRows = p.locator(".findingResults .file")
+    await p.getByText(/en quarantaine$/).waitFor()
+    assert.equal(await heldRows.count(), 1)
+    const erase = btn("Supprimer définitivement")
+    assert(await erase.isDisabled())
     await p.getByRole("checkbox").first().click()
+    assert(await erase.isEnabled())
+    await check()
+    await snap("suppression-definitive")
+    await p.evaluate(() => { window.purgeDemo = "cancel" })
+    await erase.click()
+    await p.waitForFunction(() => window.calls.some((c) => c.opt?.purge))
+    assert.equal(await heldRows.count(), 1)
+    assert(await p.getByRole("checkbox").first().isChecked())
+    await p.evaluate(() => { window.purgeDemo = "failed" })
+    await erase.click()
+    await p.getByText("Suppression impossible. L’élément reste en quarantaine.", { exact: true }).waitFor()
+    await p.keyboard.press("Escape")
+    assert.equal(await heldRows.count(), 1)
     assert(await btn("Restaurer").isEnabled())
-    await btn("Restaurer").click()
+    await p.evaluate(() => { window.purgeDemo = "" })
+    await erase.click()
     await p.getByText("Aucun élément à restaurer").waitFor()
     await p.evaluate(() => {
       window.sampleHistory = [
@@ -1369,7 +1399,7 @@ fs.mkdirSync(out, { recursive: true })
     await direct.getByText("Restaurer", { exact: true }).waitFor()
     assert.deepEqual(
       await p.evaluate(() => window.calls.filter(c => c.cmd === "change_files").map(c => c.opt)),
-      [{ ids: ["local", "key"], restore: false, recycle: false, selection: true }],
+      [{ ids: ["local", "key"], restore: false, purge: false, selection: true }],
     )
     await profile.waitFor()
     await finish.click()
@@ -1409,13 +1439,13 @@ fs.mkdirSync(out, { recursive: true })
     await p.locator(".findingResults .file").getByText(/Restauration uniquement/).waitFor()
     await p.locator(".findingResults .file").getByRole("checkbox").click()
     await snap("raccourcis-restauration")
-    assert(await btn("Corbeille").isDisabled())
+    assert(await btn("Supprimer définitivement").isDisabled())
     await btn("Restaurer").click()
     await p.getByText("Aucun élément à restaurer", { exact: true }).waitFor()
-    const linkRequest = { ids: ["verified"], restore: false, recycle: false, selection: true }
+    const linkRequest = { ids: ["verified"], restore: false, purge: false, selection: true }
     assert.deepEqual(
       await p.evaluate(() => window.calls.filter(c => c.cmd === "change_files").map(c => c.opt)),
-      [linkRequest, linkRequest, { ids: ["verified"], restore: true, recycle: false }],
+      [linkRequest, linkRequest, { ids: ["verified"], restore: true, purge: false }],
     )
     // Machine keys are opt-in, even with valid ownership, backup and restore checks.
     await startSingle("success")
@@ -1453,7 +1483,7 @@ fs.mkdirSync(out, { recursive: true })
     const savedKey = p.locator(".findingResults .file")
     await savedKey.getByText(/Restauration uniquement.*HKLM\\Software\\Boreal\\/).waitFor()
     await savedKey.getByRole("checkbox").click()
-    assert(await btn("Corbeille").isDisabled())
+    assert(await btn("Supprimer définitivement").isDisabled())
     await check()
     await snap("cles-machine-restauration")
     await p.evaluate(() => { window.machineKeyDemo = "cancel" })
@@ -1467,8 +1497,8 @@ fs.mkdirSync(out, { recursive: true })
     await p.evaluate(() => { window.machineKeyDemo = "accept" })
     await btn("Restaurer").click()
     await p.getByText("Aucun élément à restaurer", { exact: true }).waitFor()
-    const restoreRequest = { ids: ["saved-nativeKey"], restore: true, recycle: false }
-    const keyRequest = { ids: ["nativeKey"], restore: false, recycle: false, selection: true }
+    const restoreRequest = { ids: ["saved-nativeKey"], restore: true, purge: false }
+    const keyRequest = { ids: ["nativeKey"], restore: false, purge: false, selection: true }
     assert.deepEqual(
       await p.evaluate(() => window.calls.filter(c => c.cmd === "change_files").map(c => c.opt)),
       [keyRequest, keyRequest, restoreRequest, restoreRequest, restoreRequest],
@@ -1513,7 +1543,7 @@ fs.mkdirSync(out, { recursive: true })
     await detailKeys.waitFor({ state: "detached" })
     assert.deepEqual(
       await p.evaluate(() => window.calls.filter(c => c.cmd === "change_files").map(c => c.opt)),
-      [{ ids: ["personal", "nativeKey"], restore: false, recycle: false, selection: true }],
+      [{ ids: ["personal", "nativeKey"], restore: false, purge: false, selection: true }],
     )
     // A prior success still counts when a later confirmation is cancelled.
     await p.evaluate(() => { window.machineKeyDemo = "partial" })
@@ -1547,7 +1577,7 @@ fs.mkdirSync(out, { recursive: true })
     await btn("Supprimer la sélection").click()
     await p.waitForFunction(() => window.calls.some(c => c.cmd === "change_files"))
     const selectedOnly = await p.evaluate(() => window.calls.filter(c => c.cmd === "change_files").map(c => c.opt))
-    assert.deepEqual(selectedOnly, [{ ids: ["local", "key"], restore: false, recycle: false, selection: true }])
+    assert.deepEqual(selectedOnly, [{ ids: ["local", "key"], restore: false, purge: false, selection: true }])
     await startSingle("decline")
     await p.waitForFunction(() => window.calls.some(c => c.cmd === "uninstall"))
     await btn("Fermer les détails").waitFor()

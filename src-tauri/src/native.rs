@@ -326,22 +326,3 @@ pub fn checkpoint() -> Res<()> {
         0=>Ok(()),_=>Err("Point non vérifié. Contrôlez la protection du système et la date du dernier point dans Windows.".into())
     }
 }
-/// Caller has revalidated a directory inside the vault. Keep the system confirmation enabled.
-pub fn recycle(path: &Path) -> Res<()> {
-    let mut source = wide(path.as_os_str());
-    source.push(0);
-    unsafe {
-        let mut request: SHFILEOPSTRUCTW = std::mem::zeroed();
-        request.wFunc = FO_DELETE;
-        request.pFrom = source.as_ptr();
-        request.fFlags = (FOF_ALLOWUNDO | FOF_WANTNUKEWARNING) as u16;
-        let status = SHFileOperationW(&mut request);
-        if request.fAnyOperationsAborted != 0 {
-            return Err("Déplacement annulé.".into());
-        }
-        if status != 0 || path.exists() {
-            return Err(format!("Windows a refusé le déplacement ({status})."));
-        }
-    }
-    Ok(())
-}

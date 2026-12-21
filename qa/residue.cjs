@@ -140,7 +140,7 @@ module.exports = async function residuePreview({ p, btn, check, snap }) {
   await p.getByText("3 éléments supprimés", { exact: true }).waitFor()
   const changes = (await commands()).filter((c) => c.cmd === "change_files")
   assert.deepEqual(changes.map((c) => c.opt), [
-    { ids: ["ordinary", "profile", "machine"], restore: false, recycle: false, selection: true },
+    { ids: ["ordinary", "profile", "machine"], restore: false, purge: false, selection: true },
   ])
   assert.deepEqual(await p.evaluate(() => window.binned), ["machine"])
   assert.equal(await p.locator(".directLocked .directItem").count(), 1)

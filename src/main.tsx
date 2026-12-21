@@ -1214,12 +1214,12 @@ function Workspace({
         })
     } else show("result")
   }
-  function change(restore: boolean, marked: Finding[], recycle = false) {
-    const selection = !!(currentScan?.app || currentScan?.fields.query) && !restore && !recycle
+  function change(restore: boolean, marked: Finding[], purge = false) {
+    const selection = !!(currentScan?.app || currentScan?.fields.query) && !restore && !purge
     const systemBin = !restore && marked.some((a) => a.systemBin)
     work(
-      selection || systemBin ? t("Suppression en cours", "Removing items") : recycle
-        ? t("Corbeille", "Recycle Bin")
+      selection || systemBin ? t("Suppression en cours", "Removing items") : purge
+        ? t("Suppression définitive", "Deleting permanently")
         : restore
           ? t("Restauration", "Restoring")
           : t("Mise en quarantaine", "Moving to quarantine"),
@@ -1227,7 +1227,7 @@ function Workspace({
         const result = await invoke<{ done: string[]; denied?: string[]; errors: string[]; cancelled?: boolean }>("change_files", {
           ids: marked.map((a) => a.id),
           restore,
-          recycle,
+          purge,
           ...(selection ? { selection: true } : {}),
         })
         if (result.cancelled && !result.done.length && !result.errors.length && !result.denied?.length) return
@@ -1248,7 +1248,7 @@ function Workspace({
           })
         markFiles((marks) => marks.filter((id) => !completed.has(id) && !result.denied?.includes(id)))
         if (result.cancelled && result.done.length && !currentScan?.direct) {
-          const label = restore ? t("Restauration", "Restore") : t("Suppression", "Removal")
+          const label = purge ? t("Suppression définitive", "Permanent deletion") : restore ? t("Restauration", "Restore") : t("Suppression", "Removal")
           notify(t(
             label + " · " + result.done.length + " sur " + marked.length,
             label + " · " + result.done.length + " of " + marked.length,
@@ -1263,8 +1263,8 @@ function Workspace({
                 ? marked.some((a) => !a.systemBin && result.done.includes(a.id))
                   ? t("Corbeille et quarantaine", "Recycle Bin and quarantine")
                   : t("Corbeille", "Recycle Bin")
-                : recycle
-                ? t("Corbeille", "Recycle Bin")
+                : purge
+                ? t("Suppression définitive", "Permanently deleted")
                 : restore
                   ? t("Restauration terminée", "Restored")
                   : t("En quarantaine", "Quarantined")),
