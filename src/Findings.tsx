@@ -528,9 +528,6 @@ export function Findings({
             )}
           </button>
         )}
-        {saved && !chosen.length && bytes(items) > 0 && (
-          <span>{size(bytes(items))} {t("en quarantaine", "in quarantine")}</span>
-        )}
         <i />
         {!saved && deepScan && !actionable.size && (
           <Btn

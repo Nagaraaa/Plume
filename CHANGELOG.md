@@ -3,7 +3,6 @@
 ## À venir
 
 - Suppression définitive des fichiers en quarantaine depuis Récupération, y compris les caches vérifiés et les dossiers de profil. Elle remplace l’envoi à la Corbeille.
-- Taille totale de la quarantaine affichée dans Récupération.
 
 ## 0.15.0 · 20 décembre 2026
 
