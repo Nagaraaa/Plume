@@ -155,7 +155,7 @@ function simulate({ fixture, windows, extra, cancel, language }) {
           return structuredClone(vault)
         case "change_files": {
           state.changes.push(structuredClone(opt))
-          if (opt.recycle || opt.ids.length !== 1) fail("Unexpected batch")
+          if (opt.purge || opt.ids.length !== 1) fail("Unexpected batch")
           const id = opt.ids[0]
           if (opt.restore) {
             if (!current || !vault.some((v) => v.id === id)) fail("Bad restore")
@@ -289,7 +289,7 @@ async function replay(browser, name) {
     expected.push({
       ids: [target.id],
       restore: action === restore,
-      recycle: false,
+      purge: false,
       ...(!before && action !== restore ? { selection: true } : {}),
     })
     await control.click()

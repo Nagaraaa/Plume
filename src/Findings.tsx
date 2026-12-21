@@ -26,7 +26,7 @@ import { scanWarning } from "./scanWarning"
 import { Finding, normalize, overlapsExclusion, findingCaption } from "./model"
 import {
   availableItems,
-  canRecycle,
+  canPurge,
   findingSelection,
   individualItem,
   historyValue,
@@ -75,7 +75,7 @@ type Props = {
   marks: string[]
   mark: (x: string[]) => void
   copy: (s: string) => void
-  change: (restore: boolean, items: Finding[], bin: boolean) => void
+  change: (restore: boolean, items: Finding[], purge: boolean) => void
   notify: (s: string) => void
   exportMenu: (ids: string[]) => ReactNode
   manage: () => void
@@ -540,8 +540,8 @@ export function Findings({
         {saved && (
           <Btn
             icon={Trash2}
-            label={t("Corbeille", "Recycle Bin")}
-            disabled={!canAct || !canRecycle(chosen)}
+            label={t("Supprimer définitivement", "Delete permanently")}
+            disabled={!canAct || !canPurge(chosen)}
             action={() => change(true, chosen, true)}
           />
         )}

@@ -100,7 +100,7 @@ fn stamp() -> String {
     let now = chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default();
     let next = |last: i64| now.max(last.saturating_add(1));
     let previous = LAST
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |last| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |last| {
             Some(next(last))
         })
         .expect("stamp update always succeeds");
@@ -795,28 +795,34 @@ struct VaultRow {
 
 #[tauri::command]
 async fn vault() -> Res<Vec<VaultRow>> {
+    if let Ok(_guard) = operation() {
+        cleanup::finish_purges();
+    }
     Ok(cleanup::listed()?
         .into_iter()
         .map(|item| VaultRow {
             unverified: safety::legacy(&item),
-            restore_only: safety::legacy(&item)
-                || !item.movable
-                || item.category == "Dossier"
-                || machine_key::is_machine(&item)
-                || machine_key::data::matches(&item)
-                || residue::verified(&item)
-                || item.category == shortcuts::CATEGORY
-                || scope::retained_folder(Path::new(&item.path)).is_some(),
+            restore_only: cleanup::purge_block(&item).is_some(),
             item,
         })
         .collect())
 }
-fn quarantine_notice(lang: Lang, chosen: &[&Item], restore: bool, bin: bool) -> String {
-    if bin {
-        return lang.text(
-            "Plume ne pourra plus restaurer ces éléments. Annulez si Windows propose une suppression définitive.",
-            "Plume will no longer be able to restore these items. Cancel if Windows asks to delete them permanently.",
-        ).into();
+fn quarantine_notice(lang: Lang, chosen: &[&Item], restore: bool, purge: bool) -> String {
+    if purge {
+        let mut notice = lang.text(
+            "Suppression définitive. Ni Plume ni la Corbeille Windows ne pourront restaurer ces éléments.",
+            "These items will be deleted permanently. Neither Plume nor the Recycle Bin can restore them.",
+        ).to_owned();
+        if chosen.iter().any(|i| {
+            i.category == "Réglages"
+                || (i.category == "Dossier" && !i.note.to_lowercase().contains("cache"))
+        }) {
+            notice.push_str(lang.text(
+                " Certains peuvent contenir des réglages ou des données personnelles.",
+                " Some may contain settings or personal data.",
+            ));
+        }
+        return notice;
     }
     if restore {
         if chosen
@@ -918,8 +924,8 @@ fn held_notice(lang: Lang, chosen: &[&Item], selection: bool) -> String {
     if chosen.iter().any(|i| i.category != "Registre") {
         notes.push(if selection {
             lang.text(
-                "Aucun espace disque ne sera libéré.",
-                "This won’t free up disk space.",
+                "L’espace disque ne sera libéré qu’après une suppression définitive dans Récupération, si elle est disponible.",
+                "Disk space is only freed after you delete items permanently in Recovery, where available.",
             )
         } else {
             lang.text(
@@ -963,12 +969,12 @@ fn file_dialog(
     lang: Lang,
     chosen: &[&Item],
     restore: bool,
-    bin: bool,
+    purge: bool,
     selection: bool,
 ) -> (String, String) {
-    let selection = selection && !restore && !bin;
-    let action = if bin {
-        lang.text("Corbeille", "Move to Recycle Bin")
+    let selection = selection && !restore && !purge;
+    let action = if purge {
+        lang.text("Supprimer définitivement", "Delete permanently")
     } else if restore {
         lang.text("Restaurer", "Restore")
     } else if selection {
@@ -1017,16 +1023,18 @@ fn file_dialog(
     if selection {
         return (title, selection_details(lang, chosen));
     }
-    let detail = quarantine_notice(lang, chosen, restore, bin);
+    let detail = quarantine_notice(lang, chosen, restore, purge);
+    // Nothing brings an erased item back: show every path.
+    let shown = if purge { count } else { 6 };
     let desc = chosen
         .iter()
-        .take(6)
+        .take(shown)
         .map(|x| x.path.as_str())
         .collect::<Vec<_>>()
         .join("\n");
     let mut message = format!("{detail}\n\n{desc}");
-    if count > 6 {
-        let more = count - 6;
+    if count > shown {
+        let more = count - shown;
         message.push_str(&match lang {
             Lang::Fr => format!("\n… et {more} autre{}", if more > 1 { "s" } else { "" }),
             Lang::En => format!("\n… and {more} more"),
@@ -1158,7 +1166,7 @@ impl ChangeReport {
     }
 }
 
-// Test binaries never open a native file confirmation or recycle through Explorer.
+// Test binaries never open a native file confirmation.
 #[cfg(test)]
 thread_local! {
     static TEST_FILE_ANSWER: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
@@ -1169,12 +1177,12 @@ thread_local! {
 async fn change_files(
     ids: Vec<String>,
     restore: bool,
-    recycle: Option<bool>,
+    purge: Option<bool>,
     selection: Option<bool>,
 ) -> Res<ChangeReport> {
     let _guard = operation()?;
-    let bin = recycle.unwrap_or(false);
-    if bin && !restore {
+    let purge = purge.unwrap_or(false);
+    if purge && !restore {
         return Err("Action incorrecte.".into());
     }
     let pool = if restore {
@@ -1194,7 +1202,7 @@ async fn change_files(
     if chosen.is_empty() || chosen.len() != ids.len() {
         return Err("Sélection périmée. Relancez la recherche.".into());
     }
-    if restore && (bin || chosen.len() != 1) && chosen.iter().any(|i| safety::legacy(i)) {
+    if restore && (purge || chosen.len() != 1) && chosen.iter().any(|i| safety::legacy(i)) {
         return Err("Restaurez cette ancienne sauvegarde séparément.".into());
     }
     let reviewed = chosen.iter().any(|i| i.reviewed || i.system_bin);
@@ -1209,30 +1217,14 @@ async fn change_files(
     {
         return Err("Sélection périmée. Relancez la recherche.".into());
     }
-    let any_keys = chosen.iter().any(|it| it.category == "Registre");
-    if bin
-        && chosen.iter().any(|it| {
-            it.category == shortcuts::CATEGORY
-                || it.category == "Dossier"
-                || residue::verified(it)
-                || machine_key::data::matches(it)
-        })
-    {
-        return Err("Élément non admissible ou modifié.".into());
-    }
-    if bin && any_keys {
-        return Err("Les clés peuvent uniquement être restaurées.".into());
-    }
-    if bin
-        && chosen
-            .iter()
-            .any(|it| scope::retained_folder(Path::new(&it.path)).is_some())
-    {
-        return Err("Ce dossier peut uniquement être restauré.".into());
+    if purge {
+        if let Some(reason) = chosen.iter().find_map(|it| cleanup::purge_block(it)) {
+            return Err(reason.into());
+        }
     }
     let lang = Lang::current();
     // The UI can request different wording, never a different destination.
-    let (title, mut msg) = file_dialog(lang, &chosen, restore, bin, selection.unwrap_or(false));
+    let (title, mut msg) = file_dialog(lang, &chosen, restore, purge, selection.unwrap_or(false));
     if !restore
         && pool.iter().any(|folder| {
             folder.movable
@@ -1260,7 +1252,7 @@ async fn change_files(
     }
     #[cfg(test)]
     let confirmed = {
-        assert!(std::env::var_os("PLUME_HIVE_CASE").is_some() && !bin && !reviewed);
+        assert!(std::env::var_os("PLUME_HIVE_CASE").is_some() && !purge && !reviewed);
         assert!(!title.is_empty() && !msg.is_empty());
         TEST_FILE_DIALOG.set(Some((title, msg)));
         TEST_FILE_ANSWER.take().expect("missing isolated response")
@@ -1386,8 +1378,8 @@ async fn change_files(
                 break;
             }
         }
-        match if bin {
-            cleanup::recycle(it).map_err(Into::into)
+        match if purge {
+            cleanup::purge(it).map_err(Into::into)
         } else if restore {
             cleanup::restore(it)
         } else {
@@ -1396,8 +1388,8 @@ async fn change_files(
             Ok(()) => {
                 log(
                     &it.name,
-                    if bin {
-                        "Retrait de la quarantaine"
+                    if purge {
+                        "Suppression définitive"
                     } else if restore {
                         "Restauration"
                     } else {
@@ -1794,10 +1786,10 @@ mod tests {
                 assert!(!text.to_lowercase().contains("quarant"));
             }
             // A presentation flag must not change restore or permanent-removal warnings.
-            for recycle in [false, true] {
+            for purge in [false, true] {
                 assert_eq!(
-                    file_dialog(lang, &[&folder], true, recycle, true),
-                    file_dialog(lang, &[&folder], true, recycle, false)
+                    file_dialog(lang, &[&folder], true, purge, true),
+                    file_dialog(lang, &[&folder], true, purge, false)
                 );
             }
         }
@@ -1831,6 +1823,9 @@ mod tests {
         let (title, msg) = file_dialog(Lang::En, &[&item; 7], true, false, false);
         assert!(title.ends_with("7 items") && msg.ends_with("and 1 more"));
         assert_eq!(msg.matches(&item.path).count(), 6);
+        let (title, msg) = file_dialog(Lang::En, &[&item; 7], true, true, false);
+        assert!(title.contains("Delete permanently"));
+        assert_eq!(msg.matches(&item.path).count(), 7);
         assert!(file_dialog(Lang::Fr, &[&item; 8], true, false, false)
             .1
             .ends_with("et 2 autres"));

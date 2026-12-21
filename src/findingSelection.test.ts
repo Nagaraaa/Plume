@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { afterRemoval, availableItems, canRecycle, directGroups, findingSelection } from "./findingSelection"
+import { afterRemoval, availableItems, canPurge, directGroups, findingSelection } from "./findingSelection"
 import type { Finding } from "./model"
 import { keptLabel, lockedReason } from "./findingReason"
 import { locales } from "./i18n"
@@ -42,7 +42,6 @@ describe("scan result selection", () => {
     const rows = [slot, badge, ...locked]
     expect(directGroups(rows, [], "Reader")).toEqual({ regular: [], individual: [slot, badge], locked })
     expect(findingSelection(availableItems(rows, [], false), rows, []).regular).toEqual([])
-    expect(canRecycle([slot])).toBe(false)
     expect(availableItems(rows, [], false, true)).toEqual([])
   })
   const product = "Cobalt Atlas"
@@ -61,7 +60,7 @@ describe("scan result selection", () => {
     modified: 123,
   })
 
-  it("requires individual selection for verified LocalLow and machine data, never recycling", () => {
+  it("requires individual selection for verified LocalLow and machine data, never erasing", () => {
     const folders = [low, data]
     const rows = [files[0], ...folders, files[1]]
     const eligible = availableItems(rows, [], false)
@@ -75,7 +74,6 @@ describe("scan result selection", () => {
     for (const f of folders) {
       expect(selection.toggleRow(f.id, "A")).toEqual([])
       expect(selection.toggleRow(f.id)).toEqual([f.id])
-      expect(canRecycle([files[0], f])).toBe(false)
       expect(availableItems([f], [f.path], false)).toEqual([])
       expect(availableItems([f], [], false, true)).toEqual([])
       const saved = { ...f, movable: false, restoreOnly: true }
@@ -126,7 +124,6 @@ describe("scan result selection", () => {
     expect(availableItems(extra,[],false,true)).toEqual([])
     expect(availableItems(extra.map(x=>({...x,restoreOnly:true})),[],true)).toHaveLength(3)
     for (const f of extra) {
-      expect(canRecycle([f])).toBe(false)
       expect(availableItems([{...f,digest:""}],[],false)).toEqual([])
     }
     for (const f of [{...copy,path:temp.path},{...temp,path:copy.path},
@@ -195,7 +192,6 @@ describe("scan result selection", () => {
       expect(selection.toggleRow(name)).toEqual([name])
       expect(selection.toggleRow(name, files[0].id)).toEqual([])
       expect(directGroups([prefs], [], label).individual).toEqual([prefs])
-      expect(canRecycle([prefs])).toBe(false)
       for (const change of [{ digest: "" }, { digest: "profile-v1:bad" }, { partial: true }]) {
         const invalid = { ...prefs, ...change }
         expect(availableItems([invalid], [], false)).toEqual([])
@@ -221,7 +217,6 @@ describe("scan result selection", () => {
         regular: [], individual: [verified], locked: invalid,
       })
       expect(findingSelection([verified], [verified], []).toggleVisible()).toEqual([])
-      expect(canRecycle([verified])).toBe(false)
     }
   })
 
@@ -254,7 +249,6 @@ describe("scan result selection", () => {
       regular: [cache], individual: [settings, folder], locked: [],
     })
     for (const f of rows) {
-      expect(canRecycle([f])).toBe(false)
       expect(availableItems([f], [], true)).toEqual([f])
       expect(availableItems([f], [f.path], false)).toEqual([])
       expect(availableItems([{ ...f, digest: "profile-v1:bad" }], [], false)).toEqual([])
@@ -280,7 +274,6 @@ describe("scan result selection", () => {
     expect(selection.toggleVisible()).toEqual(["A"])
     expect(selection.toggleRow(tree.id, "A")).toEqual([])
     expect(selection.toggleRow(tree.id)).toEqual([tree.id])
-    expect(canRecycle([tree])).toBe(false)
     expect(availableItems([tree], [], true)).toEqual([tree])
     expect(availableItems([tree], [], false, true)).toEqual([])
     for (const change of [
@@ -437,16 +430,16 @@ describe("scan result selection", () => {
     expect(availableItems([machine, registry], [], false)).toEqual([machine, registry])
   })
 
-  it("keeps quarantine restore separate from recycling", () => {
+  it("only erases what Rust allows", () => {
     const program = row("P", { category: "Programme local" })
     const retained = row("D", { restoreOnly: true })
     const vaulted = [program, retained, registry, ...files]
     expect(availableItems(vaulted, ["c:\\sample"], true)).toEqual(vaulted)
-    for (const blocked of [program, retained, registry]) {
-      expect(canRecycle([files[0], blocked])).toBe(false)
+    for (const blocked of [retained, { ...program, unverified: true }]) {
+      expect(canPurge([files[0], blocked])).toBe(false)
     }
-    expect(canRecycle([])).toBe(false)
-    expect(canRecycle([...files, { ...program, digest: "example" }])).toBe(true)
+    expect(canPurge([])).toBe(false)
+    expect(canPurge([...files, program])).toBe(true)
   })
 })
 
@@ -539,7 +532,7 @@ describe("machine registry keys", () => {
     expect(findingSelection(scan, files, marked).canAct).toBe(false)
   })
 
-  it("allows normal recovery, never recycling", () => {
+  it("allows normal recovery, never erasing", () => {
     const vault = keys.map((f) => ({ ...f, restoreOnly: true, movable: false, note: "" }))
     const available = availableItems(vault, [], true)
     expect(available).toEqual(vault)
@@ -547,8 +540,7 @@ describe("machine registry keys", () => {
       key.id,
       elevated.id,
     ])
-    expect(canRecycle([files[0], ...keys])).toBe(false)
-    expect(canRecycle(vault)).toBe(false)
+    expect(canPurge(vault)).toBe(false)
   })
 
   it("explains an unproven owner separately from an unsupported key", () => {
@@ -602,13 +594,12 @@ describe("application shortcuts", () => {
     const vault = [{ ...saved, restoreOnly: true }]
     expect(availableItems(vault, [saved.path], true)).toEqual(vault)
     expect(findingSelection(vault, vault, [saved.id]).canAct).toBe(true)
-    expect(canRecycle([saved])).toBe(false)
-    expect(canRecycle([...files, link])).toBe(false)
+    expect(canPurge([{ ...saved, restoreOnly: true }])).toBe(false)
     const recent = ["Récents Windows", "Récents Office"].map((category) =>
       row(category, { category, path: link.path }),
     )
     expect(availableItems(recent, [], false)).toEqual(recent)
-    expect(canRecycle(recent)).toBe(true)
+    expect(canPurge(recent)).toBe(true)
     expect(directGroups(recent, [], "Aster Reader").regular).toEqual([])
   })
 
@@ -761,7 +752,6 @@ describe("scan and recovery boundaries", () => {
     expect(selection.regular).toEqual(direct.regular)
     expect(selection.toggleRow(generic.id,cache.id)).toEqual([])
     expect(selection.toggleRow(generic.id)).toEqual([generic.id])
-    expect(canRecycle([generic])).toBe(false)
   })
   it("requires the product schema even when the path looks generic", () => {
     for (const [vendor,name] of [["KDE e.V.", "KDiff3"], ["WinDirStat", "WinDirStat"], ["sqlitebrowser", "sqlitebrowser"]]) {

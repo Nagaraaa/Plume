@@ -1,10 +1,17 @@
 name: Windows
 
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   verify:
@@ -27,9 +34,9 @@ jobs:
 
       - name: Préparer Rust
         run: |
-          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          # La version vient de rust-toolchain.toml.
+          rustup toolchain install
           if ($LASTEXITCODE) { throw 'rustup' }
-          rustup default stable
 
       - name: Compiler et tester
         run: .\build.ps1
@@ -40,16 +47,34 @@ jobs:
           if ($LASTEXITCODE) { throw 'rustfmt' }
           cargo.exe clippy --locked --release --all-targets --manifest-path src-tauri\Cargo.toml -- -D warnings
 
+  interface:
+    # Playwright 1.58 ne prend pas en charge Ubuntu 26.04.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Récupérer les sources
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Installer Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Compiler l’interface
+        run: |
+          npm ci
+          npm run build
+
       - name: Préparer Chromium
         run: |
-          npm.cmd ci --prefix qa
-          if ($LASTEXITCODE) { throw 'npm ci qa' }
-          .\qa\node_modules\.bin\playwright.cmd install chromium
+          npm ci --prefix qa
+          ./qa/node_modules/.bin/playwright install --with-deps chromium
 
       - name: Contrôler les parcours et l’accessibilité
         run: |
-          foreach ($scale in '1','1.25','1.5') {
-            $env:PLUME_QA_SCALE = $scale
-            node.exe qa\preview.cjs
-            if ($LASTEXITCODE) { throw "Échec de la vérification à l’échelle $scale" }
-          }
+          for scale in 1 1.25 1.5; do
+            PLUME_QA_SCALE=$scale node qa/preview.cjs
+          done

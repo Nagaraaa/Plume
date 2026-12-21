@@ -16,7 +16,7 @@ Si Windows répertorie encore l’application, clique sur **Vérifier à nouveau
 
 Dans **Récupération**, sélectionne les éléments à récupérer et clique sur **Restaurer**. Restaure les historiques avant de réinstaller l’application. Une ancienne sauvegarde sans empreinte doit être restaurée séparément. Le dossier parent doit exister et l’emplacement d’origine doit être libre. Si tu as utilisé **Retirer avec Windows**, utilise la Corbeille Windows. Annule si Windows propose une suppression définitive.
 
-Les fichiers mis de côté occupent toujours de l’espace. Conserve les données de récupération dans `%LOCALAPPDATA%\Plume-Data`. Plume ne réinstalle pas l’application et ne peut pas annuler les changements du désinstalleur de l’éditeur.
+Les fichiers mis de côté occupent toujours de l’espace. Pour le libérer, sélectionne-les dans **Récupération** et clique sur **Supprimer définitivement**. Cette action est irréversible. Le registre, les raccourcis et les dossiers protégés peuvent uniquement être restaurés. Conserve les données de récupération dans `%LOCALAPPDATA%\Plume-Data`. Plume ne réinstalle pas l’application et ne peut pas annuler les changements du désinstalleur de l’éditeur.
 
 ## Mises à jour
 

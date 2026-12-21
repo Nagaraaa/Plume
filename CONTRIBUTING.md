@@ -4,7 +4,7 @@ Open a pull request with a short description and a test for the change. Use samp
 
 ## Windows x64
 
-Install Node.js 24, Rust stable for MSVC with rustfmt and Clippy, Visual C++ Build Tools, the Windows SDK, WebView2 and Windows PowerShell 5.1. Run these checks from the repository root.
+Install Node.js 24, rustup with the MSVC toolchain, Visual C++ Build Tools, the Windows SDK, WebView2 and Windows PowerShell 5.1. `rust-toolchain.toml` sets the Rust version. Run these checks from the repository root.
 
 ```powershell
 .\build.ps1

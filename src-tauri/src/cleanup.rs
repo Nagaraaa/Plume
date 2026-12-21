@@ -1,4 +1,5 @@
-//! Only items from a validated scan can enter the vault. No recursive deletion.
+//! Only items from a validated scan can enter the vault. Only `purge` erases, and
+//! only inside the vault.
 use crate::{data, inventory::App, native::local, stamp, Res};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -1095,30 +1096,34 @@ pub fn restore(it: &Item) -> crate::ChangeResult {
     retire_manifest(&dir, it);
     Ok(())
 }
-fn prepare_recycle(it: &Item) -> Res<PathBuf> {
+// The only rule deciding what may be erased. The view and the command share it.
+pub fn purge_block(it: &Item) -> Option<&'static str> {
     // Older versions could quarantine such folders. Leave restoration available.
     if crate::scope::retained_folder(Path::new(&it.path)).is_some() {
-        return Err("Dossier protégé. Seule la restauration est disponible.".into());
+        return Some("Dossier protégé. Seule la restauration est disponible.");
     }
-    if it.category == "Dossier"
-        || crate::residue::verified(it)
-        || crate::machine_key::data::matches(it)
+    if crate::machine_key::data::matches(it) {
+        return Some("Ce dossier peut uniquement être restauré.");
+    }
+    if it.category == "Registre" {
+        return Some("Les clés peuvent uniquement être restaurées.");
+    }
+    if !it.movable || it.system_bin || it.category == crate::shortcuts::CATEGORY {
+        return Some("Élément non admissible ou modifié.");
+    }
+    if crate::safety::legacy(it)
+        || (crate::safety::hash(it).is_none() && it.category != "Programme local")
     {
-        return Err("Ce dossier peut uniquement être restauré.".into());
+        return Some("Ancienne quarantaine sans empreinte. Seule la restauration est disponible.");
     }
-    if crate::safety::legacy(it) {
-        return Err(
-            "Ancienne quarantaine sans empreinte. Seule la restauration est disponible.".into(),
-        );
+    None
+}
+fn prepare_purge(it: &Item) -> Res<PathBuf> {
+    if let Some(reason) = purge_block(it) {
+        return Err(reason.into());
     }
     let dir = vault()?.join(&it.id);
-    if matches!(
-        it.category.as_str(),
-        "Registre" | crate::shortcuts::CATEGORY
-    ) || get_saved(&dir).as_ref() != Some(it)
-        || !permitted_origin(it, &dir.join("contenu"))
-        || dir.as_os_str().len() > 220
-    {
+    if get_saved(&dir).as_ref() != Some(it) || !permitted_origin(it, &dir.join("contenu")) {
         return Err("Élément non admissible ou modifié.".into());
     }
     let mut entries = fs::read_dir(&dir).map_err(|e| e.to_string())?;
@@ -1152,8 +1157,35 @@ fn verify_saved_content(it: &Item, src: &Path) -> Res<()> {
     }
     Ok(())
 }
-pub fn recycle(it: &Item) -> Res<()> {
-    crate::native::recycle(&prepare_recycle(it)?)
+const PURGING: &str = "purge-";
+/// Erases one verified vault entry for good. The rename comes first, so a
+/// partly erased entry can never be offered for restoration.
+pub fn purge(it: &Item) -> Res<()> {
+    let dir = prepare_purge(it)?;
+    let doomed = vault()?.join(format!("{PURGING}{}", it.id));
+    move_once(&dir, &doomed)
+        .map_err(|_| "Suppression impossible. L’élément reste en quarantaine.")?;
+    // Unlinks reparse points without following them.
+    fs::remove_dir_all(&doomed)
+        .map_err(|_| "Suppression incomplète. Rouvrez Récupération pour la terminer.".into())
+}
+/// Finishes erasures the user already approved. Nothing else uses this prefix.
+pub fn finish_purges() {
+    let Ok(entries) = vault().and_then(|d| fs::read_dir(d).map_err(|e| e.to_string())) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let approved = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.strip_prefix(PURGING))
+            .is_some_and(|id| {
+                !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit() || b == b'-')
+            });
+        if approved && plain(&entry.path()) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
 }
 pub fn vault_folder() -> Res<String> {
     Ok(vault()?.display().to_string())
@@ -1434,9 +1466,128 @@ mod tests {
                 serde_json::to_vec_pretty(&item).unwrap(),
             )
             .unwrap();
-            assert!(prepare_recycle(&item).is_err());
+            assert!(prepare_purge(&item).is_err());
             restore(&item).unwrap();
             assert_eq!(fs::read(original.join("data.bin")).unwrap(), b"keep");
+        }
+    }
+
+    #[test]
+    fn purge_erases_only_the_chosen_entry_and_finishes_interrupted_ones() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let Some(root) = isolated_profile() else {
+            return;
+        };
+        let hold_folder = |name: &str| {
+            let dir = envpath("APPDATA").join(name);
+            // Deeper than MAX_PATH once inside the vault.
+            let deep = dir.join("d".repeat(60)).join("e".repeat(60));
+            fs::create_dir_all(&deep).unwrap();
+            fs::write(deep.join("data.bin"), name).unwrap();
+            let locked = dir.join("readonly.bin");
+            fs::write(&locked, b"fixture").unwrap();
+            let mut access = fs::metadata(&locked).unwrap().permissions();
+            access.set_readonly(true);
+            fs::set_permissions(&locked, access).unwrap();
+            hold(&inspect(dir.clone(), "Dossier", "", true).unwrap()).unwrap();
+            assert!(!dir.exists());
+            let path = dir.display().to_string();
+            saved()
+                .unwrap()
+                .into_iter()
+                .find(|r| r.path == path)
+                .unwrap()
+        };
+        let base = vault().unwrap();
+        let keep = hold_folder("KeepFixture");
+        let gone = hold_folder("PurgeFixture");
+        assert!(purge_block(&gone).is_none());
+        purge(&gone).unwrap();
+        assert!(!base.join(&gone.id).exists());
+        assert_eq!(saved().unwrap(), std::slice::from_ref(&keep));
+        assert_eq!(fs::read_dir(&base).unwrap().count(), 1);
+        assert!(purge(&gone).is_err() && restore(&gone).is_err());
+
+        // A file in use stops the erasure before anything is lost.
+        let busy = hold_folder("BusyFixture");
+        let file = base.join(&busy.id).join(r"contenu\readonly.bin");
+        let lock = fs::File::options()
+            .read(true)
+            .share_mode(windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ)
+            .open(&file)
+            .unwrap();
+        assert!(purge(&busy).is_err());
+        assert!(saved().unwrap().contains(&busy));
+        drop(lock);
+
+        // An interrupted erasure is never listed. Unknown names stay untouched.
+        fs::rename(
+            base.join(&busy.id),
+            base.join(format!("{PURGING}{}", busy.id)),
+        )
+        .unwrap();
+        let unknown = base.join("purge-notes");
+        fs::create_dir(&unknown).unwrap();
+        assert_eq!(listed().unwrap(), std::slice::from_ref(&keep));
+        finish_purges();
+        assert!(!base.join(format!("{PURGING}{}", busy.id)).exists());
+        assert!(unknown.is_dir());
+        restore(&keep).unwrap();
+        assert!(envpath("APPDATA").join("KeepFixture").is_dir());
+        assert!(root.is_dir());
+    }
+
+    #[test]
+    fn purge_rule_keeps_registry_shortcuts_and_unverified_entries() {
+        let base = Item {
+            category: "Dossier".into(),
+            path: r"C:\PlumeLab\Roaming\Aster Reader".into(),
+            name: "Aster Reader".into(),
+            movable: true,
+            safety: Some(crate::safety::Proof {
+                hash: "a".repeat(64),
+                ..Default::default()
+            }),
+            ..inspect(
+                crate::isolated::fixture_dir().join("Cargo.toml"),
+                "Dossier",
+                "",
+                true,
+            )
+            .unwrap()
+        };
+        assert!(purge_block(&base).is_none());
+        for blocked in [
+            Item {
+                category: "Registre".into(),
+                ..base.clone()
+            },
+            Item {
+                category: crate::shortcuts::CATEGORY.into(),
+                ..base.clone()
+            },
+            Item {
+                path: r"C:\PlumeLab\Roaming\Autodesk".into(),
+                ..base.clone()
+            },
+            Item {
+                safety: None,
+                ..base.clone()
+            },
+            Item {
+                safety: Some(Default::default()),
+                ..base.clone()
+            },
+            Item {
+                movable: false,
+                ..base.clone()
+            },
+            Item {
+                system_bin: true,
+                ..base.clone()
+            },
+        ] {
+            assert!(purge_block(&blocked).is_some());
         }
     }
 
@@ -1468,11 +1619,11 @@ mod tests {
             let content = vault().unwrap().join(&item.id).join("contenu");
             let missing = root.join(&item.id);
             fs::rename(content.join("data.bin"), &missing).unwrap();
-            assert!(prepare_recycle(&item).is_err());
+            assert!(prepare_purge(&item).is_err());
             assert!(restore(&item).is_err(), "missing: {category}");
             fs::rename(&missing, content.join("data.bin")).unwrap();
             fs::write(content.join("extra.bin"), b"extra").unwrap();
-            assert!(prepare_recycle(&item).is_err());
+            assert!(prepare_purge(&item).is_err());
             assert!(restore(&item).is_err(), "added: {category}");
             assert!(content.join("extra.bin").is_file() && !dir.exists());
         }
@@ -1503,7 +1654,7 @@ mod tests {
         assert!(restore(&item).is_err());
         fs::write(&manifest, b"{").unwrap();
         assert!(saved().unwrap().is_empty());
-        assert!(prepare_recycle(&item).is_err());
+        assert!(prepare_purge(&item).is_err());
         let mut oversized = json.clone();
         oversized.resize(MAX_MANIFEST + 1, b' ');
         fs::write(&manifest, oversized).unwrap();
@@ -1516,7 +1667,7 @@ mod tests {
         };
         fs::write(&manifest, serde_json::to_vec(&tampered).unwrap()).unwrap();
         assert!(restore(&tampered).is_err());
-        assert!(prepare_recycle(&tampered).is_err());
+        assert!(prepare_purge(&tampered).is_err());
         assert!(!other.exists());
         fs::write(&manifest, json).unwrap();
         let content = held.join("contenu");
@@ -1551,7 +1702,7 @@ mod tests {
         assert!(restore(&saved).is_err());
         fs::rename(&held, root.join("wrong-type")).unwrap();
         fs::write(&held, b"longer than before").unwrap();
-        assert!(prepare_recycle(&saved).is_err());
+        assert!(prepare_purge(&saved).is_err());
         assert!(restore(&saved).is_err());
         assert!(held.exists() && !link.exists());
     }
@@ -1668,7 +1819,7 @@ mod tests {
         assert_eq!(fs::read(&original).unwrap(), b"new data");
         fs::rename(&original, root.join("kept.bin")).unwrap();
         fs::write(dir.join("unrelated.dat"), b"keep").unwrap();
-        assert!(prepare_recycle(&item).is_err());
+        assert!(prepare_purge(&item).is_err());
         restore(&item).unwrap();
         assert_eq!(fs::read(original).unwrap(), b"old data");
         assert_eq!(fs::read(dir.join("unrelated.dat")).unwrap(), b"keep");
@@ -1717,13 +1868,13 @@ mod tests {
         assert!(!folder.exists());
         let items = saved().unwrap();
         assert_eq!(items.len(), 1);
-        assert!(prepare_recycle(&items[0]).is_err());
+        assert!(prepare_purge(&items[0]).is_ok());
         let saved_dir = vault().unwrap().join(&items[0].id);
         let content = saved_dir.join("contenu");
         let modified = fs::metadata(&content).unwrap().modified().unwrap();
         let extra = content.join("NewFile.txt");
-        fs::write(&extra, b"do not recycle").unwrap();
-        assert!(prepare_recycle(&items[0]).is_err());
+        fs::write(&extra, b"do not erase").unwrap();
+        assert!(prepare_purge(&items[0]).is_err());
         assert!(restore(&items[0]).is_err());
         fs::rename(extra, parent.join("kept.txt")).unwrap();
         // Return the entire fixture, including the directory timestamp, to its saved state.
@@ -1738,7 +1889,7 @@ mod tests {
             .unwrap()
             .set_modified(modified)
             .unwrap();
-        assert!(prepare_recycle(&items[0]).is_err());
+        assert!(prepare_purge(&items[0]).is_ok());
         fs::create_dir(&folder).unwrap();
         assert!(restore(&items[0]).is_err());
         fs::rename(&folder, parent.join("occupant-conserve")).unwrap();
@@ -1770,7 +1921,7 @@ mod tests {
         assert_eq!(rc.len(), 1);
         hold(&rc[0]).unwrap();
         assert!(office.join("note.docx").exists());
-        assert!(prepare_recycle(&saved().unwrap()[0]).is_ok());
+        assert!(prepare_purge(&saved().unwrap()[0]).is_ok());
         restore(&saved().unwrap()[0]).unwrap();
         let bin = envpath("LOCALAPPDATA").join(r"Programs\StudioPlume");
         fs::create_dir_all(&bin).unwrap();
@@ -1852,9 +2003,9 @@ mod tests {
         assert!(
             matches!(restore(item), Err(crate::ChangeError::Failed(e)) if e.contains("changé"))
         );
-        assert!(prepare_recycle(item).is_err());
+        assert!(prepare_purge(item).is_err());
         replace(b"test");
-        assert!(prepare_recycle(item).is_ok());
+        assert!(prepare_purge(item).is_ok());
         let altered = vault()
             .unwrap()
             .join(&item.id)

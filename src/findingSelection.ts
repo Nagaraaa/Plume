@@ -216,19 +216,9 @@ export function availableItems(
   )
 }
 
-export function canRecycle(chosen: Finding[]) {
-  return (
-    chosen.length > 0 &&
-    chosen.every(
-      (f) =>
-        !f.restoreOnly && !f.unverified && f.category !== "Dossier" &&
-        !profileItem(f) &&
-        !machineData(f) &&
-        f.category !== "Registre" &&
-        f.category !== "Raccourci" &&
-        (f.category !== "Programme local" || !!f.digest),
-    )
-  )
+// Rust decides what can be erased and reports the rest as restore only.
+export function canPurge(chosen: Finding[]) {
+  return chosen.length > 0 && chosen.every((f) => !f.restoreOnly && !f.unverified)
 }
 
 // A filter only changes the rows in view. Eligibility always comes from the

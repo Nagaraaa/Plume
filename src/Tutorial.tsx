@@ -52,7 +52,7 @@ function Selection({ step }: { step: number }) {
         {restore && (
           <span>
             <Trash2 />
-            {t("Corbeille", "Recycle Bin")}
+            {t("Supprimer définitivement", "Delete permanently")}
           </span>
         )}
         <span className={apps ? "tourTarget tourRemove" : "tourTarget"}>
