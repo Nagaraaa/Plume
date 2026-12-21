@@ -100,7 +100,7 @@ fn stamp() -> String {
     let now = chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default();
     let next = |last: i64| now.max(last.saturating_add(1));
     let previous = LAST
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |last| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |last| {
             Some(next(last))
         })
         .expect("stamp update always succeeds");
