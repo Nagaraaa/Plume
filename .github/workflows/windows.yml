@@ -48,7 +48,8 @@ jobs:
           cargo.exe clippy --locked --release --all-targets --manifest-path src-tauri\Cargo.toml -- -D warnings
 
   interface:
-    runs-on: ubuntu-latest
+    # Playwright 1.58 ne prend pas en charge Ubuntu 26.04.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Récupérer les sources
