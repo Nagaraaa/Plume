@@ -164,7 +164,16 @@ fn measure_with(p: &Path, mut visit: impl FnMut(&Path, bool)) -> (u64, bool, u64
                 partial = true;
                 continue;
             };
-            let Ok(m) = x.metadata() else {
+            let path = x.path();
+            // NTFS refreshes the listed dates of subfolders lazily. Ask the folder
+            // itself, or a recent change looks like a new one on the next check.
+            let Ok(m) = x.metadata().and_then(|m| {
+                if m.is_dir() {
+                    fs::symlink_metadata(&path)
+                } else {
+                    Ok(m)
+                }
+            }) else {
                 partial = true;
                 continue;
             };
@@ -173,7 +182,6 @@ fn measure_with(p: &Path, mut visit: impl FnMut(&Path, bool)) -> (u64, bool, u64
                 continue;
             }
             let mut fp = std::hash::DefaultHasher::new();
-            let path = x.path();
             let relative = path.strip_prefix(p).unwrap_or(&path);
             visit(relative, m.is_dir());
             relative.hash(&mut fp);
@@ -1470,6 +1478,25 @@ mod tests {
             restore(&item).unwrap();
             assert_eq!(fs::read(original.join("data.bin")).unwrap(), b"keep");
         }
+    }
+
+    #[test]
+    fn fresh_nested_folders_measure_the_same_twice() {
+        let root = std::env::current_dir()
+            .unwrap()
+            .join("target")
+            .join("qa")
+            .join(format!("fresh-{}", stamp()));
+        for round in 0..40 {
+            let dir = root.join(round.to_string());
+            let deep = dir.join("one").join("two");
+            fs::create_dir_all(&deep).unwrap();
+            fs::write(deep.join("data.bin"), b"fixture").unwrap();
+            let first = measure(&dir);
+            drop(fs::File::open(deep.join("data.bin")).unwrap());
+            assert_eq!(first, measure(&dir), "round {round}");
+        }
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

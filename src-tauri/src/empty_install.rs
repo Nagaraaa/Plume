@@ -3,10 +3,7 @@
 use crate::{fingerprint, inventory::App, scope};
 use std::{
     fs::{self, File},
-    os::windows::{
-        ffi::OsStrExt,
-        fs::{MetadataExt, OpenOptionsExt},
-    },
+    os::windows::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
 use windows_sys::Win32::{
@@ -80,8 +77,12 @@ pub(crate) fn distinctive(name: &str, publisher: &str) -> bool {
         return false;
     }
     let compact = crate::inventory::compact(name);
-    let vendor = publisher.trim().to_ascii_lowercase();
-    let vendor = vendor
+    crate::inventory::compact(vendor_name(&publisher.trim().to_ascii_lowercase())) != compact
+        && !generic(&compact)
+}
+
+fn vendor_name(publisher: &str) -> &str {
+    publisher
         .trim_end_matches('.')
         .rsplit_once(' ')
         .filter(|(_, suffix)| {
@@ -90,46 +91,47 @@ pub(crate) fn distinctive(name: &str, publisher: &str) -> bool {
                 "inc" | "corporation" | "corp" | "llc" | "gmbh" | "ltd"
             )
         })
-        .map_or(vendor.as_str(), |(name, _)| name.trim_end_matches(','));
-    if crate::inventory::compact(vendor) == compact
-        || ["windows", "microsoft", "common", "shared", "system"]
-            .iter()
-            .any(|prefix| compact.starts_with(prefix))
-    {
-        return false;
-    }
-    !matches!(
-        compact.as_str(),
-        "programfiles"
-            | "modifiablewindowsapps"
-            | "internetexplorer"
-            | "powershell"
-            | "referenceassemblies"
-            | "msbuild"
-            | "dotnet"
-            | "defender"
-            | "drivers"
-            | "tools"
-            | "plugins"
-            | "components"
-            | "application"
-            | "applications"
-            | "runtime"
-            | "runtimes"
-            | "resources"
-            | "libraries"
-            | "packages"
-            | "updates"
-            | "backup"
-            | "backups"
-            | "support"
-            | "logitech"
-            | "logishrd"
-            | "autodesk"
-    )
+        .map_or(publisher.trim_end_matches('.'), |(name, _)| {
+            name.trim_end_matches(',')
+        })
 }
 
-fn declared(app: &App, root: impl FnOnce(bool) -> Option<PathBuf>) -> Option<PathBuf> {
+fn generic(compact: &str) -> bool {
+    ["windows", "microsoft", "common", "shared", "system"]
+        .iter()
+        .any(|prefix| compact.starts_with(prefix))
+        || matches!(
+            compact,
+            "programfiles"
+                | "modifiablewindowsapps"
+                | "internetexplorer"
+                | "powershell"
+                | "referenceassemblies"
+                | "msbuild"
+                | "dotnet"
+                | "defender"
+                | "drivers"
+                | "tools"
+                | "plugins"
+                | "components"
+                | "application"
+                | "applications"
+                | "runtime"
+                | "runtimes"
+                | "resources"
+                | "libraries"
+                | "packages"
+                | "updates"
+                | "backup"
+                | "backups"
+                | "support"
+                | "logitech"
+                | "logishrd"
+                | "autodesk"
+        )
+}
+
+fn machine_product(app: &App) -> Option<()> {
     let (tag, id) = app.id.split_once(':')?;
     let base = match (tag, app.scope.as_str()) {
         ("HKLM", "PC") => r"HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall",
@@ -138,38 +140,69 @@ fn declared(app: &App, root: impl FnOnce(bool) -> Option<PathBuf>) -> Option<Pat
         }
         _ => return None,
     };
-    if matches!(id.trim(), "" | "." | "..")
-        || id.contains(['\\', '/', ':'])
-        || id.chars().any(char::is_control)
-        || !app.key.eq_ignore_ascii_case(&format!(r"{base}\{id}"))
-        || !matches!(app.kind.as_str(), "EXE" | "MSI")
-        || app.protected
-        || app.missing
-        || app.inferred_metadata
-        || !app.family.is_empty()
-        || !app.shared.is_empty()
-        || !distinctive(&app.name, &app.publisher)
-    {
-        return None;
-    }
+    (!matches!(id.trim(), "" | "." | "..")
+        && !id.contains(['\\', '/', ':'])
+        && !id.chars().any(char::is_control)
+        && app.key.eq_ignore_ascii_case(&format!(r"{base}\{id}"))
+        && matches!(app.kind.as_str(), "EXE" | "MSI")
+        && !app.protected
+        && !app.missing
+        && !app.inferred_metadata
+        && app.family.is_empty()
+        && app.shared.is_empty())
+    .then_some(())
+}
+
+fn location(app: &App) -> Option<&Path> {
     let raw = app.location.strip_suffix('\\').unwrap_or(&app.location);
     crate::inventory::reference_path(raw)?;
-    let path = Path::new(raw);
+    Some(Path::new(raw))
+}
+
+// Direct child of the real Program Files folder, never a lookalike.
+fn direct(path: &Path, root: impl FnOnce(bool) -> Option<PathBuf>) -> Option<()> {
     let parent = path.parent()?;
     let x86 = match parent.file_name()?.to_str()?.to_ascii_lowercase().as_str() {
         "program files" => false,
         "program files (x86)" => true,
         _ => return None,
     };
-    if parent.components().count() != 3
-        || !path.file_name()?.to_str()?.eq_ignore_ascii_case(&app.name)
-        || scope::retained_folder(path).is_some()
-        || !parent
+    (parent.components().count() == 3
+        && scope::retained_folder(path).is_none()
+        && parent
             .as_os_str()
-            .eq_ignore_ascii_case(root(x86)?.as_os_str())
+            .eq_ignore_ascii_case(root(x86)?.as_os_str()))
+    .then_some(())
+}
+
+fn declared(app: &App, root: impl FnOnce(bool) -> Option<PathBuf>) -> Option<PathBuf> {
+    machine_product(app)?;
+    let path = location(app)?;
+    if !distinctive(&app.name, &app.publisher)
+        || !path.file_name()?.to_str()?.eq_ignore_ascii_case(&app.name)
     {
         return None;
     }
+    direct(path, root)?;
+    Some(path.to_owned())
+}
+
+// "Program Files\Vendor\Product" can leave its vendor folder behind. The name
+// must be the declared publisher. The caller also requires it to be empty.
+fn vendor(app: &App, root: impl FnOnce(bool) -> Option<PathBuf>) -> Option<PathBuf> {
+    machine_product(app)?;
+    let path = location(app)?.parent()?;
+    let name = path.file_name()?.to_str()?;
+    let compact = crate::inventory::compact(name);
+    if !scope::profile_product(name)
+        || name.contains("  ")
+        || generic(&compact)
+        || crate::inventory::compact(vendor_name(&app.publisher.trim().to_ascii_lowercase()))
+            != compact
+    {
+        return None;
+    }
+    direct(path, root)?;
     Some(path.to_owned())
 }
 
@@ -196,7 +229,7 @@ fn pin(path: &Path, ancestor: bool) -> Option<(File, u64)> {
 // Directory streams are not listed by read_dir. Refuse even a zero-length stream
 // or an unsupported query, and never read stream contents.
 pub(crate) fn no_streams(path: &Path) -> bool {
-    let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+    let wide = fingerprint::stream_path(path);
     let mut entry = WIN32_FIND_STREAM_DATA::default();
     // SAFETY: the terminated name and output buffer live through the call.
     // Each successful search is closed even when its first entry disqualifies it.
@@ -241,7 +274,14 @@ fn dirs_only(
 }
 
 pub(crate) fn candidate(app: &App) -> Option<PathBuf> {
-    let path = declared(app, program_files)?;
+    unused(declared(app, program_files)?, MAX_DIRS)
+}
+
+pub(crate) fn vendor_candidate(app: &App) -> Option<PathBuf> {
+    unused(vendor(app, program_files)?, 0)
+}
+
+fn unused(path: PathBuf, children: usize) -> Option<PathBuf> {
     if !fingerprint::valid_path(&path) {
         return None;
     }
@@ -260,14 +300,15 @@ pub(crate) fn candidate(app: &App) -> Option<PathBuf> {
         if !no_streams(folder) {
             return None;
         }
-        fs::read_dir(folder)
+        let list = fs::read_dir(folder)
             .ok()?
             .take(MAX_DIRS)
             .map(|child| {
                 let child = child.ok()?;
                 Some((child.path(), child.metadata().ok()?.file_attributes()))
             })
-            .collect()
+            .collect::<Option<Vec<_>>>()?;
+        (list.len() <= children).then_some(list)
     })?;
     for (guard, stamp) in guards.into_iter().rev() {
         let meta = guard.metadata().ok()?;
@@ -369,6 +410,72 @@ mod tests {
         ] {
             assert!(declared(&invalid, root).is_none());
         }
+    }
+
+    #[test]
+    fn only_an_empty_folder_named_after_the_publisher() {
+        let vlc = || App {
+            name: "VLC media player".into(),
+            publisher: "VideoLAN".into(),
+            location: r"C:\Program Files\VideoLAN\VLC".into(),
+            ..example()
+        };
+        let folder = Some(PathBuf::from(r"C:\Program Files\VideoLAN"));
+        assert_eq!(vendor(&vlc(), root), folder);
+        let mut app = vlc();
+        app.publisher = "VideoLAN, Inc.".into();
+        assert_eq!(vendor(&app, root), folder);
+        for (publisher, location) in [
+            ("Other", r"C:\Program Files\VideoLAN\VLC"),
+            ("", r"C:\Program Files\VideoLAN\VLC"),
+            ("VideoLAN", r"C:\Program Files\VideoLAN"),
+            ("VideoLAN", r"C:\Program Files\VideoLAN\VLC\bin"),
+            ("VideoLAN", r"D:\Program Files\VideoLAN\VLC"),
+            ("VideoLAN", r"C:\Program Files\VideoLAN Beta\VLC"),
+            ("Common Files", r"C:\Program Files\Common Files\VLC"),
+            ("Microsoft", r"C:\Program Files\Microsoft\VLC"),
+            ("Autodesk", r"C:\Program Files\Autodesk\VLC"),
+            ("McAfee", r"C:\Program Files\McAfee\VLC"),
+        ] {
+            app.publisher = publisher.into();
+            app.location = location.into();
+            assert!(vendor(&app, root).is_none(), "{publisher} {location}");
+        }
+        for invalid in [
+            App {
+                id: "HKCU:fixture".into(),
+                ..vlc()
+            },
+            App {
+                shared: "Another".into(),
+                ..vlc()
+            },
+            App {
+                inferred_metadata: true,
+                ..vlc()
+            },
+        ] {
+            assert!(vendor(&invalid, root).is_none());
+        }
+    }
+
+    #[test]
+    fn a_vendor_folder_with_any_child_is_kept() {
+        let dir = std::env::current_dir()
+            .unwrap()
+            .join("target")
+            .join("qa")
+            .join(format!("vendor-{}", crate::stamp()));
+        fs::create_dir_all(&dir).unwrap();
+        assert_eq!(unused(dir.clone(), 0), Some(dir.clone()));
+        let child = dir.join("Another product");
+        fs::create_dir(&child).unwrap();
+        assert!(unused(dir.clone(), 0).is_none());
+        assert!(unused(dir.clone(), MAX_DIRS).is_some());
+        fs::remove_dir(&child).unwrap();
+        fs::write(dir.join("user.txt"), b"user").unwrap();
+        assert!(unused(dir.clone(), 0).is_none());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
