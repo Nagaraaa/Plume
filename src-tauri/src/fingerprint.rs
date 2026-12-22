@@ -27,11 +27,22 @@ const FORBIDDEN: u32 = FILE_ATTRIBUTE_REPARSE_POINT
     | FILE_ATTRIBUTE_RECALL_ON_OPEN
     | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
 
+/// Stream searches bypass std, which lifts the MAX_PATH limit by itself.
+/// The prefix disables Win32 normalization, so only unambiguous paths get it.
+pub(crate) fn stream_path(path: &Path) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    let prefix = if valid_path(path) { r"\\?\" } else { "" };
+    prefix
+        .encode_utf16()
+        .chain(path.as_os_str().encode_wide())
+        .chain([0])
+        .collect()
+}
+
 /// Reject alternate data streams and filesystems that cannot enumerate them.
 pub(crate) fn unnamed_only(path: &Path) -> bool {
-    use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::{GetLastError, ERROR_HANDLE_EOF, INVALID_HANDLE_VALUE};
-    let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+    let wide = stream_path(path);
     let mut info = WIN32_FIND_STREAM_DATA::default();
     let data: Vec<_> = "::$DATA".encode_utf16().chain([0]).collect();
     // SAFETY: both synchronous calls receive the same live result buffer.
@@ -486,6 +497,28 @@ pub(crate) fn move_checked(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stream_checks_reach_entries_beyond_max_path() {
+        let root = std::env::current_dir()
+            .unwrap()
+            .join("target")
+            .join("qa")
+            .join(format!("long-streams-{}", crate::stamp()));
+        let deep = (0..5).fold(root.clone(), |dir, _| dir.join("d".repeat(60)));
+        fs::create_dir_all(&deep).unwrap();
+        let file = deep.join("data.bin");
+        fs::write(&file, b"fixture").unwrap();
+        assert!(deep.as_os_str().len() > 260);
+        assert!(crate::empty_install::no_streams(&deep));
+        assert!(unnamed_only(&file));
+        assert!(!unnamed_only(&deep.join("missing.bin")));
+
+        // Extra streams must still be refused at this depth.
+        fs::write(deep.join("data.bin:extra"), b"x").unwrap();
+        assert!(!unnamed_only(&file));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
     fn fixture() -> std::path::PathBuf {
         std::env::current_dir()
             .unwrap()

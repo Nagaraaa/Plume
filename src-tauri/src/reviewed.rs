@@ -312,6 +312,25 @@ fn folders(out: &mut Vec<Item>, app: &App, proof: Option<&trace::Snapshot>, deep
         if let Some(path) = empty_install::candidate(app) {
             offer(out, path, |_| true);
         }
+        if let Some(path) = empty_install::vendor_candidate(app) {
+            offer(out, path, |_| true);
+        }
+        if let Some((menu, install)) = crate::shortcuts::common_menu(app) {
+            offer(out, menu.clone(), |p| {
+                crate::shortcuts::only_dead_links(p, &install)
+            });
+            // The folder row already covers its links.
+            if out
+                .iter()
+                .any(|i| i.system_bin && Path::new(&i.path) == menu)
+            {
+                out.retain(|i| {
+                    i.category != crate::shortcuts::CATEGORY
+                        || i.movable
+                        || !Path::new(&i.path).starts_with(&menu)
+                });
+            }
+        }
         return;
     }
     if let Some(dir) = known_folder(CSIDL_PROGRAM_FILES) {
