@@ -3,6 +3,8 @@
 ## À venir
 
 - Suppression définitive des fichiers en quarantaine depuis Récupération, y compris les caches vérifiés et les dossiers de profil. Elle remplace l’envoi à la Corbeille.
+- Détection des dossiers du menu Démarrer qui ne contiennent plus que des raccourcis morts de l’application désinstallée, et des dossiers d’éditeur vides dans Program Files. Leur retrait passe par la Corbeille Windows.
+- Mise en quarantaine et suppression plus fiables pour les chemins très longs et les dossiers modifiés récemment.
 
 ## 0.15.0 · 20 décembre 2026
 
